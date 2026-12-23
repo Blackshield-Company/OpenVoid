@@ -4,13 +4,16 @@
 
 - `./build.sh build` and `./build.sh test` must both pass, without warnings.
 - Run tests only through `build.sh`: it sets a temporary `HOME`, and the tests
-  refuse to run without one.
+  refuse to run without one. Tests use fake keys and a local server
+  (`tests/fake_server.odin`), never a real API.
 
 ## Layout
 
 - `src/main.odin`, `src/ui.odin`: startup, REPL, terminal input and output
 - `src/config`: settings and arguments
-- `src/provider`: chat types, the `Provider` interface, SSE, the OpenAI client
+- `src/credentials`: the stored Anthropic key and the hidden prompt for it
+- `src/provider`: chat types, the `Provider` interface, HTTP, SSE, and the
+  OpenAI and Anthropic clients
 - `src/agent`: the loop between model and tools
 - `src/tools`: built-in tools, and the planned MCP interface
 - `src/permissions`: workspace paths and approval
@@ -25,13 +28,17 @@
   `$(odin root)` before you use it.
 - A tool must pass every path through `permissions.resolve` and call `approve`
   before any side effect. Cap its output, and return failures as results.
-- Never print or log a `Config` or the API key. Text that may contain the key
-  goes through `textutil.redact`.
+- Never print or log a `Config` or an API key. Text that may contain a key goes
+  through `textutil.redact` with all known keys, not only the one in use.
+- The Anthropic key goes only to `anthropic_base_url`.
+- Claude replies go back unchanged (`Message.native`), and the system prompt,
+  the tools and earlier messages never change during a session. Otherwise the
+  API rejects the thinking blocks and the prompt cache misses.
 - Text from the model, a tool or a server goes through `textutil.printable`
   before it reaches the terminal.
 - Strings must be valid UTF-8 before `json.marshal`, which otherwise writes
   invalid JSON. Parse with `textutil.parse_object`: the `core` parser defaults
-  to JSON5 and ignores trailing data.
+  to JSON5, ignores trailing data and cuts strings with bad escapes short.
 
 ## Memory
 

@@ -65,7 +65,7 @@ assemble :: proc(events: []string, sink := provider.Sink{}) -> (provider.Message
 assembler_streams_and_joins_text :: proc(t: ^testing.T) {
 	shown := strings.builder_make()
 	defer strings.builder_destroy(&shown)
-	sink := provider.Sink{&shown, proc(data: rawptr, kind: provider.Text_Kind, text: string) {
+	sink := provider.Sink{data = &shown, emit = proc(data: rawptr, kind: provider.Text_Kind, text: string) {
 		b := (^strings.Builder)(data)
 		strings.write_string(b, "?" if kind == .Reasoning else "")
 		strings.write_string(b, text)

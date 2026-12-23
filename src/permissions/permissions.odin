@@ -7,6 +7,7 @@ Ask_Proc :: #type proc(data: rawptr, question: string) -> bool
 
 Gate :: struct {
 	root:        string, // canonical workspace directory, see `canonical`
+	credentials: string, // absolute path of a file no tool may touch, or ""
 	assume_yes:  bool,   // --yes
 	interactive: bool,   // a person can see the question and answer it
 	ask:         Ask_Proc,

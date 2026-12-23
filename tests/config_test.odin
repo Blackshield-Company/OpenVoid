@@ -1,9 +1,12 @@
 package tests
 
 import "core:os"
+import "core:slice"
+import "core:strings"
 import "core:testing"
 
 import "../src/config"
+import "../src/credentials"
 
 write_config :: proc(t: ^testing.T, home, content: string) {
 	dir := join(home, ".config/openvoid")
@@ -27,22 +30,25 @@ config_each_layer_overrides_the_one_below :: proc(t: ^testing.T) {
 
 	cfg, problem := config.load(home, {}, {}, context.temp_allocator)
 	testing.expect_value(t, problem, "")
-	testing.expect_value(t, cfg, config.Config{"http://file/v1", "file-model", "file-key"})
+	testing.expect_value(t, cfg.endpoint, config.Endpoint{"http://file/v1", "file-model", "file-key"})
 
 	environment := config.Overrides{model = "env-model", api_key = "env-key"}
 	cfg, problem = config.load(home, environment, {}, context.temp_allocator)
 	testing.expect_value(t, problem, "")
-	testing.expect_value(t, cfg, config.Config{"http://file/v1", "env-model", "env-key"})
+	testing.expect_value(t, cfg.endpoint, config.Endpoint{"http://file/v1", "env-model", "env-key"})
 
 	cfg, problem = config.load(home, environment, {model = "flag-model"}, context.temp_allocator)
 	testing.expect_value(t, problem, "")
-	testing.expect_value(t, cfg, config.Config{"http://file/v1", "flag-model", "env-key"})
+	testing.expect_value(t, cfg.endpoint, config.Endpoint{"http://file/v1", "flag-model", "env-key"})
 }
 
 @(test)
 config_reads_environment_variables :: proc(t: ^testing.T) {
-	names := [?]string{config.ENV_BASE_URL, config.ENV_MODEL, config.ENV_API_KEY}
-	values := [?]string{"http://env/v1", "env-model", "env-key"}
+	names := [?]string {
+		config.ENV_PROVIDER, config.ENV_BASE_URL, config.ENV_MODEL, config.ENV_API_KEY,
+		config.ENV_ANTHROPIC_BASE_URL, config.ENV_ANTHROPIC_MODEL, config.ENV_ANTHROPIC_API_KEY,
+	}
+	values := [?]string{"anthropic", "http://env/v1", "env-model", "env-key", "https://claude", "claude-env", "claude-key"}
 	for name, i in names {
 		testing.expect_value(t, os.set_env(name, values[i]), nil)
 	}
@@ -52,7 +58,7 @@ config_reads_environment_variables :: proc(t: ^testing.T) {
 	testing.expect_value(
 		t,
 		config.from_environment(context.temp_allocator),
-		config.Overrides{"http://env/v1", "env-model", "env-key"},
+		config.Overrides{"anthropic", "http://env/v1", "env-model", "env-key", "https://claude", "claude-env", "claude-key"},
 	)
 }
 
@@ -89,5 +95,113 @@ args_rejects_misuse :: proc(t: ^testing.T) {
 	for argv in ([][]string{{"run"}, {"run", " "}, {"run", "a", "b"}, {"walk"}, {"--nope"}, {"--model"}, {"--model="}, {"--yes=1"}}) {
 		_, problem := config.parse_args(argv, context.temp_allocator)
 		testing.expectf(t, problem != "", "accepted %v", argv)
+	}
+}
+
+@(test)
+config_keeps_the_providers_apart :: proc(t: ^testing.T) {
+	home := make_dir(t)
+	write_config(t, home, `{"base_url":"http://file/v1","model":"file-model","api_key":"file-key","anthropic_model":"claude-file"}`)
+	environment := config.Overrides{base_url = "http://env/v1", model = "env-model", anthropic_api_key = " claude-key\n"}
+
+	// The local default stays, even with an Anthropic key around.
+	cfg, problem := config.load(home, environment, {}, context.temp_allocator)
+	testing.expect_value(t, problem, "")
+	testing.expect_value(t, cfg.provider, config.Provider_Kind.OpenAI)
+	testing.expect_value(t, cfg.endpoint, config.Endpoint{"http://env/v1", "env-model", "file-key"})
+
+	cfg, problem = config.load(home, environment, {provider = "anthropic"}, context.temp_allocator)
+	testing.expect_value(t, problem, "")
+	testing.expect_value(t, cfg.provider, config.Provider_Kind.Anthropic)
+	testing.expect_value(t, cfg.endpoint, config.Endpoint{"https://api.anthropic.com", "claude-file", "claude-key"})
+	testing.expect_value(t, len(cfg.secrets), 2)
+
+	cfg, problem = config.load(home, environment, {provider = "anthropic", model = "claude-flag", anthropic_base_url = "https://proxy/"}, context.temp_allocator)
+	testing.expect_value(t, problem, "")
+	testing.expect_value(t, cfg.endpoint, config.Endpoint{"https://proxy", "claude-flag", "claude-key"})
+
+	_, problem = config.load(home, environment, {provider = "anthropic", base_url = "http://other/v1"}, context.temp_allocator)
+	testing.expect(t, problem != "", "--base-url was accepted for anthropic")
+	_, problem = config.load(home, environment, {anthropic_base_url = "https://proxy"}, context.temp_allocator)
+	testing.expect(t, problem != "", "--anthropic-base-url was accepted for openai")
+	_, problem = config.load(home, environment, {provider = "other"}, context.temp_allocator)
+	testing.expect(t, problem != "", "unknown provider was accepted")
+}
+
+@(test)
+config_selects_the_provider_by_layer :: proc(t: ^testing.T) {
+	home := make_dir(t)
+	write_config(t, home, `{"provider":"anthropic"}`)
+	key := config.Overrides{anthropic_api_key = "k"}
+	cfg, _ := config.load(home, key, {}, context.temp_allocator)
+	testing.expect_value(t, cfg.provider, config.Provider_Kind.Anthropic)
+	testing.expect_value(t, cfg.model, config.DEFAULT_ANTHROPIC_MODEL)
+	cfg, _ = config.load(home, {provider = "openai"}, {}, context.temp_allocator)
+	testing.expect_value(t, cfg.provider, config.Provider_Kind.OpenAI)
+	key.provider = "openai"
+	cfg, _ = config.load(home, key, {provider = "anthropic"}, context.temp_allocator)
+	testing.expect_value(t, cfg.provider, config.Provider_Kind.Anthropic)
+}
+
+@(test)
+config_finds_the_anthropic_key :: proc(t: ^testing.T) {
+	home := make_dir(t)
+	flags := config.Overrides{provider = "anthropic"}
+	_, problem := config.load(home, {}, flags, context.temp_allocator)
+	testing.expect(t, strings.contains(problem, "auth login anthropic"), problem)
+
+	testing.expect_value(t, credentials.store(home, "stored-key"), nil)
+	cfg: config.Config
+	cfg, problem = config.load(home, {}, flags, context.temp_allocator)
+	testing.expect_value(t, problem, "")
+	testing.expect_value(t, cfg.api_key, "stored-key")
+
+	// The variable wins, but the stored key is still redacted.
+	cfg, problem = config.load(home, {anthropic_api_key = "env-key"}, flags, context.temp_allocator)
+	testing.expect_value(t, problem, "")
+	testing.expect_value(t, cfg.api_key, "env-key")
+	testing.expect(t, slice.contains(cfg.secrets, "stored-key"))
+
+	// The other provider never gets it as its own key.
+	cfg, problem = config.load(home, {anthropic_api_key = "env-key"}, {}, context.temp_allocator)
+	testing.expect_value(t, problem, "")
+	testing.expect_value(t, cfg.api_key, "")
+	testing.expect_value(t, len(cfg.secrets), 2)
+}
+
+@(test)
+config_sends_the_anthropic_key_only_to_safe_urls :: proc(t: ^testing.T) {
+	home := make_dir(t)
+	key := config.Overrides{anthropic_api_key = "k"}
+	for url in ([]string{"https://proxy.example/x", "http://127.0.0.1:1", "http://localhost", "http://[::1]:80/"}) {
+		_, problem := config.load(home, key, {provider = "anthropic", anthropic_base_url = url}, context.temp_allocator)
+		testing.expectf(t, problem == "", "refused %s: %s", url, problem)
+	}
+	for url in ([]string{
+		"http://proxy.example", "http://localhost.example", "http://127.0.0.1.example", "http://127.0.0.1@example",
+		"http://localhost:x@example", "https://api.anthropic.com@example", "http://localhost\\@example", "ftp://localhost",
+	}) {
+		_, problem := config.load(home, key, {provider = "anthropic", anthropic_base_url = url}, context.temp_allocator)
+		testing.expectf(t, problem != "", "accepted %s", url)
+	}
+}
+
+@(test)
+args_auth_never_takes_or_repeats_a_key :: proc(t: ^testing.T) {
+	args, problem := config.parse_args({"auth", "login", "anthropic"}, context.temp_allocator)
+	testing.expect_value(t, problem, "")
+	testing.expect_value(t, args.command, config.Command.Login)
+	args, problem = config.parse_args({"auth", "logout", "anthropic"}, context.temp_allocator)
+	testing.expect_value(t, problem, "")
+	testing.expect_value(t, args.command, config.Command.Logout)
+
+	for argv in ([][]string {
+		{"auth"}, {"auth", "login"}, {"auth", "login", "openai"},
+		{"auth", "login", "sk-fake"}, {"auth", "login", "anthropic", "sk-fake"}, {"auth", "login", "anthropic", "--key=sk-fake"},
+		{"--api-key=sk-fake"}, {"--api-key", "sk-fake"}, {"--anthropic-api-key=sk-fake", "auth", "login", "anthropic"},
+	}) {
+		_, problem = config.parse_args(argv, context.temp_allocator)
+		testing.expectf(t, problem != "", "accepted %v", argv)
+		testing.expectf(t, !strings.contains(problem, "sk-fake"), "repeated the key: %s", problem)
 	}
 }

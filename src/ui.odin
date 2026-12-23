@@ -31,6 +31,7 @@ ui_observer :: proc(ui: ^UI) -> agent.Observer {
 		text        = ui_text,
 		tool_call   = ui_tool_call,
 		tool_result = ui_tool_result,
+		usage       = ui_usage,
 		warning     = ui_warning,
 	}
 }
@@ -71,9 +72,18 @@ ui_tool_result :: proc(data: rawptr, result: tools.Result) {
 	}
 }
 
+ui_usage :: proc(data: rawptr, usage: provider.Usage) {
+	ui := (^UI)(data)
+	ui_end_line(ui)
+	ui_dim(ui, fmt.tprintf(
+		"[tokens] input %d (%d from cache, %d written to cache), output %d\n",
+		usage.input, usage.cache_read, usage.cache_write, usage.output,
+	))
+}
+
 ui_warning :: proc(data: rawptr, message: string) {
 	ui_end_line((^UI)(data))
-	fmt.eprintfln("openvoid: warning: %s", message)
+	fmt.eprintfln("openvoid: warning: %s", textutil.printable(message, context.temp_allocator))
 }
 
 ui_error :: proc(ui: ^UI, message: string) {

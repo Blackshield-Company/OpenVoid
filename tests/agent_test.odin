@@ -47,7 +47,7 @@ agent_feeds_tool_results_back :: proc(t: ^testing.T) {
 		{role = .Assistant, content = "done"},
 	}}
 	a: agent.Agent
-	agent.init(&a, {model = scripted(&script), gate = &gate, secret = "sk-secret"})
+	agent.init(&a, {model = scripted(&script), gate = &gate, secrets = {"other", "sk-secret"}})
 	defer agent.destroy(&a)
 
 	err := agent.run(&a, "go")
@@ -58,6 +58,8 @@ agent_feeds_tool_results_back :: proc(t: ^testing.T) {
 	}
 	testing.expect_value(t, script.seen[3].content, "key is [redacted] \ufffd")
 	testing.expect_value(t, script.seen[3].tool_call_id, "1")
+	testing.expect(t, !script.seen[3].failed)
+	testing.expect(t, script.seen[4].failed)
 	testing.expect_value(t, script.seen[4].content, "error: permission denied: path is outside the workspace")
 	testing.expect(t, strings.has_prefix(script.seen[5].content, "error: arguments are not a valid JSON object"))
 	// Broken arguments must not be sent back to the server.
@@ -97,14 +99,14 @@ agent_drops_a_prompt_that_was_never_answered :: proc(t: ^testing.T) {
 @(test)
 session_is_private_valid_jsonl_without_the_key :: proc(t: ^testing.T) {
 	home := make_dir(t)
-	s, err := session.open(home, "sk-secret")
+	s, err := session.open(home, {"sk-secret", "sk-other"})
 	testing.expect_value(t, err, nil)
 	defer session.close(&s)
 	testing.expect(t, strings.has_prefix(s.path, join(home, ".local/share/openvoid/sessions/")))
 
 	testing.expect_value(t, session.write_start(&s, "0", "model", "/w"), nil)
 	testing.expect_value(t, session.write_message(&s, {role = .User, content = "my key: sk-secret\n\xff\x1b"}), nil)
-	testing.expect_value(t, session.write_message(&s, {role = .Tool, content = "no", tool_call_id = "1"}, true), nil)
+	testing.expect_value(t, session.write_message(&s, {role = .Tool, content = "no", tool_call_id = "1", failed = true}), nil)
 
 	info, stat_err := os.stat(s.path, context.temp_allocator)
 	testing.expect_value(t, stat_err, nil)

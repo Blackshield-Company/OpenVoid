@@ -19,6 +19,19 @@ Message :: struct {
 	content:      string,
 	tool_calls:   []Tool_Call, // Assistant only
 	tool_call_id: string,      // Tool only: the call this answers
+	failed:       bool,        // Tool only: the call failed
+	usage:        Usage,       // Assistant only
+	// Assistant only: the reply in the provider's own format, for providers
+	// that must get it back unchanged. Opaque to everyone else.
+	native:       string,
+}
+
+// Tokens of one model turn. All zero if the server did not report them.
+Usage :: struct {
+	input:       int, // all input, including the two below
+	cache_read:  int,
+	cache_write: int,
+	output:      int,
 }
 
 Tool_Spec :: struct {
@@ -42,6 +55,7 @@ Text_Kind :: enum {
 Sink :: struct {
 	data: rawptr,
 	emit: proc(data: rawptr, kind: Text_Kind, text: string),
+	warn: proc(data: rawptr, message: string), // for example before a retry
 }
 
 Error_Kind :: enum {

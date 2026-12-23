@@ -22,6 +22,7 @@ Observer :: struct {
 	text:        proc(data: rawptr, kind: provider.Text_Kind, text: string),
 	tool_call:   proc(data: rawptr, call: provider.Tool_Call),
 	tool_result: proc(data: rawptr, result: tools.Result),
+	usage:       proc(data: rawptr, usage: provider.Usage),
 	warning:     proc(data: rawptr, message: string),
 }
 
@@ -30,8 +31,8 @@ Options :: struct {
 	gate:      ^permissions.Gate,
 	session:   ^session.Session, // nil: no transcript
 	observer:  Observer,
-	secret:    string, // redacted from tool results
-	max_turns: int,    // 0: DEFAULT_MAX_TURNS
+	secrets:   []string, // redacted from tool results; not owned
+	max_turns: int,      // 0: DEFAULT_MAX_TURNS
 }
 
 // Must not be moved after `init`: the history lives in the embedded arena.
@@ -94,11 +95,14 @@ step :: proc(a: ^Agent) -> (done: bool, err: provider.Error) {
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	allocator := virtual.arena_allocator(&a.arena)
 
-	sink := provider.Sink{a.observer.data, a.observer.text}
+	sink := provider.Sink{a.observer.data, a.observer.text, a.observer.warning}
 	message: provider.Message
 	message, err = a.model.complete(a.model.data, {a.history[:], a.specs}, sink, allocator)
 	if err.kind != .None {
 		return
+	}
+	if message.usage != {} && a.observer.usage != nil {
+		a.observer.usage(a.observer.data, message.usage)
 	}
 
 	// Malformed arguments are reported to the model below, but servers reject
@@ -124,13 +128,13 @@ step :: proc(a: ^Agent) -> (done: bool, err: provider.Error) {
 				a.observer.tool_call(a.observer.data, call)
 			}
 			result = tools.execute(a.gate, call.name, call.arguments, context.temp_allocator)
-			result.output = textutil.redact(result.output, a.secret, context.temp_allocator)
+			result.output = textutil.redact(result.output, a.secrets, context.temp_allocator)
 			if a.observer.tool_result != nil {
 				a.observer.tool_result(a.observer.data, result)
 			}
 		}
 		content := fmt.tprintf("error: %s", result.output) if result.failed else result.output
-		add(a, {role = .Tool, content = valid_text(a, content), tool_call_id = call.id}, result.failed)
+		add(a, {role = .Tool, content = valid_text(a, content), tool_call_id = call.id, failed = result.failed})
 	}
 	if interrupt.requested() {
 		return false, {.Interrupted, "interrupted"}
@@ -140,12 +144,12 @@ step :: proc(a: ^Agent) -> (done: bool, err: provider.Error) {
 
 // Adds a message to the history and the transcript.
 @(private)
-add :: proc(a: ^Agent, message: provider.Message, failed := false) {
+add :: proc(a: ^Agent, message: provider.Message) {
 	append(&a.history, message)
 	if a.session == nil || a.session_failed {
 		return
 	}
-	if err := session.write_message(a.session, message, failed); err != nil {
+	if err := session.write_message(a.session, message); err != nil {
 		a.session_failed = true
 		if a.observer.warning != nil {
 			a.observer.warning(a.observer.data, "cannot write the session transcript; it is incomplete")

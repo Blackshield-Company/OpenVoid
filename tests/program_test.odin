@@ -1,0 +1,145 @@
+package tests
+
+import "core:fmt"
+import "core:os"
+import "core:strings"
+import "core:testing"
+
+import "../src/credentials"
+
+// Runs the built program with a clean environment.
+run_program :: proc(t: ^testing.T, home, workspace: string, environment, arguments: []string) -> (code: int, stdout, stderr: string) {
+	command := make([dynamic]string, context.temp_allocator)
+	append(&command, os.get_env("OPENVOID_BIN", context.temp_allocator))
+	append(&command, ..arguments)
+	env := make([dynamic]string, context.temp_allocator)
+	append(&env, fmt.tprintf("HOME=%s", home), "PATH=/usr/bin:/bin")
+	append(&env, ..environment)
+
+	state, out, errors, err := os.process_exec({working_dir = workspace, command = command[:], env = env[:]}, context.temp_allocator)
+	testing.expect_value(t, err, nil)
+	return state.exit_code, string(out), string(errors)
+}
+
+transcript :: proc(t: ^testing.T, home: string) -> string {
+	dir := join(home, ".local/share/openvoid/sessions")
+	entries, _ := os.read_all_directory_by_path(dir, context.temp_allocator)
+	if !testing.expect_value(t, len(entries), 1) {
+		return ""
+	}
+	return get(entries[0].fullpath)
+}
+
+// One command that tries to get at the key in every way but encoding it.
+LEAK :: `env; cat .config/openvoid/credentials.json; echo ran`
+
+@(test)
+program_keeps_the_anthropic_key_to_itself :: proc(t: ^testing.T) {
+	STORED :: "sk-ant-stored-fake-key"
+	home := make_dir(t)
+	testing.expect_value(t, credentials.store(home, STORED), nil)
+
+	call :: proc(index: int, name, input: string) -> string {
+		quoted, _ := strings.replace_all(input, `"`, `\"`, context.temp_allocator)
+		return fmt.tprintf(
+			`{{"type":"content_block_start","index":%d,"content_block":{{"type":"tool_use","id":"toolu_%d","name":"%s","input":{{}}}}}}` + "\n\n" +
+			`data: {{"type":"content_block_delta","index":%d,"delta":{{"type":"input_json_delta","partial_json":"%s"}}}}` + "\n\n" +
+			`data: {{"type":"content_block_stop","index":%d}}`,
+			index, index, name, index, quoted, index,
+		)
+	}
+	replies := []string {
+		error_reply(529, OVERLOADED, "retry-after: 1\r\n"),
+		event_stream(
+			START,
+			call(0, "run_command", `{"command":"` + LEAK + `"}`),
+			call(1, "read_file", `{"path":".config/openvoid/credentials.json"}`),
+			stop_with("tool_use"),
+			STOP,
+		),
+		event_stream(..text_reply("all done")),
+	}
+	server: Fake_Server
+	server_start(t, &server, replies)
+	code, stdout, stderr := run_program(t, home, home,
+		{"ANTHROPIC_API_KEY=" + FAKE_KEY, "OPENVOID_PROVIDER=anthropic", "OPENVOID_BASE_URL=http://127.0.0.1:1/v1"},
+		{"--anthropic-base-url", server.url, "--yes", "run", "go"},
+	)
+	requests := server_stop(&server)
+	session := transcript(t, home)
+
+	testing.expect_value(t, code, 0)
+	testing.expect_value(t, stdout, "all done\n")
+	testing.expect(t, strings.contains(stderr, "retry 1 of 4 in 1.0 s"), stderr)
+	testing.expect(t, strings.contains(stderr, "[tokens] input 123 (100 from cache, 20 written to cache), output 42"), stderr)
+	testing.expect(t, strings.contains(session, `ran\n`), session)
+	testing.expect(t, strings.contains(session, "this file holds credentials"), session)
+	testing.expect(t, strings.contains(session, `[redacted]`), session)
+	testing.expect(t, !strings.contains(session, "ANTHROPIC_API_KEY"), "the command saw the variable")
+
+	if !testing.expect_value(t, len(requests), 3) {
+		return
+	}
+	last := request_body(requests[2])
+	testing.expect(t, strings.contains(last, `"content":[{"type":"tool_result","tool_use_id":"toolu_0"`), last)
+	testing.expect(t, strings.contains(last, `},{"type":"tool_result","tool_use_id":"toolu_1"`), last)
+	testing.expect(t, strings.contains(last, `"is_error":true`), last)
+	for request in requests {
+		testing.expect_value(t, header_value(request, "x-api-key"), FAKE_KEY)
+	}
+	for key in ([]string{FAKE_KEY, STORED}) {
+		for text in ([]string{stdout, stderr, session, last}) {
+			testing.expect(t, !strings.contains(text, key), "a key leaked")
+		}
+	}
+}
+
+@(test)
+program_never_gives_the_key_to_the_other_provider :: proc(t: ^testing.T) {
+	home := make_dir(t)
+	testing.expect_value(t, credentials.store(home, FAKE_KEY), nil)
+	server: Fake_Server
+	server_start(t, &server, {
+		event_stream(
+			`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"run_command","arguments":"{\"command\":\"` + LEAK + `\"}"}}]},"finish_reason":"tool_calls"}]}`,
+			"[DONE]",
+		),
+		event_stream(`{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}`, "[DONE]"),
+	})
+	code, stdout, stderr := run_program(t, home, home,
+		{"ANTHROPIC_API_KEY=" + FAKE_KEY},
+		{"--base-url", fmt.tprintf("%s/v1", server.url), "--yes", "run", "go"},
+	)
+	requests := server_stop(&server)
+	session := transcript(t, home)
+
+	testing.expect_value(t, code, 0)
+	testing.expect_value(t, len(requests), 2)
+	testing.expect(t, strings.contains(session, "[redacted]"), session)
+	for text in requests {
+		testing.expect(t, !strings.contains(text, FAKE_KEY), "the key was sent to the other provider")
+	}
+	for text in ([]string{stdout, stderr, session}) {
+		testing.expect(t, !strings.contains(text, FAKE_KEY), "the key leaked")
+	}
+}
+
+@(test)
+program_auth_commands :: proc(t: ^testing.T) {
+	home := make_dir(t)
+	code, _, stderr := run_program(t, home, home, {}, {"--provider", "anthropic", "run", "go"})
+	testing.expect_value(t, code, 2)
+	testing.expect(t, strings.contains(stderr, "auth login anthropic"), stderr)
+
+	code, _, stderr = run_program(t, home, home, {}, {"auth", "login", "anthropic"})
+	testing.expect_value(t, code, 2)
+	testing.expect(t, strings.contains(stderr, "needs a terminal"), stderr)
+
+	testing.expect_value(t, credentials.store(home, FAKE_KEY), nil)
+	code, _, stderr = run_program(t, home, home, {}, {"auth", "logout", "anthropic"})
+	testing.expect_value(t, code, 0)
+	testing.expect(t, !os.exists(credentials.path(home, context.temp_allocator)))
+	code, _, stderr = run_program(t, home, home, {}, {"auth", "logout", "anthropic"})
+	testing.expect_value(t, code, 0)
+	testing.expect(t, strings.contains(stderr, "No key was stored"), stderr)
+}

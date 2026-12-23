@@ -122,13 +122,16 @@ kill_group :: proc(process: os.Process) {
 	posix.killpg(posix.pid_t(process.pid), .SIGKILL)
 }
 
-// The environment without the API key, which commands have no use for.
+// The environment without the API keys, which commands have no use for.
 @(private)
 child_environment :: proc(allocator: runtime.Allocator) -> []string {
 	inherited, _ := os.environ(allocator)
 	kept := make([dynamic]string, 0, len(inherited), allocator)
 	for entry in inherited {
-		if entry != "" && !strings.has_prefix(entry, config.ENV_API_KEY + "=") {
+		name, _, _ := strings.partition(entry, "=")
+		switch name {
+		case "", config.ENV_API_KEY, config.ENV_ANTHROPIC_API_KEY:
+		case:
 			append(&kept, entry)
 		}
 	}

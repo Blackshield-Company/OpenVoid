@@ -7,8 +7,12 @@ import "core:fmt"
 import "core:strings"
 
 // Parses exactly one strict JSON object. core:encoding/json accepts trailing
-// data after the first value, so the end of input is checked here.
+// data after the first value, so the end of input is checked here. It also cuts
+// a string short at a raw control character or a bad escape, without an error.
 parse_object :: proc(data: string, allocator := context.allocator) -> (object: json.Object, ok: bool) {
+	if !has_valid_strings(data) {
+		return
+	}
 	parser := json.make_parser(data, .JSON, false, allocator)
 	value, err := json.parse_value(&parser)
 	if err != nil || parser.curr_token.kind != .EOF {
@@ -22,18 +26,63 @@ parse_object :: proc(data: string, allocator := context.allocator) -> (object: j
 	return
 }
 
+@(private)
+has_valid_strings :: proc(data: string) -> bool {
+	in_string := false
+	for i := 0; i < len(data); i += 1 {
+		switch c := data[i]; {
+		case c == '"':
+			in_string = !in_string
+		case !in_string:
+		case c < 0x20:
+			return false
+		case c == '\\':
+			i += 1
+			if i >= len(data) {
+				return false
+			}
+			switch data[i] {
+			case '"', '\\', '/', 'b', 'f', 'n', 'r', 't':
+			case 'u':
+				if i + 4 >= len(data) {
+					return false
+				}
+				for digit in data[i + 1:i + 5] {
+					switch digit {
+					case '0' ..= '9', 'a' ..= 'f', 'A' ..= 'F':
+					case:
+						return false
+					}
+				}
+				i += 4
+			case:
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // Returns the string at `key`, or false when it is absent or another type.
 string_field :: proc(object: json.Object, key: string) -> (value: string, ok: bool) {
 	return object[key].(json.String)
 }
 
-// Replaces every occurrence of `secret`. Always returns a new allocation.
-redact :: proc(s, secret: string, allocator := context.allocator) -> string {
-	if secret == "" {
-		return strings.clone(s, allocator)
+// Replaces every occurrence of each secret. Empty secrets are ignored. Always
+// returns a new allocation.
+redact :: proc(s: string, secrets: []string, allocator := context.allocator) -> string {
+	result := strings.clone(s, allocator)
+	for secret in secrets {
+		if secret == "" {
+			continue
+		}
+		replaced, was_allocation := strings.replace_all(result, secret, "[redacted]", allocator)
+		if was_allocation {
+			delete(result, allocator)
+			result = replaced
+		}
 	}
-	replaced, was_allocation := strings.replace_all(s, secret, "[redacted]", allocator)
-	return replaced if was_allocation else strings.clone(s, allocator)
+	return result
 }
 
 // Makes text from the model or a tool safe to show: control characters and

@@ -93,6 +93,10 @@ tools_report_bad_calls :: proc(t: ^testing.T) {
 		{"list_dir", `{"path":"binary"}`},
 		{"write_file", `{"path":"x"}`},
 		{"write_file", `{"path":".","content":""}`},
+		// The core parser would cut these short and report success.
+		{"write_file", "{\"path\":\"cut\",\"content\":\"a\tb\"}"},
+		{"write_file", `{"path":"cut","content":"a\qb"}`},
+		{"write_file", `{"path":"cut","content":"a\u12"}`},
 		{"run_command", `{"command":" "}`},
 		{"run_command", `{"command":"true\u0000; false"}`},
 	}
@@ -100,6 +104,7 @@ tools_report_bad_calls :: proc(t: ^testing.T) {
 		result := run_tool(&gate, c[0], c[1])
 		testing.expectf(t, result.failed && result.output != "", "%s %s gave %v", c[0], c[1], result)
 	}
+	testing.expect(t, !os.exists(join(root, "cut")))
 }
 
 @(test)
@@ -154,8 +159,10 @@ command_does_not_wait_for_background_processes :: proc(t: ^testing.T) {
 
 @(test)
 command_does_not_inherit_the_api_key :: proc(t: ^testing.T) {
-	os.set_env("OPENVOID_API_KEY", "sk-secret")
-	defer os.unset_env("OPENVOID_API_KEY")
-	result := tools.shell(make_dir(t), "echo \"[$OPENVOID_API_KEY]\"", 20 * time.Second, context.temp_allocator)
-	testing.expect_value(t, result.output, "exit code: 0\n[]\n")
+	for name in ([]string{"OPENVOID_API_KEY", "ANTHROPIC_API_KEY"}) {
+		os.set_env(name, "sk-secret")
+		defer os.unset_env(name)
+		result := tools.shell(make_dir(t), "env | grep -c sk-secret", 20 * time.Second, context.temp_allocator)
+		testing.expect_value(t, result.output, "exit code: 1\n0\n")
+	}
 }

@@ -1,10 +1,11 @@
 # OpenVoid
 
 A terminal AI agent harness written in [Odin](https://odin-lang.org). It sends
-your prompt to an OpenAI-compatible chat API, streams the answer, and lets the
-model read, list and write files and run commands in the current directory.
+your prompt to an OpenAI-compatible chat API or to Claude, streams the answer,
+and lets the model read, list and write files and run commands in the current
+directory.
 
-Status: first milestone, a small working skeleton. See [Status](#status).
+Status: an early version, a small working skeleton. See [Status](#status).
 
 ## Build
 
@@ -26,8 +27,10 @@ openvoid run "what does build.sh do?" # one prompt, then exit
 
 | Option | Meaning |
 | --- | --- |
+| `--provider <name>` | `openai` (any compatible server, the default) or `anthropic` |
 | `--model <name>` | model to use |
-| `--base-url <url>` | API base URL, including `/v1` |
+| `--base-url <url>` | API base URL of `openai`, including `/v1` |
+| `--anthropic-base-url <url>` | API base URL of `anthropic`, without `/v1` |
 | `-y`, `--yes` | allow file writes and commands without asking |
 | `-h`, `--help` | show help |
 | `--version` | show the version |
@@ -36,26 +39,53 @@ Ctrl-C stops the current reply or command. The answer goes to stdout and
 everything else to stderr. Exit codes: 0 success, 1 failure, 2 bad arguments or
 settings, 130 interrupted.
 
-## Settings
+## Claude
 
-Later sources override earlier ones:
-
-1. Defaults: `http://127.0.0.1:8080/v1`, model `local-model`, no API key
-2. `~/.config/openvoid/config.json`
-3. `OPENVOID_BASE_URL`, `OPENVOID_MODEL`, `OPENVOID_API_KEY`
-4. Options
-
-```json
-{
-	"base_url": "http://127.0.0.1:8080/v1",
-	"model": "local-model",
-	"api_key": "optional"
-}
+```sh
+openvoid auth login anthropic   # asks for the API key without showing it
+openvoid --provider anthropic
+openvoid auth logout anthropic  # deletes the stored key
 ```
 
-There is no option for the key, because other users can see command lines. The
-key is replaced with `[redacted]` in tool results, server errors and
-transcripts, and is removed from the environment of commands.
+The key is stored in `~/.config/openvoid/credentials.json`, readable only by
+you. `ANTHROPIC_API_KEY` overrides the stored key.
+
+After each model turn, OpenVoid shows the tokens used:
+
+```
+[tokens] input 5212 (5000 from cache, 200 written to cache), output 345
+```
+
+The system prompt, the tools and the conversation so far are cached for five
+minutes after their last use, which makes long sessions cheaper. Very short
+prompts are not cached.
+
+If the API is overloaded or a rate limit is reached, OpenVoid retries up to four
+times and waits as long as the server asks, but at most two minutes.
+
+## Settings
+
+Later sources override earlier ones: defaults, then
+`~/.config/openvoid/config.json`, then environment variables, then options.
+Each provider has its own settings:
+
+| In `config.json` | Variable | Default |
+| --- | --- | --- |
+| `provider` | `OPENVOID_PROVIDER` | `openai` |
+| `base_url` | `OPENVOID_BASE_URL` | `http://127.0.0.1:8080/v1` |
+| `model` | `OPENVOID_MODEL` | `local-model` |
+| `api_key` | `OPENVOID_API_KEY` | none |
+| `anthropic_base_url` | `OPENVOID_ANTHROPIC_BASE_URL` | `https://api.anthropic.com` |
+| `anthropic_model` | `OPENVOID_ANTHROPIC_MODEL` | `claude-opus-5-6` |
+| not allowed | `ANTHROPIC_API_KEY` | the stored key |
+
+`--model` applies to the provider in use. `base_url` never applies to
+`anthropic`, so the Anthropic key only goes to `anthropic_base_url`. That URL
+must use HTTPS unless it is on this computer.
+
+There is no option for a key, because other users can see command lines. Keys
+are replaced with `[redacted]` in tool results, server errors and transcripts,
+and are removed from the environment of commands.
 
 ## Tools and permissions
 
@@ -67,12 +97,14 @@ transcripts, and is removed from the environment of commands.
 | `run_command` | yes | first 32 KiB of output, 120 seconds |
 
 The workspace is the directory you start in. File tools refuse any path that
-leaves it, also through `..` or symlinks. Without a terminal to ask on, writes
+leaves it, also through `..` or symlinks. They also refuse the file with the
+Anthropic key, even inside the workspace. Without a terminal to ask on, writes
 and commands are refused unless you pass `--yes`.
 
 **`run_command` is not sandboxed.** An approved command runs with your full
 rights and can reach files outside the workspace, so with `--yes` the model can
-too. The model can read every file in the workspace without asking, and what it
+too. That includes the stored key: redaction hides the key itself, but not an
+encoded copy, and a command could send it elsewhere. The model can read every file in the workspace without asking, and what it
 reads is sent to the configured API.
 
 ## Transcripts
@@ -88,7 +120,11 @@ Works: everything above.
 Missing or limited:
 
 - No MCP support, only a planned interface: [docs/mcp.md](docs/mcp.md).
-- One provider type: OpenAI-compatible streaming chat completions.
+- The Anthropic provider is tested against a local fake server only, not yet
+  against the real API.
+- Claude's effort and thinking settings are the model's defaults. A reply is
+  limited to 64,000 tokens; a longer one ends in an error.
+- Token counts are shown for `anthropic` only.
 - A conversation is never shortened, so a long session can exceed the model's
   context and fail. Transcripts cannot be resumed.
 - A prompt gets at most 16 model turns.

@@ -10,14 +10,14 @@ build() {
 }
 
 run_tests() {
-	mkdir -p "$root/build"
+	build # some tests run the program itself
 	local home
 	home="$(mktemp -d "$root/build/test-home.XXXXXX")"
 	# Expanded now, because `home` is out of scope when the trap runs.
 	# shellcheck disable=SC2064
 	trap "rm -rf '$home'" EXIT
 	# One thread, because some tests change the environment.
-	HOME="$home" nice -n 19 odin test "$root/tests" -out:"$root/build/tests" "${flags[@]}" \
+	HOME="$home" OPENVOID_BIN="$root/build/openvoid" nice -n 19 odin test "$root/tests" -out:"$root/build/tests" "${flags[@]}" \
 		-define:ODIN_TEST_THREADS=1 \
 		-define:ODIN_TEST_FANCY=false \
 		-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true

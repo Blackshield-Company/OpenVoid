@@ -8,6 +8,8 @@ Command :: enum {
 	Run,
 	Help,
 	Version,
+	Login,
+	Logout,
 }
 
 Args :: struct {
@@ -28,6 +30,8 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 			switch {
 			case args.command == .Repl && arg == "run" && !only_positional:
 				args.command = .Run
+			case args.command == .Repl && arg == "auth" && !only_positional:
+				return parse_auth(argv[i + 1:])
 			case args.command == .Run && !have_prompt:
 				args.prompt = arg
 				have_prompt = true
@@ -43,7 +47,7 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 		has_inline := strings.contains(arg, "=")
 
 		switch name {
-		case "--model", "--base-url":
+		case "--provider", "--model", "--base-url", "--anthropic-base-url":
 			value := inline_value
 			if !has_inline {
 				i += 1
@@ -54,10 +58,11 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 			if value == "" {
 				return {}, fmt.aprintf("%s needs a value", name, allocator = allocator)
 			}
-			if name == "--model" {
-				args.flags.model = value
-			} else {
-				args.flags.base_url = value
+			switch name {
+			case "--provider":           args.flags.provider = value
+			case "--model":              args.flags.model = value
+			case "--base-url":           args.flags.base_url = value
+			case "--anthropic-base-url": args.flags.anthropic_base_url = value
 			}
 			continue
 		}
@@ -72,7 +77,8 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 		case "--yes", "-y":
 			args.assume_yes = true
 		case:
-			return {}, fmt.aprintf("unknown option %q", arg, allocator = allocator)
+			// Without the value, which might be a key.
+			return {}, fmt.aprintf("unknown option %q", name, allocator = allocator)
 		}
 	}
 
@@ -80,4 +86,22 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 		return {}, "run needs a prompt"
 	}
 	return
+}
+
+// The words after "auth". Problems do not repeat them: someone may have put
+// the key there.
+@(private)
+parse_auth :: proc(words: []string) -> (args: Args, problem: string) {
+	for word in words {
+		if word == "--help" || word == "-h" {
+			return {command = .Help}, ""
+		}
+	}
+	if len(words) == 2 && words[1] == "anthropic" {
+		switch words[0] {
+		case "login":  return {command = .Login}, ""
+		case "logout": return {command = .Logout}, ""
+		}
+	}
+	return {}, "use 'openvoid auth login anthropic' or 'openvoid auth logout anthropic'; the key is asked for, never an argument"
 }

@@ -11,9 +11,9 @@ import "../provider"
 import "../textutil"
 
 Session :: struct {
-	file:   ^os.File,
-	path:   string,
-	secret: string, // redacted from every record
+	file:    ^os.File,
+	path:    string,
+	secrets: []string, // redacted from every record; not owned
 }
 
 @(private)
@@ -36,7 +36,7 @@ Message_Record :: struct {
 	status:       string `json:"status,omitempty"`, // "error" for a failed tool call
 }
 
-open :: proc(home, secret: string, allocator := context.allocator) -> (s: Session, err: os.Error) {
+open :: proc(home: string, secrets: []string, allocator := context.allocator) -> (s: Session, err: os.Error) {
 	dir := fmt.tprintf("%s/.local/share/openvoid/sessions", home)
 	if dir_err := os.mkdir_all(dir, os.perm(0o700)); dir_err != nil && dir_err != .Exist {
 		return {}, dir_err
@@ -55,7 +55,7 @@ open :: proc(home, secret: string, allocator := context.allocator) -> (s: Sessio
 		delete(path, allocator)
 		return {}, open_err
 	}
-	return {file = file, path = path, secret = secret}, nil
+	return {file = file, path = path, secrets = secrets}, nil
 }
 
 close :: proc(s: ^Session, allocator := context.allocator) {
@@ -76,7 +76,7 @@ write_start :: proc(s: ^Session, version, model, workspace: string) -> os.Error 
 	})
 }
 
-write_message :: proc(s: ^Session, message: provider.Message, failed := false) -> os.Error {
+write_message :: proc(s: ^Session, message: provider.Message) -> os.Error {
 	calls := make([]provider.Tool_Call, len(message.tool_calls), context.temp_allocator)
 	for call, i in message.tool_calls {
 		calls[i] = {
@@ -92,7 +92,7 @@ write_message :: proc(s: ^Session, message: provider.Message, failed := false) -
 		content      = clean(s, message.content),
 		tool_calls   = calls,
 		tool_call_id = clean(s, message.tool_call_id),
-		status       = "error" if failed else "",
+		status       = "error" if message.failed else "",
 	})
 }
 
@@ -114,7 +114,7 @@ write :: proc(s: ^Session, record: any) -> os.Error {
 // The JSON encoder turns invalid UTF-8 into escapes that are not JSON.
 @(private)
 clean :: proc(s: ^Session, value: string) -> string {
-	redacted := textutil.redact(value, s.secret, context.temp_allocator)
+	redacted := textutil.redact(value, s.secrets, context.temp_allocator)
 	return strings.to_valid_utf8(redacted, "\ufffd", context.temp_allocator)
 }
 

@@ -6,6 +6,7 @@ import "core:os"
 
 import "agent"
 import "config"
+import "credentials"
 import "interrupt"
 import "permissions"
 import "provider"
@@ -22,16 +23,27 @@ USAGE :: `OpenVoid - a terminal agent harness
 Usage:
   openvoid [options]                 start an interactive session
   openvoid run [options] "<prompt>"  answer one prompt and exit
+  openvoid auth login anthropic      ask for an Anthropic API key and store it
+  openvoid auth logout anthropic     delete the stored key
 
 Options:
-  --model <name>     model to use (default ` + config.DEFAULT_MODEL + `)
-  --base-url <url>   OpenAI-compatible API (default ` + config.DEFAULT_BASE_URL + `)
+  --provider <name>  openai (any compatible server, the default) or anthropic
+  --model <name>     model to use (default ` + config.DEFAULT_MODEL + `,
+                     or ` + config.DEFAULT_ANTHROPIC_MODEL + ` with anthropic)
+  --base-url <url>   API of the openai provider
+                     (default ` + config.DEFAULT_BASE_URL + `)
+  --anthropic-base-url <url>
+                     API of the anthropic provider, which gets your key
+                     (default ` + config.DEFAULT_ANTHROPIC_BASE_URL + `)
   -y, --yes          allow file writes and commands without asking
   -h, --help         show this help
   --version          show the version
 
-Settings are read from ~/.config/openvoid/config.json, then from
-OPENVOID_BASE_URL, OPENVOID_MODEL and OPENVOID_API_KEY, then from the options.
+Settings are read from ~/.config/openvoid/config.json, then from the
+environment, then from the options. The variables are OPENVOID_PROVIDER;
+OPENVOID_BASE_URL, OPENVOID_MODEL and OPENVOID_API_KEY for openai; and
+OPENVOID_ANTHROPIC_BASE_URL, OPENVOID_ANTHROPIC_MODEL and ANTHROPIC_API_KEY
+for anthropic. ANTHROPIC_API_KEY overrides the stored key.
 The workspace is the current directory.
 `
 
@@ -67,6 +79,13 @@ run :: proc() -> int {
 		fmt.eprintln("openvoid: HOME is not set")
 		return EXIT_FAILURE
 	}
+	#partial switch args.command {
+	case .Login:
+		return login(home)
+	case .Logout:
+		return logout(home)
+	}
+
 	cfg, config_problem := config.load(home, config.from_environment(startup), args.flags, startup)
 	if config_problem != "" {
 		fmt.eprintfln("openvoid: %s", config_problem)
@@ -82,13 +101,14 @@ run :: proc() -> int {
 	ui_init(&ui)
 	gate := permissions.Gate {
 		root        = root,
+		credentials = credentials.path(home, startup),
 		assume_yes  = args.assume_yes,
 		interactive = ui.can_ask,
 		ask         = ui_ask,
 		ask_data    = &ui,
 	}
 
-	transcript, session_err := session.open(home, cfg.api_key, startup)
+	transcript, session_err := session.open(home, cfg.secrets, startup)
 	if session_err == nil {
 		session_err = session.write_start(&transcript, VERSION, cfg.model, root)
 	}
@@ -97,7 +117,13 @@ run :: proc() -> int {
 	}
 	defer session.close(&transcript, startup)
 
-	model := provider.openai_make(cfg.base_url, cfg.model, cfg.api_key)
+	model: provider.Provider
+	switch cfg.provider {
+	case .OpenAI:
+		model = provider.openai_make(cfg.base_url, cfg.model, cfg.api_key)
+	case .Anthropic:
+		model = provider.anthropic_make(cfg.base_url, cfg.model, cfg.api_key)
+	}
 	defer model.destroy(model.data)
 
 	a: agent.Agent
@@ -106,7 +132,7 @@ run :: proc() -> int {
 		gate     = &gate,
 		session  = &transcript if session_err == nil else nil,
 		observer = ui_observer(&ui),
-		secret   = cfg.api_key,
+		secrets  = cfg.secrets,
 	}) != nil {
 		fmt.eprintln("openvoid: out of memory")
 		return EXIT_FAILURE
@@ -118,6 +144,57 @@ run :: proc() -> int {
 		return prompt_once(&a, &ui, args.prompt)
 	}
 	return repl(&a, &ui, cfg.model)
+}
+
+login :: proc(home: string) -> int {
+	if !os.is_tty(os.stdin) {
+		fmt.eprintln("openvoid: auth login needs a terminal to ask for the key")
+		return EXIT_USAGE
+	}
+	// Without the handler, Ctrl-C would leave the terminal without echo.
+	interrupt.install()
+	key, ok := credentials.read_secret(os.stdin, os.stderr, "Anthropic API key (not shown): ", context.temp_allocator)
+	if interrupt.requested() {
+		return EXIT_INTERRUPTED
+	}
+	if !ok {
+		fmt.eprintln("openvoid: could not read the key; nothing was stored")
+		return EXIT_FAILURE
+	}
+	if problem := credentials.key_problem(key); problem != "" {
+		fmt.eprintfln("openvoid: %s; nothing was stored", problem)
+		return EXIT_FAILURE
+	}
+	path := credentials.path(home, context.temp_allocator)
+	if err := credentials.store(home, key); err != nil {
+		fmt.eprintfln("openvoid: cannot write %s: %s", path, os.error_string(err))
+		return EXIT_FAILURE
+	}
+	fmt.eprintfln("Stored in %s. The key was not checked with Anthropic.", path)
+	note_environment_key()
+	return 0
+}
+
+logout :: proc(home: string) -> int {
+	path := credentials.path(home, context.temp_allocator)
+	existed, err := credentials.remove(home)
+	if err != nil {
+		fmt.eprintfln("openvoid: cannot delete %s: %s", path, os.error_string(err))
+		return EXIT_FAILURE
+	}
+	if existed {
+		fmt.eprintfln("Deleted %s. The key itself stays valid until you revoke it at Anthropic.", path)
+	} else {
+		fmt.eprintln("No key was stored.")
+	}
+	note_environment_key()
+	return 0
+}
+
+note_environment_key :: proc() {
+	if os.get_env(config.ENV_ANTHROPIC_API_KEY, context.temp_allocator) != "" {
+		fmt.eprintln("Note: " + config.ENV_ANTHROPIC_API_KEY + " is set and is used instead of a stored key.")
+	}
 }
 
 prompt_once :: proc(a: ^agent.Agent, ui: ^UI, prompt: string) -> int {
