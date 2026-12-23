@@ -1,0 +1,2 @@
+class TallyError(Exception):
+    pass

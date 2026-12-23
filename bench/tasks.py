@@ -5,6 +5,8 @@ the files in `hidden` were put there. Exit code 0 means solved.
 """
 import textwrap
 
+import hard
+
 
 def d(text):
     return textwrap.dedent(text).lstrip("\n")
@@ -13,8 +15,8 @@ def d(text):
 TASKS = {}
 
 
-def task(name, prompt, files, hidden, check):
-    TASKS[name] = dict(prompt=prompt, files=files, hidden=hidden, check=check)
+def task(name, prompt, files, hidden, check, solution=None, hard=False):
+    TASKS[name] = dict(prompt=prompt, files=files, hidden=hidden, check=check, solution=solution, hard=hard)
 
 
 # 1. Find and fix a bug from a failing test.
@@ -581,3 +583,6 @@ task(
     },
     "python3 -m unittest -q test_shop test_hidden",
 )
+
+
+hard.load(task)

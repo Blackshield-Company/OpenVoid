@@ -29,7 +29,8 @@
 - `src/session`: transcripts
 - `src/interrupt`: the Ctrl-C flag
 - `src/textutil`: strict JSON objects, redaction, removal of terminal codes
-- `bench`: tasks with hidden checks, run with OpenVoid and OpenCode
+- `bench`: tasks with hidden checks, run with OpenVoid and OpenCode. After a change
+  to a hard task run `bench/check_tasks.py`
 - `tests`: one package that tests the packages through their public API
 
 ## Rules

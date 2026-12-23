@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs the same tasks with OpenVoid and OpenCode on the same model.
 
-usage: bench/run.py [--harness openvoid,opencode] [--task a,b] [--runs N]
+usage: bench/run.py [--harness openvoid,opencode] [--task easy|hard|all|a,b] [--runs N]
                     [--url http://127.0.0.1:8080/v1] [--model local-model] [--out DIR]
 OPENVOID_BIN chooses another OpenVoid program than build/openvoid.
 
@@ -28,6 +28,7 @@ from tasks import TASKS
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TIMEOUT = 600
+HARD_TIMEOUT = 1200
 
 
 class Counter:
@@ -170,7 +171,7 @@ def measure(harness, name, url, model, counter, logs, number):
     with open(base / "log.txt", "wb") as log:
         process = subprocess.Popen(command, cwd=workspace, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
         try:
-            process.wait(TIMEOUT)
+            process.wait(HARD_TIMEOUT if task["hard"] else TIMEOUT)
         except subprocess.TimeoutExpired:
             timed_out = True
             os.killpg(process.pid, signal.SIGKILL)
@@ -196,12 +197,13 @@ def measure(harness, name, url, model, counter, logs, number):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--harness", default="openvoid,opencode")
-    parser.add_argument("--task", default=",".join(TASKS))
+    parser.add_argument("--task", default="easy", help="names, or easy, hard or all")
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--url", default="http://127.0.0.1:8080/v1")
     parser.add_argument("--model", default="local-model")
     parser.add_argument("--out", default=str(ROOT / "build/bench"))
     args = parser.parse_args()
+    names = [name for name, task in TASKS.items() if args.task == "all" or args.task == ("hard" if task["hard"] else "easy")] or args.task.split(",")
     out = pathlib.Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     counter = Counter(args.url)
@@ -209,7 +211,7 @@ def main():
     results = []
     with open(out / "results.jsonl", "a") as log:
         for number in range(args.runs):
-            for name in args.task.split(","):
+            for name in names:
                 harnesses = args.harness.split(",")
                 for harness in harnesses if number % 2 == 0 else reversed(harnesses):
                     result = measure(harness, name, url, args.model, counter, out, number)
