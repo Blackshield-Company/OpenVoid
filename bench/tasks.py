@@ -470,8 +470,8 @@ task(
     "Add a coupon system to the shop package. Order gets a method apply_coupon(code). Coupons live in a dict COUPONS in shop/coupons.py: "
     "SAVE10 takes 10 percent off, MINUS5 takes 5.00 off but only if the subtotal is at least 20.00. Money is in integer cents everywhere; "
     "round a percentage discount down. Unknown codes and unmet conditions raise CouponError from shop/errors.py. Only one coupon per order: "
-    "a second apply_coupon raises CouponError, too. The condition is checked when the coupon is applied, and the discount is computed from "
-    "the current subtotal. Shipping is not discounted, but free shipping depends on the subtotal after the discount. Show the discount as its own "
+    "a second apply_coupon raises CouponError, too. The condition is checked when the coupon is applied, but the discount always "
+    "follows the subtotal: items added after the coupon change it. Shipping is not discounted, but free shipping depends on the subtotal after the discount. Show the discount as its own "
     "line in the receipt, between Subtotal and Shipping, only if there is one. Keep the existing tests passing.",
     {
         "shop/__init__.py": "from .order import Order\n",
