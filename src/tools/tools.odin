@@ -26,8 +26,8 @@ BUILTIN := [?]Tool {
 	{
 		spec = {
 			name = "read_file",
-			description = "Read a text file in the workspace. Long files are truncated.",
-			parameters = `{"type":"object","properties":{"path":{"type":"string","description":"File path, relative to the workspace"}},"required":["path"]}`,
+			description = "Read a text file in the workspace. Long files come in parts: go on with offset.",
+			parameters = `{"type":"object","properties":{"path":{"type":"string","description":"File path, relative to the workspace"},"offset":{"type":"integer","description":"First line to read, starting at 1"},"limit":{"type":"integer","description":"Number of lines"}},"required":["path"]}`,
 		},
 		run = read_file,
 	},
@@ -41,8 +41,32 @@ BUILTIN := [?]Tool {
 	},
 	{
 		spec = {
+			name = "grep",
+			description = "Search file contents in the workspace line by line with a regular expression. Returns path:line: text. Skips what .gitignore excludes.",
+			parameters = `{"type":"object","properties":{"pattern":{"type":"string","description":"Regular expression; escape special characters to search for them"},"path":{"type":"string","description":"Directory or file to search, default the whole workspace"},"glob":{"type":"string","description":"Only files with a matching path, such as *.{c,h} or src/**/*.py"},"ignore_case":{"type":"boolean"}},"required":["pattern"]}`,
+		},
+		run = grep,
+	},
+	{
+		spec = {
+			name = "glob",
+			description = "Find files in the workspace by name, newest first. Skips what .gitignore excludes.",
+			parameters = `{"type":"object","properties":{"pattern":{"type":"string","description":"Such as *.odin (in any directory) or src/**/test_*.py"},"path":{"type":"string","description":"Directory to search, default the whole workspace"}},"required":["pattern"]}`,
+		},
+		run = glob_files,
+	},
+	{
+		spec = {
+			name = "edit_file",
+			description = "Replace text in a file. Prefer this to write_file for changing an existing file. The user is asked first.",
+			parameters = `{"type":"object","properties":{"path":{"type":"string","description":"File path, relative to the workspace"},"old_text":{"type":"string","description":"Text to replace, copied exactly from the file, with enough lines around it to be unique"},"new_text":{"type":"string","description":"Text to put in its place"},"replace_all":{"type":"boolean","description":"Replace every occurrence"}},"required":["path","old_text","new_text"]}`,
+		},
+		run = edit_file,
+	},
+	{
+		spec = {
 			name = "write_file",
-			description = "Create or replace a text file in the workspace. The user is asked first.",
+			description = "Create or replace a whole text file in the workspace. The user is asked first.",
 			parameters = `{"type":"object","properties":{"path":{"type":"string","description":"File path, relative to the workspace"},"content":{"type":"string","description":"The complete new content"}},"required":["path","content"]}`,
 		},
 		run = write_file,
@@ -51,7 +75,7 @@ BUILTIN := [?]Tool {
 		spec = {
 			name = "run_command",
 			description = "Run a shell command in the workspace and return its exit code and output. The user is asked first.",
-			parameters = `{"type":"object","properties":{"command":{"type":"string","description":"Command line for /bin/sh"}},"required":["command"]}`,
+			parameters = `{"type":"object","properties":{"command":{"type":"string","description":"Command line for /bin/sh"},"timeout":{"type":"integer","description":"Seconds, default 120, at most 600"}},"required":["command"]}`,
 		},
 		run = run_command,
 	},

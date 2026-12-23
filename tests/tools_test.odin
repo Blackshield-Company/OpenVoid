@@ -117,7 +117,7 @@ tools_cap_large_reads :: proc(t: ^testing.T) {
 	result := run_tool(&gate, "read_file", `{"path":"exact"}`)
 	testing.expect_value(t, len(result.output), tools.MAX_READ_BYTES)
 	result = run_tool(&gate, "read_file", `{"path":"large"}`)
-	testing.expect(t, strings.has_suffix(result.output, "x\n[truncated: first 65536 of 65546 bytes]"))
+	testing.expect(t, strings.has_suffix(result.output, "x\n[truncated: first 65536 bytes of line 1; use run_command for the rest]"))
 }
 
 @(test)
@@ -133,8 +133,10 @@ command_returns_output_and_exit_code :: proc(t: ^testing.T) {
 command_output_is_capped :: proc(t: ^testing.T) {
 	result := tools.shell(make_dir(t), "head -c 1000000 /dev/zero | tr '\\0' x", 20 * time.Second, context.temp_allocator)
 	testing.expect(t, !result.failed)
-	testing.expect(t, len(result.output) < tools.MAX_COMMAND_OUTPUT + 100)
-	testing.expect(t, strings.has_suffix(result.output, "[truncated: first 32768 of 1000000 bytes]"))
+	testing.expect(t, len(result.output) < tools.MAX_OUTPUT_HEAD + tools.MAX_OUTPUT_TAIL + 100)
+	testing.expect(t, strings.contains(result.output, "[967232 bytes left out]"))
+	result = tools.shell(make_dir(t), "echo first; seq 100000; echo last", 20 * time.Second, context.temp_allocator)
+	testing.expect(t, strings.has_prefix(result.output, "exit code: 0\nfirst\n1\n") && strings.has_suffix(result.output, "\n100000\nlast\n"))
 }
 
 @(test)

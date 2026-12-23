@@ -102,21 +102,45 @@ credential_stores :: proc(home: string, allocator := context.allocator) -> []str
 // credentials file. Compares names, so that nothing can be created there
 // either, and for the file also its identity, which catches hard links.
 holds_credentials :: proc(gate: ^Gate, resolved: string) -> bool {
+	guard := make_guard(gate)
+	info, err := os.stat(resolved, context.temp_allocator)
+	return guarded(guard, resolved, info if err == nil else {})
+}
+
+// What `holds_credentials` compares with, resolved once for many paths.
+Guard :: struct {
+	paths:  []string,
+	inode:  u128, // of the credentials file, 0 if there is none
+	device: u64,
+}
+
+// In the temp allocator.
+make_guard :: proc(gate: ^Gate) -> (guard: Guard) {
+	paths := make([dynamic]string, context.temp_allocator)
+	add :: proc(paths: ^[dynamic]string, path: string) {
+		real, err := settle(path)
+		append(paths, real if err == .None else path)
+	}
 	for store in gate.stores {
-		real, err := settle(store)
-		if within(real if err == .None else store, resolved) {
+		add(&paths, store)
+	}
+	if gate.credentials != "" {
+		add(&paths, gate.credentials)
+		if info, err := os.stat(gate.credentials, context.temp_allocator); err == nil {
+			guard.inode, guard.device = info.inode, info.device
+		}
+	}
+	guard.paths = paths[:]
+	return
+}
+
+guarded :: proc(guard: Guard, resolved: string, info: os.File_Info) -> bool {
+	for path in guard.paths {
+		if within(path, resolved) {
 			return true
 		}
 	}
-	if gate.credentials == "" {
-		return false
-	}
-	if real, err := settle(gate.credentials); err == .None && real == resolved {
-		return true
-	}
-	secret, secret_err := os.stat(gate.credentials, context.temp_allocator)
-	given, given_err := os.stat(resolved, context.temp_allocator)
-	return secret_err == nil && given_err == nil && secret.inode == given.inode && secret.device == given.device
+	return guard.inode != 0 && guard.inode == info.inode && guard.device == info.device
 }
 
 // Whether a canonical path is the workspace or something below it.

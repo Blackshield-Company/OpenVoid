@@ -14,8 +14,18 @@ import "../permissions"
 import "../sandbox"
 import "../textutil"
 
-MAX_COMMAND_OUTPUT :: 32 * 1024
-COMMAND_TIMEOUT    :: 120 * time.Second
+// Errors tend to be at the end of the output, so most of the room is there.
+MAX_OUTPUT_HEAD :: 8 * 1024
+MAX_OUTPUT_TAIL :: 24 * 1024
+COMMAND_TIMEOUT     :: 120
+MAX_COMMAND_TIMEOUT :: 600
+
+// The first and the last part of a stream.
+@(private)
+Output :: struct {
+	head, tail: [dynamic]byte, // the tail may be up to twice as long as shown
+	total:      int,
+}
 
 @(private)
 run_command :: proc(gate: ^permissions.Gate, args: json.Object, allocator: runtime.Allocator) -> Result {
@@ -26,6 +36,10 @@ run_command :: proc(gate: ^permissions.Gate, args: json.Object, allocator: runti
 	// The shell would stop reading here, so the user would approve other text.
 	if strings.contains_rune(command, 0) {
 		return failure(allocator, "command contains a NUL byte")
+	}
+	seconds, valid_timeout := count_argument(args, "timeout", COMMAND_TIMEOUT)
+	if !valid_timeout {
+		return failure(allocator, "timeout must be a positive number of seconds")
 	}
 	danger := permissions.destructive_reason(command, gate.root, gate.home)
 	place := ""
@@ -43,7 +57,7 @@ run_command :: proc(gate: ^permissions.Gate, args: json.Object, allocator: runti
 	if denied, allowed := approve(gate, question, allocator, danger); !allowed {
 		return denied
 	}
-	return shell(gate.root, command, COMMAND_TIMEOUT, allocator, gate.isolation, gate.wrapper)
+	return shell(gate.root, command, time.Duration(min(seconds, MAX_COMMAND_TIMEOUT)) * time.Second, allocator, gate.isolation, gate.wrapper)
 }
 
 // Runs `command` in its own session, so that it cannot read from the terminal
@@ -89,14 +103,15 @@ shell :: proc(
 		return failure(allocator, "cannot start the command: %s", os.error_string(start_err))
 	}
 
-	output := make([dynamic]byte, context.temp_allocator)
-	total := 0
+	output: Output
+	output.head = make([dynamic]byte, context.temp_allocator)
+	output.tail = make([dynamic]byte, context.temp_allocator)
 	start := time.tick_now()
 	timed_out, cancelled: bool
 	state: os.Process_State
 
 	for !state.exited {
-		if !drain(reader, &output, &total) {
+		if !drain(reader, &output) {
 			err: os.Error
 			state, err = os.process_wait(process, 20 * time.Millisecond)
 			if err != nil && err != .Timeout {
@@ -117,7 +132,7 @@ shell :: proc(
 	// Collect what is left in the pipe. Bounded, because a process that left
 	// the group could keep writing.
 	drain_start := time.tick_now()
-	for drain(reader, &output, &total) && time.tick_since(drain_start) < time.Second {}
+	for drain(reader, &output) && time.tick_since(drain_start) < time.Second {}
 
 	b := strings.builder_make(allocator)
 	switch {
@@ -128,27 +143,38 @@ shell :: proc(
 	case:
 		fmt.sbprintf(&b, "exit code: %d\n", state.exit_code)
 	}
-	strings.write_bytes(&b, output[:])
-	if total > len(output) {
-		fmt.sbprintf(&b, "\n[truncated: first %d of %d bytes]", len(output), total)
+	strings.write_bytes(&b, output.head[:])
+	tail := output.tail[max(len(output.tail) - MAX_OUTPUT_TAIL, 0):]
+	if left_out := output.total - len(output.head) - len(tail); left_out > 0 {
+		fmt.sbprintf(&b, "\n[%d bytes left out]\n", left_out)
 	}
+	strings.write_bytes(&b, tail)
 	return {output = strings.to_string(b), failed = cancelled || timed_out || !state.success}
 }
 
-// Reads one block if one is ready. Keeps up to the cap and discards the rest,
-// so a chatty command does not block on a full pipe.
+// Reads one block if one is ready. Forgets the middle of a long output, so a
+// chatty command neither blocks on a full pipe nor uses much memory.
 @(private)
-drain :: proc(reader: ^os.File, output: ^[dynamic]byte, total: ^int) -> (read_any: bool) {
+drain :: proc(reader: ^os.File, output: ^Output) -> (read_any: bool) {
 	ready, _ := os.pipe_has_data(reader)
 	if !ready {
 		return false
 	}
 	block: [4096]byte
 	count, _ := os.read(reader, block[:])
-	total^ += count
-	room := MAX_COMMAND_OUTPUT - len(output)
-	append(output, ..block[:min(count, room)])
-	return count > 0
+	if count <= 0 {
+		return false
+	}
+	output.total += count
+	room := min(count, MAX_OUTPUT_HEAD - len(output.head))
+	append(&output.head, ..block[:room])
+	append(&output.tail, ..block[room:count])
+	if len(output.tail) > 2 * MAX_OUTPUT_TAIL {
+		surplus := len(output.tail) - MAX_OUTPUT_TAIL
+		copy(output.tail[:], output.tail[surplus:])
+		resize(&output.tail, MAX_OUTPUT_TAIL)
+	}
+	return true
 }
 
 // setsid makes the child a group leader, so its pid is also the group id.
