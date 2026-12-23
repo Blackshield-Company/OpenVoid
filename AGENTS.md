@@ -1,0 +1,46 @@
+# Working on OpenVoid
+
+## Commands
+
+- `./build.sh build` and `./build.sh test` must both pass, without warnings.
+- Run tests only through `build.sh`: it sets a temporary `HOME`, and the tests
+  refuse to run without one.
+
+## Layout
+
+- `src/main.odin`, `src/ui.odin`: startup, REPL, terminal input and output
+- `src/config`: settings and arguments
+- `src/provider`: chat types, the `Provider` interface, SSE, the OpenAI client
+- `src/agent`: the loop between model and tools
+- `src/tools`: built-in tools, and the planned MCP interface
+- `src/permissions`: workspace paths and approval
+- `src/session`: transcripts
+- `src/interrupt`: the Ctrl-C flag
+- `src/textutil`: strict JSON objects, redaction, safe printing
+- `tests`: one package that tests the packages through their public API
+
+## Rules
+
+- Use only `core:` and `vendor:` packages. Odin changes quickly: read the API in
+  `$(odin root)` before you use it.
+- A tool must pass every path through `permissions.resolve` and call `approve`
+  before any side effect. Cap its output, and return failures as results.
+- Never print or log a `Config` or the API key. Text that may contain the key
+  goes through `textutil.redact`.
+- Text from the model, a tool or a server goes through `textutil.printable`
+  before it reaches the terminal.
+- Strings must be valid UTF-8 before `json.marshal`, which otherwise writes
+  invalid JSON. Parse with `textutil.parse_object`: the `core` parser defaults
+  to JSON5 and ignores trailing data.
+
+## Memory
+
+- Results use the `allocator` parameter; scratch data uses the temp allocator.
+- The history lives in the agent's arena. The temp allocator is rolled back
+  after every model turn and every stream event.
+- Tests fail on leaks.
+
+## Style
+
+- Tabs, `-vet -strict-style`, `snake_case` procedures, `Ada_Case` types.
+- Comments explain why, not what.

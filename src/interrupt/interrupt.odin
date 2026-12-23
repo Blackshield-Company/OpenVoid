@@ -1,0 +1,30 @@
+// Ctrl-C handling. The signal handler only sets a flag; long-running work
+// (HTTP transfers, child processes, the agent loop) polls it and stops.
+package interrupt
+
+import "base:intrinsics"
+import "core:sys/posix"
+
+@(private)
+flag: bool
+
+install :: proc() {
+	action: posix.sigaction_t
+	action.sa_handler = on_signal
+	// No SA_RESTART: a blocking read at the prompt must return with EINTR.
+	posix.sigemptyset(&action.sa_mask)
+	posix.sigaction(.SIGINT, &action, nil)
+}
+
+requested :: proc "contextless" () -> bool {
+	return intrinsics.atomic_load(&flag)
+}
+
+reset :: proc "contextless" () {
+	intrinsics.atomic_store(&flag, false)
+}
+
+@(private)
+on_signal :: proc "c" (_: posix.Signal) {
+	intrinsics.atomic_store(&flag, true)
+}

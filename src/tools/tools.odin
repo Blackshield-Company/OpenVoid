@@ -1,0 +1,96 @@
+// Tools the model can call. Every tool gets the permission gate and must use
+// it; failures are ordinary results, so the model can react to them.
+package tools
+
+import "base:runtime"
+import "core:encoding/json"
+import "core:fmt"
+import "core:strings"
+
+import "../permissions"
+import "../provider"
+import "../textutil"
+
+Result :: struct {
+	output: string,
+	failed: bool,
+}
+
+Tool :: struct {
+	spec: provider.Tool_Spec,
+	run:  proc(gate: ^permissions.Gate, args: json.Object, allocator: runtime.Allocator) -> Result,
+}
+
+@(rodata)
+BUILTIN := [?]Tool {
+	{
+		spec = {
+			name = "read_file",
+			description = "Read a text file in the workspace. Long files are truncated.",
+			parameters = `{"type":"object","properties":{"path":{"type":"string","description":"File path, relative to the workspace"}},"required":["path"]}`,
+		},
+		run = read_file,
+	},
+	{
+		spec = {
+			name = "list_dir",
+			description = "List a directory in the workspace. Directories end with a slash.",
+			parameters = `{"type":"object","properties":{"path":{"type":"string","description":"Directory path, relative to the workspace. Use . for the workspace itself"}},"required":["path"]}`,
+		},
+		run = list_dir,
+	},
+	{
+		spec = {
+			name = "write_file",
+			description = "Create or replace a text file in the workspace. The user is asked first.",
+			parameters = `{"type":"object","properties":{"path":{"type":"string","description":"File path, relative to the workspace"},"content":{"type":"string","description":"The complete new content"}},"required":["path","content"]}`,
+		},
+		run = write_file,
+	},
+	{
+		spec = {
+			name = "run_command",
+			description = "Run a shell command in the workspace and return its exit code and output. The user is asked first.",
+			parameters = `{"type":"object","properties":{"command":{"type":"string","description":"Command line for /bin/sh"}},"required":["command"]}`,
+		},
+		run = run_command,
+	},
+}
+
+builtin_specs :: proc(allocator := context.allocator) -> []provider.Tool_Spec {
+	specs := make([]provider.Tool_Spec, len(BUILTIN), allocator)
+	for tool, i in BUILTIN {
+		specs[i] = tool.spec
+	}
+	return specs
+}
+
+// Runs a tool by name. `arguments` is the JSON text from the model.
+execute :: proc(gate: ^permissions.Gate, name, arguments: string, allocator := context.allocator) -> Result {
+	for tool in BUILTIN {
+		if tool.spec.name != name {
+			continue
+		}
+		args, ok := textutil.parse_object(arguments, context.temp_allocator)
+		if !ok {
+			return failure(allocator, "arguments are not a valid JSON object: %s", arguments)
+		}
+		return tool.run(gate, args, allocator)
+	}
+	return failure(allocator, "unknown tool %q", name)
+}
+
+@(private)
+failure :: proc(allocator: runtime.Allocator, format: string, args: ..any) -> Result {
+	return {output = fmt.aprintf(format, ..args, allocator = allocator), failed = true}
+}
+
+// Asks for approval. The result is only meaningful when `allowed` is false.
+@(private)
+approve :: proc(gate: ^permissions.Gate, question: string, allocator: runtime.Allocator) -> (refusal: Result, allowed: bool) {
+	decision := permissions.authorize(gate, question)
+	if decision == .Allowed {
+		return {}, true
+	}
+	return {output = strings.clone(permissions.decision_message(decision), allocator), failed = true}, false
+}

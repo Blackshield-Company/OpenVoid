@@ -1,0 +1,189 @@
+package provider
+
+import "base:runtime"
+import "core:encoding/json"
+import "core:fmt"
+import "core:strings"
+
+import "../textutil"
+
+MAX_TOOL_CALLS :: 64
+
+// Builds one assistant message from streamed chat completion chunks.
+Assembler :: struct {
+	content:       strings.Builder,
+	calls:         [dynamic]Partial_Call,
+	done:          bool,            // saw [DONE]
+	finished:      bool,            // saw a finish_reason
+	problem:       strings.Builder, // set when the stream reported or caused an error
+	sink:          Sink,
+	allocator:     runtime.Allocator,
+}
+
+@(private)
+Partial_Call :: struct {
+	id:        strings.Builder,
+	name:      strings.Builder,
+	arguments: strings.Builder,
+}
+
+assembler_init :: proc(a: ^Assembler, sink: Sink, allocator := context.allocator) {
+	a^ = {
+		content   = strings.builder_make(allocator),
+		calls     = make([dynamic]Partial_Call, allocator),
+		problem   = strings.builder_make(allocator),
+		sink      = sink,
+		allocator = allocator,
+	}
+}
+
+assembler_destroy :: proc(a: ^Assembler) {
+	strings.builder_destroy(&a.content)
+	strings.builder_destroy(&a.problem)
+	for &call in a.calls {
+		strings.builder_destroy(&call.id)
+		strings.builder_destroy(&call.name)
+		strings.builder_destroy(&call.arguments)
+	}
+	delete(a.calls)
+	a^ = {}
+}
+
+// Applies one event payload. Returns false once the stream should stop
+// because of an error, which `assembler_finish` then reports.
+assembler_apply :: proc(a: ^Assembler, data: string) -> bool {
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+
+	if strings.trim_space(data) == "[DONE]" {
+		a.done = true
+		return true
+	}
+
+	chunk, ok := textutil.parse_object(data, context.temp_allocator)
+	if !ok {
+		strings.write_string(&a.problem, "server sent an event that is not a JSON object")
+		return false
+	}
+	if failure, has_failure := chunk["error"]; has_failure {
+		if _, is_null := failure.(json.Null); !is_null {
+			strings.write_string(&a.problem, "server reported an error: ")
+			strings.write_string(&a.problem, error_text(failure))
+			return false
+		}
+	}
+
+	// Usage-only chunks have an empty list of choices.
+	choices, _ := chunk["choices"].(json.Array)
+	if len(choices) == 0 {
+		return true
+	}
+	choice, _ := choices[0].(json.Object)
+	if _, has_reason := textutil.string_field(choice, "finish_reason"); has_reason {
+		a.finished = true
+	}
+	delta, _ := choice["delta"].(json.Object)
+
+	if text, has_text := textutil.string_field(delta, "reasoning_content"); has_text && text != "" {
+		emit(a, .Reasoning, text)
+	}
+	if text, has_text := textutil.string_field(delta, "content"); has_text && text != "" {
+		strings.write_string(&a.content, text)
+		emit(a, .Answer, text)
+	}
+
+	fragments, _ := delta["tool_calls"].(json.Array)
+	for value in fragments {
+		fragment, _ := value.(json.Object)
+		call := call_for_fragment(a, fragment)
+		if call == nil {
+			strings.write_string(&a.problem, "server sent an invalid tool call index")
+			return false
+		}
+		if id, has_id := textutil.string_field(fragment, "id"); has_id && strings.builder_len(call.id) == 0 {
+			strings.write_string(&call.id, id)
+		}
+		function, _ := fragment["function"].(json.Object)
+		if name, has_name := textutil.string_field(function, "name"); has_name {
+			strings.write_string(&call.name, name)
+		}
+		if arguments, has_arguments := textutil.string_field(function, "arguments"); has_arguments {
+			strings.write_string(&call.arguments, arguments)
+		}
+	}
+	return true
+}
+
+// Returns the finished message, or an error if the stream failed or was cut.
+assembler_finish :: proc(a: ^Assembler, allocator := context.allocator) -> (message: Message, err: Error) {
+	if strings.builder_len(a.problem) > 0 {
+		return {}, {.Failed, strings.clone(strings.to_string(a.problem), allocator)}
+	}
+	if !a.done && !a.finished {
+		return {}, {.Failed, strings.clone("the stream ended before the reply was complete", allocator)}
+	}
+
+	message.role = .Assistant
+	message.content = strings.clone(strings.to_string(a.content), allocator)
+	if len(a.calls) > 0 {
+		message.tool_calls = make([]Tool_Call, len(a.calls), allocator)
+	}
+	for &call, i in a.calls {
+		id := strings.to_string(call.id)
+		arguments := strings.to_string(call.arguments)
+		message.tool_calls[i] = {
+			id        = strings.clone(id, allocator) if id != "" else fmt.aprintf("call_%d", i, allocator = allocator),
+			name      = strings.clone(strings.to_string(call.name), allocator),
+			arguments = strings.clone(arguments if arguments != "" else "{}", allocator),
+		}
+	}
+	return
+}
+
+// Fragments are matched by index. Some servers leave it out; then a fragment
+// with an id starts a new call and one without continues the last.
+@(private)
+call_for_fragment :: proc(a: ^Assembler, fragment: json.Object) -> ^Partial_Call {
+	index: int
+	if number, has_index := fragment["index"].(json.Float); has_index {
+		if number < 0 || number >= MAX_TOOL_CALLS {
+			return nil
+		}
+		index = int(number)
+	} else {
+		id, _ := textutil.string_field(fragment, "id")
+		index = len(a.calls) if id != "" else max(len(a.calls) - 1, 0)
+	}
+
+	if index > len(a.calls) || index >= MAX_TOOL_CALLS {
+		return nil
+	}
+	if index == len(a.calls) {
+		append(&a.calls, Partial_Call {
+			id        = strings.builder_make(a.allocator),
+			name      = strings.builder_make(a.allocator),
+			arguments = strings.builder_make(a.allocator),
+		})
+	}
+	return &a.calls[index]
+}
+
+@(private)
+emit :: proc(a: ^Assembler, kind: Text_Kind, text: string) {
+	if a.sink.emit != nil {
+		a.sink.emit(a.sink.data, kind, text)
+	}
+}
+
+// Finds the readable part of an OpenAI-style error value.
+@(private)
+error_text :: proc(value: json.Value) -> string {
+	#partial switch v in value {
+	case json.String:
+		return v
+	case json.Object:
+		if message, ok := textutil.string_field(v, "message"); ok {
+			return message
+		}
+	}
+	return "no details given"
+}

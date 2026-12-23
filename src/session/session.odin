@@ -1,0 +1,125 @@
+// Append-only JSONL transcript, one file per run, readable only by the owner.
+package session
+
+import "core:encoding/json"
+import "core:fmt"
+import "core:os"
+import "core:strings"
+import "core:time"
+
+import "../provider"
+import "../textutil"
+
+Session :: struct {
+	file:   ^os.File,
+	path:   string,
+	secret: string, // redacted from every record
+}
+
+@(private)
+Start_Record :: struct {
+	time:      string,
+	type:      string,
+	version:   string,
+	model:     string,
+	workspace: string,
+}
+
+@(private)
+Message_Record :: struct {
+	time:         string,
+	type:         string,
+	role:         string,
+	content:      string,
+	tool_calls:   []provider.Tool_Call `json:"tool_calls,omitempty"`,
+	tool_call_id: string `json:"tool_call_id,omitempty"`,
+	status:       string `json:"status,omitempty"`, // "error" for a failed tool call
+}
+
+open :: proc(home, secret: string, allocator := context.allocator) -> (s: Session, err: os.Error) {
+	dir := fmt.tprintf("%s/.local/share/openvoid/sessions", home)
+	if dir_err := os.mkdir_all(dir, os.perm(0o700)); dir_err != nil && dir_err != .Exist {
+		return {}, dir_err
+	}
+
+	now := time.now()
+	year, month, day := time.date(now)
+	hour, minute, second, nanos := time.precise_clock_from_time(now)
+	path := fmt.aprintf(
+		"%s/%04d%02d%02dT%02d%02d%02d.%09dZ-%d.jsonl",
+		dir, year, int(month), day, hour, minute, second, nanos, os.get_pid(),
+		allocator = allocator,
+	)
+	file, open_err := os.open(path, {.Write, .Append, .Create, .Excl}, os.perm(0o600))
+	if open_err != nil {
+		delete(path, allocator)
+		return {}, open_err
+	}
+	return {file = file, path = path, secret = secret}, nil
+}
+
+close :: proc(s: ^Session, allocator := context.allocator) {
+	if s.file != nil {
+		os.close(s.file)
+	}
+	delete(s.path, allocator)
+	s^ = {}
+}
+
+write_start :: proc(s: ^Session, version, model, workspace: string) -> os.Error {
+	return write(s, Start_Record {
+		time      = timestamp(),
+		type      = "start",
+		version   = version,
+		model     = clean(s, model),
+		workspace = clean(s, workspace),
+	})
+}
+
+write_message :: proc(s: ^Session, message: provider.Message, failed := false) -> os.Error {
+	calls := make([]provider.Tool_Call, len(message.tool_calls), context.temp_allocator)
+	for call, i in message.tool_calls {
+		calls[i] = {
+			id        = clean(s, call.id),
+			name      = clean(s, call.name),
+			arguments = clean(s, call.arguments),
+		}
+	}
+	return write(s, Message_Record {
+		time         = timestamp(),
+		type         = "message",
+		role         = provider.role_name(message.role),
+		content      = clean(s, message.content),
+		tool_calls   = calls,
+		tool_call_id = clean(s, message.tool_call_id),
+		status       = "error" if failed else "",
+	})
+}
+
+@(private)
+write :: proc(s: ^Session, record: any) -> os.Error {
+	if s.file == nil {
+		return nil
+	}
+	data, marshal_err := json.marshal(record, {}, context.temp_allocator)
+	if marshal_err != nil {
+		return .Invalid_Argument
+	}
+	// One write per record, so a crash cannot leave a line without its newline.
+	line := strings.concatenate({string(data), "\n"}, context.temp_allocator)
+	_, err := os.write_string(s.file, line)
+	return err
+}
+
+// The JSON encoder turns invalid UTF-8 into escapes that are not JSON.
+@(private)
+clean :: proc(s: ^Session, value: string) -> string {
+	redacted := textutil.redact(value, s.secret, context.temp_allocator)
+	return strings.to_valid_utf8(redacted, "\ufffd", context.temp_allocator)
+}
+
+@(private)
+timestamp :: proc() -> string {
+	text, _ := time.time_to_rfc3339(time.now(), 0, true, context.temp_allocator)
+	return text
+}
