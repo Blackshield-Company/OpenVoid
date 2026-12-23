@@ -95,7 +95,8 @@ only Ctrl-C and a `\` at the end of a line work.
 | `/fork`, `/name <text>` | go on in a copy of this session, or name it |
 | `/export`, `/export <file>` | write the conversation to a Markdown file in the workspace |
 | `/usage` | tokens used since the start, by model |
-| `/skills`, `/mcp` | list skills and your own commands, or MCP servers and their tools |
+| `/jobs`, `/jobs stop <number>` | list commands in the background, or end one |
+| `/skills`, `/mcp` | list skills, your own commands and agents, or MCP servers and their tools |
 | `/status`, `/help`, `/exit` | |
 
 `@src/main.odin` in a prompt adds that file or folder. `!git log -3` runs a
@@ -216,10 +217,12 @@ and are removed from the environment of commands.
 | `grep`, `glob` | no | 200 matches; files that `.gitignore` names are left out |
 | `edit_file`, `write_file` | yes | |
 | `run_command` | yes | first 8 and last 24 KiB of output, 120 seconds unless the model asks for up to 600 |
+| `start_command`, `read_command`, `stop_command` | to start | commands in the background, 8 at a time; they end with OpenVoid |
 | `web_fetch` | yes | text of a page, 64 KiB at a time, up to 4 MB; no JavaScript |
 | `todo` | no | the list of tasks you see while the model works |
 | `ask_user` | | asks you a question with choices; not offered without a terminal |
-| `explore` | no | a helper with its own context that can only search and read |
+| `explore` | no | a helper with its own context that can only search and read; up to 4 at the same time |
+| `agent` | as its tools do | one of [your own agents](docs/agents.md), with its own context |
 | `skill` | no | 64 KiB |
 | tools of [MCP servers](docs/mcp.md) | yes, unless you allow them | 64 KiB |
 

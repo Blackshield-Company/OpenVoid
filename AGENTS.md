@@ -20,12 +20,12 @@
   OpenAI and Anthropic clients
 - `src/models`: which model answers, switching, and falling back to another
 - `src/agent`: the loop between model and tools, summaries, project
-  instructions, and the read-only helper
-- `src/tools`: built-in tools
+  instructions, and the helpers
+- `src/tools`: built-in tools and commands in the background
 - `src/search`: glob patterns, `.gitignore` rules and the directory walker
 - `src/mcp`: the client for MCP servers; `tests/mcp_server.py` is a fake one
 - `src/hooks`: the user's commands around tools and at the end
-- `src/skills`: finds and loads skills
+- `src/skills`: finds and loads skills, own commands and own agents
 - `src/undo`: the journal behind `/undo`
 - `src/permissions`: workspace paths, approval, and the destructive command check
 - `src/sandbox`: the bubblewrap command line and what else contains commands
@@ -63,6 +63,9 @@
 - Claude replies go back unchanged (`Message.native`), and the system prompt,
   the tools and earlier messages never change during a session. Otherwise the
   API rejects the thinking blocks and the prompt cache misses.
+- Helpers that run at the same time have a connection of their own
+  (`Provider.branch`), a gate that never asks, and nothing else to write to. What
+  crosses threads is on `runtime.heap_allocator()`.
 - Text from the model, a tool or a server goes through `textutil.strip_controls`
   before it reaches the terminal, or `textutil.printable` in a question.
 - In the full-screen interface the worker thread owns the agent and everything it

@@ -70,19 +70,20 @@ stream_text :: proc(v: ^View, kind: Block_Kind, text: string) {
 	touch(v, v.open)
 }
 
-add_tool :: proc(v: ^View, name, arguments: string) {
+add_tool :: proc(v: ^View, name, arguments: string, id := "") {
 	finish_open(v)
 	subject, detail := describe_call(name, arguments)
 	block := add_block(v, .Tool, subject)
 	delete(subject)
 	block.title = clean(name)
+	block.id = strings.clone(id)
 	block.detail = detail
 }
 
-// The result belongs to the latest tool that has none.
-end_tool :: proc(v: ^View, result: string, failed: bool) {
+// The result belongs to the latest tool that has none and the same id.
+end_tool :: proc(v: ^View, result: string, failed: bool, id := "") {
 	#reverse for block in v.blocks {
-		if block.kind == .Tool && block.state == .Open {
+		if block.kind == .Tool && block.state == .Open && block.id == id {
 			block.result = clean(result)
 			block.state = .Failed if failed else .Done
 			touch(v, block)

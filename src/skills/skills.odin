@@ -26,6 +26,7 @@ Skill :: struct {
 Library :: struct {
 	skills:   []Skill, // sorted by name
 	commands: []Command,
+	agents:   []Agent,
 	secrets:  []string,
 }
 
@@ -64,6 +65,7 @@ load :: proc(gate: ^permissions.Gate, home: string, allocator := context.allocat
 	slice.sort_by(found[:], proc(a, b: Skill) -> bool { return a.name < b.name })
 	library.skills = found[:]
 	library.commands = load_commands(gate, home, allocator)
+	library.agents = load_agents(gate, home, allocator)
 	return
 }
 
@@ -193,40 +195,50 @@ add :: proc(found: ^[dynamic]Skill, name, directory: string, allocator: runtime.
 // first line of the text.
 @(private)
 describe :: proc(text: string) -> string {
+	if description, has_header := header_field(text, "description"); description != "" || has_header {
+		return description
+	}
+	rest := text
+	first, _ := strings.split_lines_iterator(&rest)
+	return "" if strings.trim_space(first) == "---" else strings.trim_space(strings.trim_left(first, "# "))
+}
+
+// The value of a member of the header. A list on several lines ends up on one.
+@(private)
+header_field :: proc(text, key: string) -> (value: string, found: bool) {
 	rest := text
 	first, _ := strings.split_lines_iterator(&rest)
 	if strings.trim_space(first) != "---" {
-		return strings.trim_space(strings.trim_left(first, "# "))
+		return
 	}
 	b := strings.builder_make(context.temp_allocator)
-	inside := false
 	for line in strings.split_lines_iterator(&rest) {
 		content := strings.trim_space(line)
 		if content == "---" {
 			break
 		}
-		if strings.has_prefix(line, "description:") {
-			inside = true
-			content = strings.trim_space(line[len("description:"):])
+		if !found && strings.has_prefix(line, key) && strings.has_prefix(line[len(key):], ":") {
+			found = true
+			content = strings.trim_space(line[len(key) + 1:])
 			switch content {
 			case ">", "|", ">-", "|-", ">+", "|+":
 				content = ""
 			}
-		} else if inside && line != "" && line[0] != ' ' && line[0] != '\t' {
+		} else if found && line != "" && line[0] != ' ' && line[0] != '\t' && line[0] != '-' {
 			break
 		}
-		if inside && content != "" {
+		if found && content != "" {
 			if strings.builder_len(b) > 0 {
 				strings.write_byte(&b, ' ')
 			}
 			strings.write_string(&b, content)
 		}
 	}
-	description := strings.to_string(b)
-	if len(description) >= 2 && (description[0] == '"' || description[0] == '\'') && description[len(description) - 1] == description[0] {
-		description = description[1:len(description) - 1]
+	value = strings.to_string(b)
+	if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') && value[len(value) - 1] == value[0] {
+		value = value[1:len(value) - 1]
 	}
-	return description
+	return
 }
 
 // Names of the entries, sorted so that the prompt stays the same.

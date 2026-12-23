@@ -25,6 +25,7 @@ Block :: struct {
 	kind:   Block_Kind,
 	text:   strings.Builder,
 	title:  string, // Tool: its name
+	id:     string, // Tool: of the call
 	detail: []Segment_Line, // Tool: what it is about to do
 	result: string,
 	state:  enum {
@@ -56,6 +57,7 @@ MAX_DETAILS :: 400
 block_destroy :: proc(b: ^Block) {
 	strings.builder_destroy(&b.text)
 	delete(b.title)
+	delete(b.id)
 	delete(b.result)
 	for line in b.detail {
 		delete(line.text)

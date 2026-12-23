@@ -88,6 +88,11 @@ Provider :: struct {
 	complete: proc(data: rawptr, request: Request, sink: Sink, allocator := context.allocator) -> (Message, Error),
 	destroy:  proc(data: rawptr),
 	context_tokens: proc(data: rawptr) -> int, // may be nil
+	name:     proc(data: rawptr) -> string, // of the model, for the user; may be nil
+	// Another connection, to the model with this name from the settings or, for
+	// "", the same one. It can be used by another thread, and must be destroyed.
+	// May be nil.
+	branch:   proc(data: rawptr, name: string) -> (Provider, bool),
 }
 
 role_name :: proc(role: Role) -> string {

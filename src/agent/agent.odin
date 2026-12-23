@@ -32,8 +32,8 @@ Observer :: struct {
 	data:        rawptr,
 	text:        proc(data: rawptr, kind: provider.Text_Kind, text: string),
 	tool_call:   proc(data: rawptr, call: provider.Tool_Call),
-	tool_result: proc(data: rawptr, result: tools.Result),
-	usage:       proc(data: rawptr, usage: provider.Usage),
+	tool_result: proc(data: rawptr, id: string, result: tools.Result), // of the call with this id
+	usage:       proc(data: rawptr, usage: provider.Usage, model: string),
 	notice:      proc(data: rawptr, message: string),
 	warning:     proc(data: rawptr, message: string),
 }
@@ -50,7 +50,8 @@ Options :: struct {
 	external:       []tools.External, // must outlive the agent
 	hooks:          []hooks.Hook, // must outlive the agent
 	instructions:   string, // added to the system prompt, see `load_instructions`
-	helper:         bool, // has the reading tools only, see `explore`
+	helper:         bool, // works for another agent, see `Helpers`
+	helper_tools:   []string, // all that a helper has
 	restored:       []provider.Message, // an earlier conversation to go on with
 }
 
@@ -100,7 +101,7 @@ init :: proc(a: ^Agent, options: Options) -> runtime.Allocator_Error {
 		if spec.name == "ask_user" && !a.gate.interactive || spec.name == "web_fetch" && a.gate.no_network {
 			continue
 		}
-		if !a.helper || slice.contains(READING_TOOLS[:], spec.name) {
+		if !a.helper || slice.contains(a.helper_tools, spec.name) {
 			append(&specs, spec)
 		}
 	}
@@ -228,7 +229,7 @@ make_room :: proc(a: ^Agent) -> (err: provider.Error) {
 @(private)
 report_usage :: proc(a: ^Agent, message: provider.Message) {
 	if message.usage != {} && a.observer.usage != nil {
-		a.observer.usage(a.observer.data, message.usage)
+		a.observer.usage(a.observer.data, message.usage, a.model.name(a.model.data) if a.model.name != nil else "")
 	}
 }
 
@@ -266,38 +267,83 @@ step :: proc(a: ^Agent) -> (done: bool, err: provider.Error) {
 		return true, {}
 	}
 
-	// Every call needs a result, or the next request would be invalid.
-	for call in calls {
-		result := tools.Result{output = "cancelled by the user", failed = true}
-		if !interrupt.requested() {
-			if a.observer.tool_call != nil {
-				a.observer.tool_call(a.observer.data, call)
-			}
-			if is_loop(a, call) {
-				result.output = "you made exactly this call several times in a row, and the result will not change; do something else"
-			} else if refusal, refused := hooks.before_tool(a.hooks, a.gate, call); refused {
-				result.output = refusal
-			} else if source := external_source(a, call.name); source != nil {
-				result = source.call(source.data, call.name, call.arguments, context.temp_allocator)
-			} else {
-				result = tools.execute(a.gate, call.name, call.arguments, context.temp_allocator)
-			}
+	for at := 0; at < len(calls); {
+		count := count_together(a, calls[at:])
+		run_calls(a, calls[at:][:count])
+		at += count
+	}
+	if interrupt.requested() {
+		return false, {.Interrupted, "interrupted"}
+	}
+	return
+}
+
+// Runs one call, or several at the same time. Every call gets a result, or the
+// next request would be invalid.
+@(private)
+run_calls :: proc(a: ^Agent, calls: []provider.Tool_Call) {
+	results := make([]tools.Result, len(calls), context.temp_allocator)
+	started := make([dynamic]provider.Tool_Call, context.temp_allocator)
+	at := make([dynamic]int, context.temp_allocator) // index of each in `calls`
+	stopped := interrupt.requested()
+	for call, i in calls {
+		results[i] = {output = "cancelled by the user", failed = true}
+		if stopped {
+			continue
+		}
+		if a.observer.tool_call != nil {
+			a.observer.tool_call(a.observer.data, call)
+		}
+		if refusal, refused := check_call(a, call); refused {
+			results[i].output = refusal
+		} else {
+			append(&started, call)
+			append(&at, i)
+		}
+	}
+	if len(started) == 1 {
+		results[at[0]] = execute_call(a, started[0])
+	} else if len(started) > 1 {
+		outcomes := make([]tools.Result, len(started), context.temp_allocator)
+		run_together(a, started[:], outcomes)
+		for outcome, i in outcomes {
+			results[at[i]] = outcome
+		}
+	}
+	for call, i in calls {
+		result := results[i]
+		if !stopped {
 			a.worked ||= !slice.contains(READING_TOOLS[:], call.name) && !slice.contains(TALKING_TOOLS[:], call.name)
 			if !result.failed {
 				result.output = hooks.after_tool(a.hooks, a.gate, call, result.output)
 			}
 			result.output = textutil.redact(result.output, a.secrets, context.temp_allocator)
 			if a.observer.tool_result != nil {
-				a.observer.tool_result(a.observer.data, result)
+				a.observer.tool_result(a.observer.data, call.id, result)
 			}
 		}
 		content := fmt.tprintf("error: %s", result.output) if result.failed else result.output
 		add(a, {role = .Tool, content = valid_text(a, content), tool_call_id = call.id, failed = result.failed})
 	}
-	if interrupt.requested() {
-		return false, {.Interrupted, "interrupted"}
+}
+
+@(private)
+check_call :: proc(a: ^Agent, call: provider.Tool_Call) -> (refusal: string, refused: bool) {
+	if a.helper && !slice.contains(a.helper_tools, call.name) {
+		return fmt.tprintf("you have no tool %q", call.name), true
 	}
-	return
+	if is_loop(a, call) {
+		return "you made exactly this call several times in a row, and the result will not change; do something else", true
+	}
+	return hooks.before_tool(a.hooks, a.gate, call)
+}
+
+@(private)
+execute_call :: proc(a: ^Agent, call: provider.Tool_Call) -> tools.Result {
+	if source := external_source(a, call.name); source != nil {
+		return source.call(source.data, call.name, call.arguments, context.temp_allocator)
+	}
+	return tools.execute(a.gate, call.name, call.arguments, context.temp_allocator)
 }
 
 // Asks a model that got lost in thought to act. It gets the end of its thoughts
@@ -361,7 +407,8 @@ is_loop :: proc(a: ^Agent, call: provider.Tool_Call) -> bool {
 		a.repeats = 0
 	}
 	a.repeats += 1
-	return a.repeats > MAX_REPEATS
+	// Reading the output of a background command again is no loop.
+	return a.repeats > MAX_REPEATS && call.name != "read_command"
 }
 
 // Copies text into the history arena, replacing bytes that are not UTF-8.

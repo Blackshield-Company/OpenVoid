@@ -30,7 +30,7 @@ at the end:
 | `start` | `session`, `workspace`, `model` |
 | `text`, `thought` | `text`: the next piece |
 | `tool_call` | `id`, `name`, `arguments` (JSON as text) |
-| `tool_result` | `text`, `failed` |
+| `tool_result` | `id` of the call, `text`, `failed` |
 | `usage` | `usage`, for one request |
 | `notice`, `warning` | `text` |
 | `result` | as above |

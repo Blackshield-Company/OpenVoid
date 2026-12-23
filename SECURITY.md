@@ -52,6 +52,8 @@ and writing in `.git` needs your approval, also with `--yes`. `grep` skips `.env
 files and follows no links, and `edit_file` refuses `.env` files.
 
 `explore` starts a helper that cannot write, run commands or use MCP servers.
+[Agents](docs/agents.md) from files, also those of a trusted project, have at most the
+built-in tools, and each use is approved like one of the main model.
 The `skill` tool reads files below a skill's own folder without asking.
 
 ### Web pages
@@ -94,7 +96,8 @@ Commands run in [bubblewrap](https://github.com/containers/bubblewrap):
   rest of the system is read-only.
 - Your home directory outside the workspace is hidden, and so are the credential
   stores listed above and `/run` with its sockets.
-- Other processes are invisible, and a command leaves none behind.
+- Other processes are invisible, and a command leaves none behind. One that the
+  model starts in the background runs until it ends, is stopped, or OpenVoid ends.
 - Variables that look like secrets are removed, by name (`TOKEN`, `KEY`, ...) or
   because they are a URL with a password.
 - Abstract Unix sockets of other programs, such as that of the X server, are out

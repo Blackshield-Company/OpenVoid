@@ -26,6 +26,7 @@ in `~/.config/openvoid/permissions.json` change that; a project cannot have any.
 `*` stands for any text, also with slashes. A pattern is compared with the whole
 command, with the path relative to the workspace, with the address of a web page,
 such as `https://odin-lang.org/*`, or with the JSON arguments of an MCP tool.
+Rules for `run_command` also hold for commands in the background.
 
 If several rules fit, the strictest one wins: `deny`, then `ask`, then `allow`.
 

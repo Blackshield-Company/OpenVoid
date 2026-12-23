@@ -305,7 +305,6 @@ run :: proc() -> int {
 	available: models.Models
 	models.init(&available, &cfg, startup)
 	defer models.destroy(&available)
-	ui.models = &available
 
 	journal: undo.Journal
 	defer undo.destroy(&journal)
@@ -334,7 +333,10 @@ run :: proc() -> int {
 		hooks          = user_hooks,
 		restored       = restored,
 	}
-	external := []tools.External{agent.explorer(&options), skills.external(&library), {&hub, mcp.specs(&hub, startup), mcp.call}}
+	helpers := agent.Helpers{options = &options, own = library.agents}
+	jobs := tools.Jobs{gate = &gate}
+	defer tools.jobs_destroy(&jobs)
+	external := []tools.External{agent.helpers(&helpers, startup), skills.external(&library), tools.jobs_external(&jobs), {&hub, mcp.specs(&hub, startup), mcp.call}}
 	options.external = external
 	if agent.init(&a, options) != nil {
 		fmt.eprintln("openvoid: out of memory")
@@ -362,7 +364,7 @@ run :: proc() -> int {
 		}
 		return code
 	}
-	interactive := Interactive{agent = &a, ui = &ui, journal = &journal, hub = &hub, library = &library, models = &available, home = home}
+	interactive := Interactive{agent = &a, ui = &ui, journal = &journal, hub = &hub, library = &library, jobs = &jobs, models = &available, home = home}
 	defer delete(interactive.marks)
 	if !args.plain && can_use_full_screen(&ui) {
 		code := full_screen(&interactive, restored)

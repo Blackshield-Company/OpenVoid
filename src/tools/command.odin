@@ -34,13 +34,24 @@ run_command :: proc(gate: ^permissions.Gate, args: json.Object, allocator: runti
 	if !ok || strings.trim_space(command) == "" {
 		return failure(allocator, "missing string argument \"command\"")
 	}
-	// The shell would stop reading here, so the user would approve other text.
-	if strings.contains_rune(command, 0) {
-		return failure(allocator, "command contains a NUL byte")
-	}
 	seconds, valid_timeout := count_argument(args, "timeout", COMMAND_TIMEOUT)
 	if !valid_timeout {
 		return failure(allocator, "timeout must be a positive number of seconds")
+	}
+	if denied, allowed := approve_command(gate, command, "", allocator); !allowed {
+		return denied
+	}
+	return shell(gate.root, command, time.Duration(min(seconds, MAX_COMMAND_TIMEOUT)) * time.Second, allocator, gate.isolation, gate.wrapper)
+}
+
+@(private)
+approve_command :: proc(gate: ^permissions.Gate, command, how: string, allocator: runtime.Allocator) -> (refusal: Result, allowed: bool) {
+	if strings.trim_space(command) == "" {
+		return failure(allocator, "the command is empty"), false
+	}
+	// The shell would stop reading here, so the user would approve other text.
+	if strings.contains_rune(command, 0) {
+		return failure(allocator, "command contains a NUL byte"), false
 	}
 	danger := permissions.wipe_reason(command, gate.root, gate.home) if gate.full_access else permissions.destructive_reason(command, gate.root, gate.home)
 	place := ""
@@ -54,11 +65,8 @@ run_command :: proc(gate: ^permissions.Gate, args: json.Object, allocator: runti
 			danger = "there is no working sandbox, so this can reach all your files"
 		}
 	}
-	question := fmt.tprintf("Run this command%s?\n%s", place, command)
-	if denied, allowed := approve(gate, permissions.COMMAND_TOOL, command, question, allocator, danger); !allowed {
-		return denied
-	}
-	return shell(gate.root, command, time.Duration(min(seconds, MAX_COMMAND_TIMEOUT)) * time.Second, allocator, gate.isolation, gate.wrapper)
+	question := fmt.tprintf("Run this command%s%s?\n%s", how, place, command)
+	return approve(gate, permissions.COMMAND_TOOL, command, question, allocator, danger)
 }
 
 // Runs `command` in its own session, so that it cannot read from the terminal
@@ -73,49 +81,11 @@ shell :: proc(
 	wrapper: []string = nil,
 	input := "",
 ) -> Result {
-	setsid, found := sandbox.find_program("setsid", context.temp_allocator)
-	if !found {
-		return failure(allocator, "cannot start the command: setsid is not installed")
-	}
-	arguments := make([dynamic]string, context.temp_allocator)
-	append(&arguments, setsid)
-	if isolation == .Sandboxed {
-		if len(wrapper) == 0 {
-			return failure(allocator, "cannot start the command: the sandbox is not set up")
-		}
-		append(&arguments, ..wrapper)
-	}
-	append(&arguments, "/bin/sh", "-c", command)
-
-	reader, writer, pipe_err := os.pipe()
-	if pipe_err != nil {
-		return failure(allocator, "cannot create a pipe: %s", os.error_string(pipe_err))
+	process, reader, problem := start_shell(dir, command, isolation, wrapper, input)
+	if problem != "" {
+		return failure(allocator, "%s", problem)
 	}
 	defer os.close(reader)
-
-	stdin: ^os.File
-	defer if stdin != nil {
-		os.close(stdin)
-	}
-	if input != "" {
-		problem: string
-		if stdin, problem = file_in_memory(input); problem != "" {
-			os.close(writer)
-			return failure(allocator, "cannot start the command: %s", problem)
-		}
-	}
-	process, start_err := os.process_start({
-		stdin       = stdin,
-		working_dir = dir,
-		command     = arguments[:],
-		env         = child_environment(isolation, context.temp_allocator),
-		stdout      = writer,
-		stderr      = writer,
-	})
-	os.close(writer)
-	if start_err != nil {
-		return failure(allocator, "cannot start the command: %s", os.error_string(start_err))
-	}
 
 	output: Output
 	output.head = make([dynamic]byte, context.temp_allocator)
@@ -164,6 +134,56 @@ shell :: proc(
 	}
 	strings.write_bytes(&b, tail)
 	return {output = strings.to_string(b), failed = cancelled || timed_out || !state.success}
+}
+
+// Starts the shell and returns the end of the pipe that its output comes from.
+@(private)
+start_shell :: proc(dir, command: string, isolation: permissions.Isolation, wrapper: []string, input: string) -> (process: os.Process, reader: ^os.File, problem: string) {
+	setsid, found := sandbox.find_program("setsid", context.temp_allocator)
+	if !found {
+		return {}, nil, "cannot start the command: setsid is not installed"
+	}
+	arguments := make([dynamic]string, context.temp_allocator)
+	append(&arguments, setsid)
+	if isolation == .Sandboxed {
+		if len(wrapper) == 0 {
+			return {}, nil, "cannot start the command: the sandbox is not set up"
+		}
+		append(&arguments, ..wrapper)
+	}
+	append(&arguments, "/bin/sh", "-c", command)
+
+	input_end, writer, pipe_err := os.pipe()
+	if pipe_err != nil {
+		return {}, nil, fmt.tprintf("cannot create a pipe: %s", os.error_string(pipe_err))
+	}
+
+	stdin: ^os.File
+	defer if stdin != nil {
+		os.close(stdin)
+	}
+	if input != "" {
+		if stdin, problem = file_in_memory(input); problem != "" {
+			os.close(writer)
+			os.close(input_end)
+			return {}, nil, fmt.tprintf("cannot start the command: %s", problem)
+		}
+	}
+	start_err: os.Error
+	process, start_err = os.process_start({
+		stdin       = stdin,
+		working_dir = dir,
+		command     = arguments[:],
+		env         = child_environment(isolation, context.temp_allocator),
+		stdout      = writer,
+		stderr      = writer,
+	})
+	os.close(writer)
+	if start_err != nil {
+		os.close(input_end)
+		return {}, nil, fmt.tprintf("cannot start the command: %s", os.error_string(start_err))
+	}
+	return process, input_end, ""
 }
 
 // Unlike a pipe, this never waits for the reader.

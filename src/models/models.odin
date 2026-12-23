@@ -36,10 +36,48 @@ destroy :: proc(m: ^Models) {
 
 // What the agent talks to.
 as_provider :: proc(m: ^Models) -> provider.Provider {
-	return {data = m, complete = complete, context_tokens = proc(data: rawptr) -> int {
+	return {
+		data = m,
+		complete = complete,
+		context_tokens = proc(data: rawptr) -> int {
+			m := (^Models)(data)
+			return m.choices[m.current].context_tokens
+		},
+		name = proc(data: rawptr) -> string {
+			return label(current((^Models)(data)))
+		},
+		branch = branch,
+	}
+}
+
+@(private)
+branch :: proc(data: rawptr, name: string) -> (provider.Provider, bool) {
+	from := (^Models)(data)
+	index := from.current
+	if name != "" {
+		index = -1
+		for choice, i in from.choices {
+			if choice.name == name {
+				index = i
+			}
+		}
+		if index < 0 || config.choice_problem(from.choices[index]) != "" {
+			return {}, false
+		}
+	}
+	m := new(Models)
+	m^ = {fallback = from.fallback, allocator = context.allocator, current = index}
+	m.choices = make([dynamic]config.Choice)
+	append(&m.choices, ..from.choices[:])
+	m.server = connect(m.choices[index])
+	result := as_provider(m)
+	result.destroy = proc(data: rawptr) {
 		m := (^Models)(data)
-		return m.choices[m.current].context_tokens
-	}}
+		delete(m.choices)
+		destroy(m)
+		free(m)
+	}
+	return result, true
 }
 
 current :: proc(m: ^Models) -> ^config.Choice {

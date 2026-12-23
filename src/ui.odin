@@ -11,7 +11,6 @@ import "agent"
 import "banner"
 import "config"
 import "interrupt"
-import "models"
 import "permissions"
 import "provider"
 import "textutil"
@@ -26,7 +25,6 @@ UI :: struct {
 	strip:    textutil.Strip_State, // of the streamed text
 	output:   config.Output,
 	tally:    [dynamic]Tally,
-	models:   ^models.Models, // for `tally`
 	screen:   ^Screen, // set while the full-screen interface runs: everything goes there
 }
 
@@ -113,7 +111,7 @@ ui_text :: proc(data: rawptr, kind: provider.Text_Kind, text: string) {
 ui_tool_call :: proc(data: rawptr, call: provider.Tool_Call) {
 	ui := (^UI)(data)
 	if ui.screen != nil {
-		screen_push(ui.screen, {kind = .Tool, text = call.name, more = call.arguments})
+		screen_push(ui.screen, {kind = .Tool, id = call.id, text = call.name, more = call.arguments})
 		return
 	}
 	if ui.output == .Stream_Json {
@@ -124,14 +122,14 @@ ui_tool_call :: proc(data: rawptr, call: provider.Tool_Call) {
 	ui_dim(ui, fmt.tprintf("[%s] %s\n", one_line(call.name), one_line(call.arguments)))
 }
 
-ui_tool_result :: proc(data: rawptr, result: tools.Result) {
+ui_tool_result :: proc(data: rawptr, id: string, result: tools.Result) {
 	ui := (^UI)(data)
 	if ui.screen != nil {
-		screen_push(ui.screen, {kind = .Result, text = result.output, failed = result.failed})
+		screen_push(ui.screen, {kind = .Result, id = id, text = result.output, failed = result.failed})
 		return
 	}
 	if ui.output == .Stream_Json {
-		emit({type = "tool_result", text = result.output, failed = result.failed})
+		emit({type = "tool_result", id = id, text = result.output, failed = result.failed})
 		return
 	}
 	if result.failed {
@@ -143,9 +141,9 @@ ui_tool_result :: proc(data: rawptr, result: tools.Result) {
 	}
 }
 
-ui_usage :: proc(data: rawptr, usage: provider.Usage) {
+ui_usage :: proc(data: rawptr, usage: provider.Usage, model: string) {
 	ui := (^UI)(data)
-	ui_count(ui, usage)
+	ui_count(ui, usage, model)
 	if ui.screen != nil {
 		screen_status(ui.screen)
 		return
@@ -162,8 +160,7 @@ ui_usage :: proc(data: rawptr, usage: provider.Usage) {
 }
 
 @(private = "file")
-ui_count :: proc(ui: ^UI, usage: provider.Usage) {
-	name := models.label(models.current(ui.models)) if ui.models != nil else ""
+ui_count :: proc(ui: ^UI, usage: provider.Usage, name: string) {
 	entry: ^Tally
 	for &each in ui.tally {
 		if each.model == name {

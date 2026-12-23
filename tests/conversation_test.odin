@@ -342,7 +342,8 @@ agent_asks_a_helper_that_can_only_read :: proc(t: ^testing.T) {
 		{role = .Assistant, content = "done"},
 	}}
 	options := agent.Options{model = scripted(&script), gate = &gate}
-	external := []tools.External{agent.explorer(&options)}
+	helpers := agent.Helpers{options = &options}
+	external := []tools.External{agent.helpers(&helpers, context.temp_allocator)}
 	options.external = external
 	a: agent.Agent
 	agent.init(&a, options)

@@ -55,6 +55,7 @@ Event :: struct {
 	block:  tui.Block_Kind,
 	text:   string,
 	more:   string,
+	id:     string, // of a tool call
 	failed: bool, // for Question: it is an open one
 	status: Status,
 }
@@ -69,7 +70,7 @@ ANSWER_PAUSE :: 400 * time.Millisecond
 FRAME_TIME   :: 30 * time.Millisecond
 
 @(private = "file")
-COMMANDS := [?]string{"/clear", "/compact", "/edits", "/exit", "/export", "/effort", "/fork", "/help", "/mcp", "/model", "/name", "/plan", "/resume", "/rewind", "/skills", "/status", "/undo", "/usage"}
+COMMANDS := [?]string{"/clear", "/compact", "/edits", "/exit", "/export", "/effort", "/fork", "/help", "/jobs", "/mcp", "/model", "/name", "/plan", "/resume", "/rewind", "/skills", "/status", "/undo", "/usage"}
 
 @(private = "file")
 KEYS :: `Enter sends, Alt-Enter or \ and Enter starts a new line
@@ -87,7 +88,7 @@ can_use_full_screen :: proc(ui: ^UI) -> bool {
 // What the worker tells the screen. Copies the strings.
 screen_push :: proc(s: ^Screen, event: Event) {
 	event := event
-	event.text, event.more = strings.clone(event.text), strings.clone(event.more)
+	event.text, event.more, event.id = strings.clone(event.text), strings.clone(event.more), strings.clone(event.id)
 	{
 		sync.guard(&s.mutex)
 		append(&s.events, event)
@@ -149,10 +150,10 @@ screen_history :: proc(s: ^Screen, messages: []provider.Message) {
 				screen_push(s, {kind = .Text, block = .Answer, text = message.content})
 			}
 			for call in message.tool_calls {
-				screen_push(s, {kind = .Tool, text = call.name, more = call.arguments})
+				screen_push(s, {kind = .Tool, id = call.id, text = call.name, more = call.arguments})
 			}
 		case .Tool:
-			screen_push(s, {kind = .Result, text = message.content, failed = message.failed})
+			screen_push(s, {kind = .Result, id = message.tool_call_id, text = message.content, failed = message.failed})
 		}
 	}
 }
@@ -310,6 +311,7 @@ full_screen :: proc(session: ^Interactive, restored: []provider.Message) -> int 
 	for event in s.events {
 		delete(event.text)
 		delete(event.more)
+		delete(event.id)
 	}
 	delete(s.events)
 	delete(s.line)
@@ -363,8 +365,8 @@ take_events :: proc(d: ^Desk) -> (any: bool) {
 				tui.editor_set(&d.view.editor, event.text)
 			}
 		case .Stream:   tui.stream_text(&d.view, event.block, event.text)
-		case .Tool:     tui.add_tool(&d.view, event.text, event.more)
-		case .Result:   tui.end_tool(&d.view, event.text, event.failed)
+		case .Tool:     tui.add_tool(&d.view, event.text, event.more, event.id)
+		case .Result:   tui.end_tool(&d.view, event.text, event.failed, event.id)
 		case .Status:
 			d.status = event.status
 			delete(d.model)
@@ -392,6 +394,7 @@ take_events :: proc(d: ^Desk) -> (any: bool) {
 		}
 		delete(event.text)
 		delete(event.more)
+		delete(event.id)
 	}
 	return len(events) > 0
 }

@@ -1,6 +1,7 @@
 package main
 
 import "core:fmt"
+import "core:strconv"
 import "core:strings"
 import "core:time"
 
@@ -30,8 +31,9 @@ REPL_HELP :: `/help     this list
 /export   write the conversation to a Markdown file; /export FILE chooses it
 /usage    tokens used so far, by model
 /status   model, context, workspace and protections
-/skills   skills and your own commands; /name uses one
+/skills   skills, your own commands (/name uses one) and your own agents
 /mcp      MCP servers and their tools
+/jobs     commands in the background; /jobs stop NUMBER ends one
 /exit     quit (also Ctrl-D)
 !command  run a command yourself; the model sees its output with your next prompt
 @path     add a file or folder to the prompt
@@ -47,6 +49,7 @@ Interactive :: struct {
 	hub:     ^mcp.Hub,
 	library: ^skills.Library,
 	models:  ^models.Models,
+	jobs:    ^tools.Jobs,
 	home:    string,
 	marks:   [dynamic]Mark,
 	reshow:  bool,   // a command replaced the conversation; the screen should follow
@@ -119,6 +122,7 @@ run_line :: proc(s: ^Interactive, line: string) -> (action: Line_Action, said, p
 		problem := models.set_effort(s.models, "" if argument == "default" else argument) if argument != "" else ""
 		effort := models.current(s.models).effort
 		return .Done, problem if problem != "" else fmt.tprintf("Effort: %s", effort if effort != "" else "default of the model"), ""
+	case "/jobs":   return .Done, jobs_command(s, argument), ""
 	case "/resume": return .Done, resume_command(s, argument), ""
 	case "/rewind": return .Done, rewind_command(s, argument), ""
 	case "/export": return .Done, export_command(s, argument), ""
@@ -263,6 +267,30 @@ show_skills :: proc(out: ^strings.Builder, library: ^skills.Library) {
 	for skill in library.skills {
 		fmt.sbprintfln(out, "/%s  %s", skill.name, textutil.printable_line(skill.description, context.temp_allocator))
 	}
+	for own in library.agents {
+		fmt.sbprintfln(out, "agent %s  %s", own.name, textutil.printable_line(own.description, context.temp_allocator))
+	}
+}
+
+@(private = "file")
+jobs_command :: proc(s: ^Interactive, argument: string) -> string {
+	if argument != "" {
+		word, _, rest := strings.partition(argument, " ")
+		number, ok := strconv.parse_int(strings.trim_space(rest), 10)
+		if word != "stop" || !ok || number < 1 || number > len(s.jobs.list) {
+			return "/jobs stop NUMBER ends a command from the list."
+		}
+		tools.job_stop(s.jobs.list[number - 1])
+		return "Stopped."
+	}
+	if len(s.jobs.list) == 0 {
+		return "No command has been started in the background."
+	}
+	b := strings.builder_make(context.temp_allocator)
+	for job, i in s.jobs.list {
+		fmt.sbprintfln(&b, "%2d  %s", i + 1, textutil.printable_line(tools.job_line(job), context.temp_allocator))
+	}
+	return strings.trim_right(strings.to_string(b), "\n")
 }
 
 @(private = "file")
