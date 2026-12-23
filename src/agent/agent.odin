@@ -95,6 +95,9 @@ init :: proc(a: ^Agent, options: Options) -> runtime.Allocator_Error {
 	builtin := tools.builtin_specs(context.temp_allocator)
 	specs := make([dynamic]provider.Tool_Spec)
 	for spec in builtin {
+		if spec.name == "ask_user" && !a.gate.interactive || spec.name == "web_fetch" && a.gate.no_network {
+			continue
+		}
 		if !a.helper || slice.contains(READING_TOOLS[:], spec.name) {
 			append(&specs, spec)
 		}
@@ -266,7 +269,7 @@ step :: proc(a: ^Agent) -> (done: bool, err: provider.Error) {
 			} else {
 				result = tools.execute(a.gate, call.name, call.arguments, context.temp_allocator)
 			}
-			a.worked ||= !slice.contains(READING_TOOLS[:], call.name) && call.name != "skill" && call.name != "explore"
+			a.worked ||= !slice.contains(READING_TOOLS[:], call.name) && !slice.contains(TALKING_TOOLS[:], call.name)
 			if !result.failed {
 				result.output = hooks.after_tool(a.hooks, a.gate, call, result.output)
 			}

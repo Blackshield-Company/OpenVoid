@@ -54,10 +54,27 @@ files and follows no links, and `edit_file` refuses `.env` files.
 `explore` starts a helper that cannot write, run commands or use MCP servers.
 The `skill` tool reads files below a skill's own folder without asking.
 
+### Web pages
+
+`web_fetch` runs in OpenVoid itself, not in the sandbox. An address can carry data
+out, so OpenVoid shows it and asks. "Always" covers one site. With `--yes` it does
+not ask, so a misled model can send away what it has read. With `--no-network`
+the tool is off.
+
+- A redirect is not followed. The model gets the new address and has to ask again.
+- Addresses on this computer or in a private network need your approval, also with
+  `--yes`. A public name that leads to such an address is refused before anything
+  is sent. Behind a proxy, OpenVoid cannot see that and does not check it.
+- Only `http` and `https` are allowed. No cookies, keys or logins are sent.
+
+A page can contain instructions for the model. Nothing filters them; the questions
+before writes, commands and further pages are what stands in between.
+
 ### Plan mode
 
 In plan mode, OpenVoid refuses every write, every command and every MCP call,
-whatever the model tries. Reading still works, and still sends what it reads.
+whatever the model tries. Reading still works, and still sends what it reads. Web
+pages still need your approval.
 
 ### MCP servers
 

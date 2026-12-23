@@ -2,6 +2,7 @@ package main
 
 import "core:fmt"
 import "core:os"
+import "core:strconv"
 import "core:strings"
 import "core:sys/linux"
 import "core:sys/posix"
@@ -188,6 +189,32 @@ ui_ask :: proc(data: rawptr, question, offer: string) -> permissions.Answer {
 		fmt.eprintln()
 	}
 	return permissions.read_answer(answer, offer) if ok && !interrupt.requested() else .No
+}
+
+// Asks a question with options, for the tool `ask_user`.
+ui_choose :: proc(data: rawptr, question: string, options: []string) -> (answer: string, ok: bool) {
+	ui := (^UI)(data)
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_string(&b, question)
+	for option, i in options {
+		fmt.sbprintf(&b, "\n%d: %s", i + 1, option)
+	}
+	text := textutil.printable(strings.to_string(b), context.temp_allocator)
+	if ui.screen != nil {
+		answer, ok = screen_choose(ui.screen, text)
+	} else {
+		ui_end_line(ui)
+		fmt.eprintf("%s\n%s> ", text, "number or text" if len(options) > 0 else "")
+		posix.tcflush(posix.STDIN_FILENO, .TCIFLUSH)
+		answer, ok = read_line(context.temp_allocator)
+	}
+	if !ok || answer == "" || interrupt.requested() {
+		return "", false
+	}
+	if number, is_number := strconv.parse_int(answer, 10); is_number && number >= 1 && number <= len(options) {
+		answer = options[number - 1]
+	}
+	return answer, true
 }
 
 @(private = "file")

@@ -46,7 +46,7 @@ openvoid --continue                   # goes on with the latest session here
 | `--context-tokens <n>` | size of the model's context |
 | `--plain` | line by line instead of full screen |
 | `--trust` | trust this folder for this session, without asking |
-| `--no-network` | cut commands off from the network |
+| `--no-network` | cut commands off from the network, and read no web pages |
 | `--no-mcp` | start no [MCP servers](docs/mcp.md) |
 | `--no-sandbox` | run commands with your full rights |
 | `-h`, `--help` | show help |
@@ -207,6 +207,9 @@ and are removed from the environment of commands.
 | `grep`, `glob` | no | 200 matches; files that `.gitignore` names are left out |
 | `edit_file`, `write_file` | yes | |
 | `run_command` | yes | first 8 and last 24 KiB of output, 120 seconds unless the model asks for up to 600 |
+| `web_fetch` | yes | text of a page, 64 KiB at a time, up to 4 MB; no JavaScript |
+| `todo` | no | the list of tasks you see while the model works |
+| `ask_user` | | asks you a question with choices; not offered without a terminal |
 | `explore` | no | a helper with its own context that can only search and read |
 | `skill` | no | 64 KiB |
 | tools of [MCP servers](docs/mcp.md) | yes, unless you allow them | 64 KiB |
@@ -222,8 +225,9 @@ unless you pass `--no-network`. If bubblewrap does not work, OpenVoid says so an
 asks before every command.
 
 Some things need your approval even with `--yes`: commands that look clearly
-destructive, such as `sudo` or `git push --force`, reading `.env` files, and
-writing in `.git` with `write_file`.
+destructive, such as `sudo` or `git push --force`, reading `.env` files,
+writing in `.git` with `write_file`, and web pages on this computer or in your
+own network.
 
 None of this makes a hostile model safe. It can read every other file in the
 workspace without asking, and what it reads is sent to the configured API.

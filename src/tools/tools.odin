@@ -86,6 +86,30 @@ BUILTIN := [?]Tool {
 		},
 		run = run_command,
 	},
+	{
+		spec = {
+			name = "web_fetch",
+			description = "Read a web page as text. The user is asked first. Use it for documentation the task needs, not for guessing addresses.",
+			parameters = `{"type":"object","properties":{"url":{"type":"string"},"offset":{"type":"integer","description":"First line to read, starting at 1"},"limit":{"type":"integer","description":"Number of lines"}},"required":["url"]}`,
+		},
+		run = web_fetch,
+	},
+	{
+		spec = {
+			name = "todo",
+			description = "Show the user your list of tasks. Use it for work with three or more steps, and send the whole list again whenever one changes.",
+			parameters = `{"type":"object","properties":{"tasks":{"type":"array","items":{"type":"object","properties":{"text":{"type":"string"},"status":{"type":"string","enum":["open","doing","done"]}},"required":["text","status"]}}},"required":["tasks"]}`,
+		},
+		run = todo,
+	},
+	{
+		spec = {
+			name = "ask_user",
+			description = "Ask the user a question. Only for decisions that are theirs and that you cannot settle by looking or with a sensible default.",
+			parameters = `{"type":"object","properties":{"question":{"type":"string"},"options":{"type":"array","items":{"type":"string"},"description":"Possible answers, the one you recommend first"}},"required":["question"]}`,
+		},
+		run = ask_user,
+	},
 }
 
 builtin_specs :: proc(allocator := context.allocator) -> []provider.Tool_Spec {
@@ -121,6 +145,10 @@ subject :: proc(gate: ^permissions.Gate, name: string, args: json.Object) -> str
 		command, _ := textutil.string_field(args, "command")
 		return command
 	}
+	if name == "web_fetch" {
+		url, _ := textutil.string_field(args, "url")
+		return url
+	}
 	path, given := textutil.string_field(args, "path")
 	if !given {
 		return "."
@@ -144,12 +172,12 @@ failure :: proc(allocator: runtime.Allocator, format: string, args: ..any) -> Re
 
 // Asks for approval. With a `danger`, a clause that says what is wrong, --yes
 // is not enough. The result is only meaningful when `allowed` is false.
-approve :: proc(gate: ^permissions.Gate, tool, subject, question: string, allocator: runtime.Allocator, danger := "") -> (refusal: Result, allowed: bool) {
+approve :: proc(gate: ^permissions.Gate, tool, subject, question: string, allocator: runtime.Allocator, danger := "", site := "") -> (refusal: Result, allowed: bool) {
 	question := question
 	if danger != "" {
 		question = fmt.tprintf("Careful: %s.\n%s", danger, question)
 	}
-	decision := permissions.authorize(gate, {tool, subject, question, danger != ""})
+	decision := permissions.authorize(gate, {tool, subject, question, danger != "", site != "", site})
 	if decision == .Allowed {
 		return {}, true
 	}

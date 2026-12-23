@@ -76,6 +76,7 @@ resolve_refuses_escapes :: proc(t: ^testing.T) {
 
 Asker :: struct {
 	answer: bool,
+	always: bool, // where it is offered
 	count:  int,
 	last:   string, // question, in the temp allocator
 }
@@ -84,6 +85,9 @@ ask :: proc(data: rawptr, question, offer: string) -> permissions.Answer {
 	asker := (^Asker)(data)
 	asker.count += 1
 	asker.last = strings.clone(question, context.temp_allocator)
+	if asker.always && offer != "" {
+		return .Always
+	}
 	return .Yes if asker.answer else .No
 }
 

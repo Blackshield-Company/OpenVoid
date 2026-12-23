@@ -2,6 +2,8 @@
 // (`resolve`) and for every action with side effects (`authorize`).
 package permissions
 
+import "core:fmt"
+
 Answer :: enum {
 	No,
 	Yes,
@@ -27,11 +29,15 @@ Gate :: struct {
 	isolation:   Isolation,
 	wrapper:     []string, // command prefix that starts the sandbox
 	assume_yes:  bool,     // --yes
+	no_network:  bool,     // --no-network: no web pages either
 	accept_edits: bool,    // change files without asking
 	rules:       [dynamic]Rule,
 	interactive: bool,     // a person can see the question and answer it
 	ask:         Ask_Proc,
 	ask_data:    rawptr,
+	// Asks an open question; the answer is one of the options or any text, in
+	// the temp allocator. May be nil.
+	choose:      proc(data: rawptr, question: string, options: []string) -> (answer: string, ok: bool),
 	warn:        proc(data: rawptr, message: string), // gets `ask_data`; may be nil
 	read_only:    bool, // plan mode: refuse everything with side effects
 	changed:      Changed_Proc, // told about every file a tool wrote; may be nil
@@ -62,10 +68,12 @@ Request :: struct {
 	subject:  string, // see `judge`
 	question: string,
 	danger:   bool, // ask, whatever else allows it
+	reading:  bool, // changes nothing here, so plan mode does not forbid it
+	site:     string, // the start of the address, such as "https://example.org"
 }
 
 authorize :: proc(gate: ^Gate, request: Request) -> Decision {
-	if gate.read_only {
+	if gate.read_only && !request.reading {
 		return .Read_Only
 	}
 	effect := judge(gate, request.tool, request.subject)
@@ -86,6 +94,7 @@ authorize :: proc(gate: ^Gate, request: Request) -> Decision {
 		switch {
 		case is_edit:                      offer = "change files without asking in this session"
 		case request.tool == COMMAND_TOOL: offer = "always run exactly this command in this folder"
+		case request.site != "":           offer = fmt.tprintf("always read pages of %s in this folder", request.site)
 		case:                              offer = "always allow this tool in this folder"
 		}
 	}
@@ -101,9 +110,13 @@ authorize :: proc(gate: ^Gate, request: Request) -> Decision {
 			gate.accept_edits = true
 		} else {
 			is_command := request.tool == COMMAND_TOOL
+			pattern := request.subject if is_command else ""
+			if request.site != "" {
+				pattern = fmt.tprintf("%s/*", request.site)
+			}
 			problem := remember_rule(gate, {
 				effect = .Allow, tool = request.tool, folder = gate.root,
-				pattern = request.subject if is_command else "", exact = is_command,
+				pattern = pattern, exact = is_command,
 			})
 			if problem != "" && gate.warn != nil {
 				gate.warn(gate.ask_data, problem)

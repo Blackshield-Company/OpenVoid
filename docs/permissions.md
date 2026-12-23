@@ -1,6 +1,7 @@
 # Permissions
 
-OpenVoid asks before it changes a file, runs a command or calls an MCP tool. Rules
+OpenVoid asks before it changes a file, runs a command, reads a web page or calls
+an MCP tool. Rules
 in `~/.config/openvoid/permissions.json` change that; a project cannot have any.
 
 ```json
@@ -23,22 +24,23 @@ in `~/.config/openvoid/permissions.json` change that; a project cannot have any.
 | `folder` | only in this workspace |
 
 `*` stands for any text, also with slashes. A pattern is compared with the whole
-command, with the path relative to the workspace, or with the JSON arguments of an
-MCP tool.
+command, with the path relative to the workspace, with the address of a web page,
+such as `https://odin-lang.org/*`, or with the JSON arguments of an MCP tool.
 
 If several rules fit, the strictest one wins: `deny`, then `ask`, then `allow`.
 
 - A pattern that allows commands does not cover chains, pipes, redirections or
   substitutions. `git *` does not allow `git status; make`.
 - One that asks or forbids looks at each part of a chain.
-- Destructive commands, `.env` files, `.git`, and commands without a sandbox are
-  asked about whatever a rule allows. Plan mode allows nothing.
+- Destructive commands, `.env` files, `.git`, pages in your own network, and
+  commands without a sandbox are asked about whatever a rule allows. Plan mode allows nothing.
 
 ## Answers
 
 `y` allows one use. `a`, where it is offered, means "always":
 
 - for a command: exactly this command in this folder, saved in the file;
+- for a web page: every page of that site in this folder, saved in the file;
 - for an MCP tool: this tool in this folder, saved in the file;
 - for an edit: all edits until you leave OpenVoid.
 

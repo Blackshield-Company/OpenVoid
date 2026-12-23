@@ -70,7 +70,7 @@ describe_call :: proc(name, arguments: string, allocator := context.allocator) -
 	object, ok := textutil.parse_object(arguments, context.temp_allocator)
 	lines := make([dynamic]Segment_Line, context.temp_allocator)
 	if ok {
-		for key in ([]string{"command", "path", "pattern", "question", "name"}) {
+		for key in ([]string{"command", "url", "path", "pattern", "question", "name"}) {
 			if text, found := textutil.string_field(object, key); found {
 				subject = text
 				break
@@ -92,6 +92,20 @@ describe_call :: proc(name, arguments: string, allocator := context.allocator) -
 			}
 		}
 		switch name {
+		case "todo":
+			tasks, _ := object["tasks"].(json.Array)
+			for value in tasks {
+				task, _ := value.(json.Object)
+				task_text, _ := textutil.string_field(task, "text")
+				status, _ := textutil.string_field(task, "status")
+				mark, style := "[ ]", Style.Plain
+				switch status {
+				case "done":  mark, style = "[x]", .Added
+				case "doing": mark, style = "[>]", .Bold
+				}
+				append(&lines, Segment_Line{fmt.tprintf("%s %s", mark, task_text), style})
+			}
+			subject = fmt.tprintf("%d tasks", len(tasks))
 		case "edit_file":
 			add(&lines, object, "old_text", "-", .Removed)
 			add(&lines, object, "new_text", "+", .Added)
@@ -224,7 +238,7 @@ tool :: proc(b: ^Block, subject: string, width: int, details, color: bool, alloc
 	case .Done:   mark.style = .Added
 	case .Failed: mark.style = .Error
 	}
-	limit := MAX_DETAILS if details else BRIEF
+	limit := MAX_DETAILS if details || b.title == "todo" else BRIEF
 	heading := strings.trim_space(subject)
 	more := ""
 	if at := strings.index_byte(heading, '\n'); at >= 0 && !details {

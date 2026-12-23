@@ -33,6 +33,7 @@ Screen :: struct {
 	stop:    bool,
 	answered: bool,
 	answer:   permissions.Answer,
+	chosen:   string, // the answer to an open question; owned
 }
 
 Event_Kind :: enum {
@@ -53,7 +54,7 @@ Event :: struct {
 	block:  tui.Block_Kind,
 	text:   string,
 	more:   string,
-	failed: bool,
+	failed: bool, // for Question: it is an open one
 	status: Status,
 }
 
@@ -111,6 +112,25 @@ screen_ask :: proc(s: ^Screen, question, offer: string) -> permissions.Answer {
 		sync.cond_wait_with_timeout(&s.changed, &s.mutex, 100 * time.Millisecond)
 	}
 	return s.answer if s.answered && !s.stop && !interrupt.requested() else .No
+}
+
+// Like `screen_ask`, for a question that any text answers.
+screen_choose :: proc(s: ^Screen, question: string) -> (answer: string, ok: bool) {
+	{
+		sync.guard(&s.mutex)
+		s.answered, s.answer = false, .No
+		delete(s.chosen)
+		s.chosen = ""
+	}
+	screen_push(s, {kind = .Question, text = question, failed = true})
+	sync.guard(&s.mutex)
+	for !s.answered && !s.stop && !interrupt.requested() {
+		sync.cond_wait_with_timeout(&s.changed, &s.mutex, 100 * time.Millisecond)
+	}
+	if !s.answered || s.stop || interrupt.requested() {
+		return "", false
+	}
+	return strings.clone(s.chosen, context.temp_allocator), true
 }
 
 @(private = "file")
@@ -265,6 +285,7 @@ full_screen :: proc(session: ^Interactive, restored: []provider.Message) -> int 
 	}
 	delete(s.events)
 	delete(s.line)
+	delete(s.chosen)
 	for line in d.queue {
 		delete(line)
 	}
@@ -339,7 +360,7 @@ take_events :: proc(d: ^Desk) -> (any: bool) {
 			tui.add_text(&d.view, .Question, text)
 			delete(d.offer)
 			d.offer = strings.clone(event.more)
-			d.view.asking, d.view.offer, d.view.scroll = true, event.more != "", 0
+			d.view.asking, d.view.open_question, d.view.offer, d.view.scroll = true, event.failed, event.more != "", 0
 			d.armed, d.touched = false, time.tick_now()
 			tui.editor_set(&d.view.answer, "")
 		case .Idle:
@@ -444,7 +465,18 @@ handle_key :: proc(d: ^Desk, key: tui.Key) {
 			d.touched = time.tick_now() // still typing something else
 			return
 		}
-		if key.kind == .Enter {
+		if key.kind == .Enter && view.open_question {
+			text := strings.trim_space(tui.editor_text(&view.answer))
+			if text == "" {
+				return
+			}
+			sync.lock(&d.mutex)
+			d.chosen = strings.clone(text)
+			sync.unlock(&d.mutex)
+			reply(d, .Yes)
+		} else if view.open_question {
+			tui.editor_key(&view.answer, key)
+		} else if key.kind == .Enter {
 			reply(d, permissions.read_answer(strings.trim_space(tui.editor_text(&view.answer)), d.offer))
 		} else if key.kind != .Newline && key.kind != .Paste {
 			tui.editor_key(&view.answer, key)
@@ -538,6 +570,9 @@ show_state :: proc(d: ^Desk) {
 	if d.view.asking {
 		strings.write_string(&b, "needs your answer")
 		hint = "y or a and Enter allows, Esc stops" if d.view.offer else "y and Enter allows, Esc stops"
+		if d.view.open_question {
+			hint = "a number or your own words, Esc stops"
+		}
 	} else if d.busy {
 		passed := time.tick_since(d.since)
 		fmt.sbprintf(&b, "%s working %ds", WHEEL[int(passed / (100 * time.Millisecond)) % len(WHEEL)], int(time.duration_seconds(passed)))

@@ -146,6 +146,7 @@ run :: proc() -> int {
 		interactive = ui.can_ask,
 		ask         = ui_ask,
 		ask_data    = &ui,
+		choose      = ui_choose,
 		warn        = ui_warning,
 		read_only   = args.plan,
 		accept_edits = args.accept_edits,
@@ -216,6 +217,7 @@ run :: proc() -> int {
 		}
 	}
 
+	gate.no_network = args.no_network
 	if args.no_sandbox {
 		gate.isolation = .Disabled
 	} else {

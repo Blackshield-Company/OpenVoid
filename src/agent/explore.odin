@@ -13,6 +13,10 @@ HELPER_MAX_TURNS :: 30
 @(private)
 READING_TOOLS := [?]string{"read_file", "list_dir", "grep", "glob"}
 
+// These change nothing either.
+@(private)
+TALKING_TOOLS := [?]string{"skill", "explore", "web_fetch", "todo", "ask_user"}
+
 @(private)
 EXPLORE_SPECS := [1]provider.Tool_Spec {
 	{

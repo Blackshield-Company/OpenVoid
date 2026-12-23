@@ -11,6 +11,7 @@ View :: struct {
 	editor:   Editor,
 	answer:   Editor, // to a question
 	asking:   bool,
+	open_question: bool, // any text is an answer
 	offer:    bool, // "always" is a possible answer
 	color:    bool,
 	details:  bool,
@@ -162,6 +163,9 @@ render :: proc(v: ^View, rows, columns: int) -> (frame: Frame) {
 	prompt := "> "
 	if v.asking {
 		prompt = "allow? [y/N/a] " if v.offer else "allow? [y/N] "
+		if v.open_question {
+			prompt = "answer: "
+		}
 	}
 	input, cursor_row, cursor_column := editor_rows(editor, prompt, width, max(rows / 3, 1), v.color)
 
