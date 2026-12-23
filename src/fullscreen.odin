@@ -17,7 +17,6 @@ import "models"
 import "permissions"
 import "provider"
 import "tui"
-import "undo"
 
 // The full-screen interface has two threads. The worker owns the agent and
 // everything it touches; this one owns the terminal and the view. They only
@@ -38,6 +37,8 @@ Screen :: struct {
 
 Event_Kind :: enum {
 	Text, // `block` says which
+	Prompt, // an earlier one
+	Draft, // for the editor, if it is empty
 	Stream,
 	Tool,
 	Result,
@@ -68,7 +69,7 @@ ANSWER_PAUSE :: 400 * time.Millisecond
 FRAME_TIME   :: 30 * time.Millisecond
 
 @(private = "file")
-COMMANDS := [?]string{"/clear", "/compact", "/edits", "/exit", "/effort", "/help", "/mcp", "/model", "/plan", "/skills", "/status", "/undo"}
+COMMANDS := [?]string{"/clear", "/compact", "/edits", "/exit", "/export", "/effort", "/fork", "/help", "/mcp", "/model", "/name", "/plan", "/resume", "/rewind", "/skills", "/status", "/undo", "/usage"}
 
 @(private = "file")
 KEYS :: `Enter sends, Alt-Enter or \ and Enter starts a new line
@@ -133,6 +134,29 @@ screen_choose :: proc(s: ^Screen, question: string) -> (answer: string, ok: bool
 	return strings.clone(s.chosen, context.temp_allocator), true
 }
 
+// Shows a conversation again.
+@(private = "file")
+screen_history :: proc(s: ^Screen, messages: []provider.Message) {
+	for message in messages {
+		switch message.role {
+		case .System:
+		case .User:
+			if !message.automatic {
+				screen_push(s, {kind = .Prompt, text = agent.typed_part(message)})
+			}
+		case .Assistant:
+			if strings.trim_space(message.content) != "" {
+				screen_push(s, {kind = .Text, block = .Answer, text = message.content})
+			}
+			for call in message.tool_calls {
+				screen_push(s, {kind = .Tool, text = call.name, more = call.arguments})
+			}
+		case .Tool:
+			screen_push(s, {kind = .Result, text = message.content, failed = message.failed})
+		}
+	}
+}
+
 @(private = "file")
 work :: proc(data: rawptr) {
 	s := (^Screen)(data)
@@ -152,9 +176,14 @@ work :: proc(data: rawptr) {
 		defer delete(line)
 
 		action, said, prompt := run_line(s.session, line)
-		if line == "/clear" {
+		if s.session.reshow {
 			screen_push(s, {kind = .Clear})
+			screen_history(s, s.session.agent.history[1:])
 		}
+		if s.session.draft != "" {
+			screen_push(s, {kind = .Draft, text = s.session.draft})
+		}
+		s.session.draft, s.session.reshow = "", false
 		if said != "" {
 			screen_push(s, {kind = .Text, block = .Info, text = said})
 		}
@@ -166,8 +195,7 @@ work :: proc(data: rawptr) {
 		case .Exit:
 			screen_push(s, {kind = .Exit})
 		case .Prompt:
-			undo.begin_prompt(s.session.journal)
-			err := agent.run(s.session.agent, prompt)
+			err := ask_model(s.session, prompt, line)
 			switch err.kind {
 			case .None:
 			case .Interrupted: screen_push(s, {kind = .Text, block = .Info, text = "stopped"})
@@ -311,24 +339,8 @@ welcome :: proc(d: ^Desk, restored: []provider.Message) {
 	tui.add_banner(&d.view, banner.render(columns - 1, colors, context.temp_allocator))
 	tui.add_text(&d.view, .Info, fmt.tprintf("OpenVoid %s, model %s, workspace %s\n/help lists the commands and keys", VERSION, d.model, a.gate.root))
 
-	for message in restored {
-		switch message.role {
-		case .System:
-		case .User:
-			typed := agent.typed_part(message.content)
-			tui.add_text(&d.view, .User, typed)
-			tui.editor_remember(&d.view.editor, typed)
-		case .Assistant:
-			if strings.trim_space(message.content) != "" {
-				tui.add_text(&d.view, .Answer, message.content)
-			}
-			for call in message.tool_calls {
-				tui.add_tool(&d.view, call.name, call.arguments)
-			}
-		case .Tool:
-			tui.end_tool(&d.view, message.content, message.failed)
-		}
-	}
+	screen_history(d.screen, restored)
+	take_events(d)
 	tui.finish_tools(&d.view)
 }
 
@@ -343,6 +355,13 @@ take_events :: proc(d: ^Desk) -> (any: bool) {
 	for event in events {
 		switch event.kind {
 		case .Text:     tui.add_text(&d.view, event.block, event.text)
+		case .Prompt:
+			tui.add_text(&d.view, .User, event.text)
+			tui.editor_remember(&d.view.editor, event.text)
+		case .Draft:
+			if len(d.view.editor.text) == 0 {
+				tui.editor_set(&d.view.editor, event.text)
+			}
 		case .Stream:   tui.stream_text(&d.view, event.block, event.text)
 		case .Tool:     tui.add_tool(&d.view, event.text, event.more)
 		case .Result:   tui.end_tool(&d.view, event.text, event.failed)

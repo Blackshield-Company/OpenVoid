@@ -60,12 +60,20 @@ Outcome :: struct {
 // Takes back the changes of the latest prompt that made any. A file that was
 // changed again by someone else is left alone. In the temp allocator.
 undo_last :: proc(j: ^Journal) -> []Outcome {
-	outcomes := make([dynamic]Outcome, context.temp_allocator)
 	if len(j.entries) == 0 {
 		return nil
 	}
-	prompt := j.entries[len(j.entries) - 1].prompt
-	for len(j.entries) > 0 && j.entries[len(j.entries) - 1].prompt == prompt {
+	return undo_since(j, j.entries[len(j.entries) - 1].prompt)
+}
+
+has_changes_since :: proc(j: ^Journal, prompt: int) -> bool {
+	return len(j.entries) > 0 && j.entries[len(j.entries) - 1].prompt >= prompt
+}
+
+// The same for this prompt and all later ones.
+undo_since :: proc(j: ^Journal, prompt: int) -> []Outcome {
+	outcomes := make([dynamic]Outcome, context.temp_allocator)
+	for has_changes_since(j, prompt) {
 		entry := pop(&j.entries)
 		path := strings.clone(entry.change.path, context.temp_allocator)
 		known: ^Outcome

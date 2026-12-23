@@ -1,6 +1,7 @@
 // Append-only JSONL transcript, one file per run, readable only by the owner.
 package session
 
+import "base:runtime"
 import "core:encoding/json"
 import "core:fmt"
 import "core:os"
@@ -14,6 +15,7 @@ Session :: struct {
 	file:    ^os.File,
 	path:    string,
 	secrets: []string, // redacted from every record; not owned
+	allocator: runtime.Allocator, // of `path`
 }
 
 // What `--resume` takes.
@@ -36,6 +38,8 @@ Message_Record :: struct {
 	type:         string,
 	role:         string,
 	content:      string,
+	typed:        string `json:"typed,omitempty"`,
+	automatic:    bool `json:"automatic,omitempty"`,
 	tool_calls:   []provider.Tool_Call `json:"tool_calls,omitempty"`,
 	tool_call_id: string `json:"tool_call_id,omitempty"`,
 	status:       string `json:"status,omitempty"`, // "error" for a failed tool call
@@ -60,14 +64,14 @@ open :: proc(home: string, secrets: []string, allocator := context.allocator) ->
 		delete(path, allocator)
 		return {}, open_err
 	}
-	return {file = file, path = path, secrets = secrets}, nil
+	return {file, path, secrets, allocator}, nil
 }
 
-close :: proc(s: ^Session, allocator := context.allocator) {
+close :: proc(s: ^Session) {
 	if s.file != nil {
 		os.close(s.file)
 	}
-	delete(s.path, allocator)
+	delete(s.path, s.allocator)
 	s^ = {}
 }
 
@@ -95,10 +99,45 @@ write_message :: proc(s: ^Session, message: provider.Message) -> os.Error {
 		type         = "message",
 		role         = provider.role_name(message.role),
 		content      = clean(s, message.content),
+		typed        = clean(s, message.typed),
+		automatic    = message.automatic,
 		tool_calls   = calls,
 		tool_call_id = clean(s, message.tool_call_id),
 		status       = "error" if message.failed else "",
 	})
+}
+
+// Records that the last `count` messages are gone.
+write_drop :: proc(s: ^Session, count: int) -> os.Error {
+	return write(s, Drop_Record{timestamp(), "drop", count})
+}
+
+@(private)
+Drop_Record :: struct {
+	time:  string,
+	type:  string,
+	count: int,
+}
+
+// Goes on in a new transcript that starts with `messages`. The old one stays
+// as it is. On an error nothing changes.
+fork :: proc(s: ^Session, home, version, model, workspace: string, messages: []provider.Message) -> os.Error {
+	next := open(home, s.secrets, s.allocator) or_return
+	err := write_start(&next, version, model, workspace)
+	for message in messages {
+		if err != nil {
+			break
+		}
+		err = write_message(&next, message)
+	}
+	if err != nil {
+		os.remove(next.path)
+		close(&next)
+		return err
+	}
+	close(s)
+	s^ = next
+	return nil
 }
 
 // Records that the conversation was replaced with `summary`, or cleared.

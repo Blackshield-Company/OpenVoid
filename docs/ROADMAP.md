@@ -26,7 +26,7 @@ OpenClaw and Hermes Agent. In this order:
 4. Tools: a task list the user can see, questions with choices, reading web pages.
    Done.
 5. Sessions: `/resume` with a list, names, forks, going back to an earlier prompt,
-   export, `/usage`.
+   export, `/usage`. Done.
 6. Automation: JSON and streamed JSON output of `run`, rules as options.
 7. Agents: own agents from files, several at once, commands in the background.
 8. Memory: `/init`, notes that OpenVoid keeps for a project.

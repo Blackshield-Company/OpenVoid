@@ -67,7 +67,7 @@ compact :: proc(a: ^Agent) -> (err: provider.Error) {
 
 	request := ""
 	#reverse for message in a.history {
-		if message.role == .User {
+		if message.role == .User && !message.automatic {
 			request = message.content
 			break
 		}
@@ -92,6 +92,28 @@ clear_history :: proc(a: ^Agent) {
 	}
 }
 
+// Takes back everything from the message at `index` on.
+rewind :: proc(a: ^Agent, index: int) {
+	count := len(a.history) - index
+	if index < 1 || count < 1 {
+		return
+	}
+	resize(&a.history, index)
+	if a.counted > index {
+		a.counted, a.counted_tokens = 0, 0
+	}
+	a.last_call, a.repeats, a.news = "", 0, ""
+	if a.session != nil && !a.session_failed {
+		check_session(a, session.write_drop(a.session, count))
+	}
+}
+
+// Goes on with another conversation. The transcript is up to the caller.
+replace_history :: proc(a: ^Agent, messages: []provider.Message) -> runtime.Allocator_Error {
+	a.news = ""
+	return start_over(a, messages)
+}
+
 // Moves the system prompt and `messages` to a new arena and frees the old one.
 @(private)
 start_over :: proc(a: ^Agent, messages: []provider.Message) -> runtime.Allocator_Error {
@@ -113,6 +135,8 @@ start_over :: proc(a: ^Agent, messages: []provider.Message) -> runtime.Allocator
 	a.history.allocator = virtual.arena_allocator(&a.arena) // the arena has moved
 	a.counted, a.counted_tokens = 0, 0
 	a.last_call, a.repeats = "", 0
+	a.generation += 1
+	a.prompt_at = 0
 	return nil
 }
 
@@ -121,6 +145,7 @@ clone_message :: proc(message: provider.Message, allocator: runtime.Allocator) -
 	result := message
 	result.content = strings.clone(message.content, allocator)
 	result.tool_call_id = strings.clone(message.tool_call_id, allocator)
+	result.typed = strings.clone(message.typed, allocator)
 	result.native = strings.clone(message.native, allocator)
 	result.reasoning = strings.clone(message.reasoning, allocator)
 	result.tool_calls = make([]provider.Tool_Call, len(message.tool_calls), allocator)

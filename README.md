@@ -87,6 +87,11 @@ only Ctrl-C and a `\` at the end of a line work.
 | `/effort <level>` | the same as `--effort`; `default` leaves it to the model |
 | `/compact` | replace the conversation with a summary |
 | `/clear` | start a new conversation |
+| `/rewind`, `/rewind <number>` | list your prompts, or go back to before one of them |
+| `/resume`, `/resume <number>` | list the [sessions](#sessions) of this folder, or switch to one |
+| `/fork`, `/name <text>` | go on in a copy of this session, or name it |
+| `/export`, `/export <file>` | write the conversation to a Markdown file in the workspace |
+| `/usage` | tokens used since the start, by model |
 | `/skills`, `/mcp` | list skills and your own commands, or MCP servers and their tools |
 | `/status`, `/help`, `/exit` | |
 
@@ -233,11 +238,23 @@ None of this makes a hostile model safe. It can read every other file in the
 workspace without asking, and what it reads is sent to the configured API.
 [SECURITY.md](SECURITY.md) says what each layer does and does not stop.
 
-## Transcripts
+## Sessions
 
-Each run appends to its own JSONL file in `~/.local/share/openvoid/sessions/`,
-readable only by you. Transcripts contain prompts, answers and tool results.
-Nothing deletes them.
+Each session has its own JSONL file in `~/.local/share/openvoid/sessions/`,
+readable only by you. It contains prompts, answers and tool results. OpenVoid only
+adds to it and never deletes it: what `/rewind` and `/clear` take back is no longer
+sent to the model, but stays in the file.
+
+```sh
+openvoid sessions                 # the latest 20 of this folder
+openvoid --resume "login bug"     # by a name from /name, or by id
+openvoid --continue --fork        # go on in a copy of the latest one
+openvoid export "login bug" > login.md
+```
+
+`/rewind` also puts back the files that OpenVoid changed since that prompt, if you
+want, and gives you the prompt back for editing. It cannot take back what commands
+did, nor edits from before OpenVoid was started.
 
 ## Status
 

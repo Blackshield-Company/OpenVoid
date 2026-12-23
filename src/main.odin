@@ -36,6 +36,7 @@ Usage:
   openvoid run [options] "<prompt>"  answer one prompt and exit; with - as the
                                      prompt, read it from standard input
   openvoid sessions                  show earlier sessions in this folder
+  openvoid export [id or name]       print a session as Markdown
   openvoid auth login anthropic      ask for an Anthropic API key and store it
   openvoid auth logout anthropic     delete the stored key
   openvoid trust list                show the trusted folders
@@ -56,7 +57,9 @@ Options:
   --allow <rule>     allow a tool, or some uses: 'run_command:git log*'
   --deny <rule>      forbid it; both can be given more than once
   -c, --continue     go on with the latest session in this folder
-  --resume <id>      go on with another one, see 'openvoid sessions'
+  --resume <id>      go on with another one, by its id or name; see
+                     'openvoid sessions'
+  --fork             with one of these: go on in a copy of the session
   --plan             start in plan mode: change nothing, run nothing
   --effort <level>   how hard the model works: low, medium, high, xhigh or max
   --max-turns <n>    model turns per prompt (default 100)
@@ -153,6 +156,9 @@ run :: proc() -> int {
 	}
 	if args.command == .Sessions {
 		return show_sessions(real_home, root)
+	}
+	if args.command == .Export {
+		return export_session(real_home, root, args.folder)
 	}
 	prompt := args.prompt
 	if args.command == .Run && prompt == "-" {
@@ -254,26 +260,31 @@ run :: proc() -> int {
 	session_err: os.Error
 	if resume_id != "" {
 		problem: string
-		transcript, restored, problem = session.resume(home, resume_id, root, cfg.secrets, startup)
+		transcript, restored, problem = session.resume(home, session.find(home, root, resume_id), root, cfg.secrets, startup)
 		if problem != "" {
 			fmt.eprintfln("openvoid: %s", textutil.printable(problem, startup))
 			return EXIT_FAILURE
 		}
 		ui_notice(&ui, fmt.tprintf("continuing session %s, %d messages", resume_id, len(restored)))
 	} else {
-		transcript, session_err = session.open(home, cfg.secrets, startup)
+		transcript, session_err = session.open(home, cfg.secrets)
 	}
 	if session_err == nil {
-		session_err = session.write_start(&transcript, VERSION, cfg.model, root)
+		if args.fork {
+			session_err = session.fork(&transcript, home, VERSION, cfg.model, root, restored)
+		} else {
+			session_err = session.write_start(&transcript, VERSION, cfg.model, root)
+		}
 	}
 	if session_err != nil {
 		ui_warning(&ui, fmt.tprintf("no session transcript: %s", os.error_string(session_err)))
 	}
-	defer session.close(&transcript, startup)
+	defer session.close(&transcript)
 
 	available: models.Models
 	models.init(&available, &cfg, startup)
 	defer models.destroy(&available)
+	ui.models = &available
 
 	journal: undo.Journal
 	defer undo.destroy(&journal)
@@ -311,15 +322,17 @@ run :: proc() -> int {
 	defer agent.destroy(&a)
 
 	if args.command == .Run {
+		typed := prompt
 		if expanded, is_skill := skills.expand(&library, prompt, startup); is_skill {
 			prompt = expanded
 		}
 		if args.prompt != "-" { // piped text is data
 			prompt = agent.attach(&gate, prompt, startup)
 		}
-		return prompt_once(&a, &ui, prompt)
+		return report(&ui, agent.run(&a, prompt, typed))
 	}
-	interactive := Interactive{&a, &ui, &journal, &hub, &library, &available}
+	interactive := Interactive{agent = &a, ui = &ui, journal = &journal, hub = &hub, library = &library, models = &available, home = home}
+	defer delete(interactive.marks)
 	if !args.plain && can_use_full_screen(&ui) {
 		code := full_screen(&interactive, restored)
 		if session_err == nil && len(a.history) > 1 {
@@ -382,23 +395,6 @@ read_piped_prompt :: proc(allocator := context.allocator) -> (prompt: string, ok
 	data, err := os.read_entire_file(os.stdin, allocator)
 	prompt = strings.trim_space(string(data))
 	return prompt, err == nil && prompt != ""
-}
-
-// Only names what is in the user's own transcripts, so it needs no trust.
-show_sessions :: proc(home, root: string) -> int {
-	LIMIT :: 20
-	sessions := session.list(home, root, LIMIT, context.temp_allocator)
-	if len(sessions) == 0 {
-		fmt.eprintln("There are no earlier sessions in this folder.")
-	}
-	for each in sessions {
-		title := textutil.printable_line(each.title, context.temp_allocator)
-		if strings.rune_count(title) > 70 {
-			title = strings.concatenate({strings.cut(title, 0, 70), "..."}, context.temp_allocator)
-		}
-		fmt.printfln("%s  %s", each.id, title)
-	}
-	return 0
 }
 
 trust_list :: proc(home: string) -> int {
@@ -497,8 +493,8 @@ note_environment_key :: proc() {
 	}
 }
 
-prompt_once :: proc(a: ^agent.Agent, ui: ^UI, prompt: string) -> int {
-	err := agent.run(a, prompt)
+// Tells how a prompt ended, and returns the exit code for it.
+report :: proc(ui: ^UI, err: provider.Error) -> int {
 	ui_end_line(ui)
 	switch err.kind {
 	case .None:

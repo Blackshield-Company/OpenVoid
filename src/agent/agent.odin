@@ -67,6 +67,8 @@ Agent :: struct {
 	repeats:        int,
 	nudges:         int, // how often this prompt was cut off while it was thinking
 	worked:         bool,   // this prompt used a tool that can do more than read
+	prompt_at:      int, // index of the latest prompt in the history, 0 if it is gone
+	generation:     int, // changes when the history is replaced
 	news:           string, // goes in front of the next prompt
 }
 
@@ -136,19 +138,22 @@ tell :: proc(a: ^Agent, news: string) {
 	a.news = strings.concatenate({a.news, news, "\n\n"}, virtual.arena_allocator(&a.arena))
 }
 
-// Handles one user prompt. The error message lives as long as the agent.
-run :: proc(a: ^Agent, prompt: string) -> provider.Error {
+// Handles one user prompt. `typed` is what the user wrote, if the prompt has
+// more. The error message lives as long as the agent.
+run :: proc(a: ^Agent, prompt: string, typed := "") -> provider.Error {
 	a.last_call, a.repeats, a.nudges, a.worked = "", 0, 0, false
 	if err := make_room(a); err.kind != .None {
 		return err
 	}
 	before := len(a.history)
 	text := prompt
+	typed := typed if typed != "" else prompt
 	planning := a.gate.read_only && !a.helper
 	if a.news != "" || planning {
 		text = fmt.tprintf("%s%s%s", a.news, PLAN_NOTE if planning else "", prompt)
 	}
-	add(a, {role = .User, content = valid_text(a, text)})
+	a.prompt_at = before
+	add(a, {role = .User, content = valid_text(a, text), typed = "" if typed == text else valid_text(a, typed)})
 
 	complaints := 0
 	for turn in 0 ..< a.max_turns {
@@ -162,6 +167,10 @@ run :: proc(a: ^Agent, prompt: string) -> provider.Error {
 			if turn == 0 && len(a.history) == before + 1 {
 				// Nothing happened yet: drop the prompt so it can be retried.
 				resize(&a.history, before)
+				a.prompt_at = 0
+				if a.session != nil && !a.session_failed {
+					check_session(a, session.write_drop(a.session, 1))
+				}
 				return err
 			}
 			a.news = ""
@@ -186,7 +195,7 @@ run :: proc(a: ^Agent, prompt: string) -> provider.Error {
 			if a.observer.notice != nil {
 				a.observer.notice(a.observer.data, "a hook sends the model back to work")
 			}
-			add(a, {role = .User, content = valid_text(a, complaint)})
+			add(a, {role = .User, content = valid_text(a, complaint), automatic = true})
 		}
 	}
 	return {.Failed, fmt.aprintf("stopped after %d model turns without a final answer", a.max_turns, allocator = virtual.arena_allocator(&a.arena))}
@@ -300,7 +309,7 @@ stop_thinking :: proc(a: ^Agent, thoughts: string) -> provider.Error {
 		a.observer.notice(a.observer.data, "the model thinks for very long; asking it to act")
 	}
 	end := strings.to_valid_utf8(thoughts[max(len(thoughts) - KEEP, 0):], "", context.temp_allocator)
-	add(a, {role = .User, content = valid_text(a, fmt.tprintf(
+	add(a, {role = .User, automatic = true, content = valid_text(a, fmt.tprintf(
 		"(You thought for very long and were stopped. Your thoughts ended with:\n\n%s\n\nDecide now, and take the next step with a tool call or answer. " +
 		"Work out details in code and test them instead of in your head.)", end,
 	))})

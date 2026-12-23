@@ -10,6 +10,7 @@ import "core:sys/posix"
 import "agent"
 import "banner"
 import "interrupt"
+import "models"
 import "permissions"
 import "provider"
 import "textutil"
@@ -22,7 +23,16 @@ UI :: struct {
 	mid_line: bool, // streamed text has not ended its line yet
 	thinking: bool, // the open line is reasoning on stderr
 	strip:    textutil.Strip_State, // of the streamed text
+	tally:    [dynamic]Tally,
+	models:   ^models.Models, // for `tally`
 	screen:   ^Screen, // set while the full-screen interface runs: everything goes there
+}
+
+// What the servers counted for one model.
+Tally :: struct {
+	model:    string, // owned
+	requests: int,
+	usage:    provider.Usage,
 }
 
 ui_init :: proc(ui: ^UI) {
@@ -117,6 +127,7 @@ ui_tool_result :: proc(data: rawptr, result: tools.Result) {
 
 ui_usage :: proc(data: rawptr, usage: provider.Usage) {
 	ui := (^UI)(data)
+	ui_count(ui, usage)
 	if ui.screen != nil {
 		screen_status(ui.screen)
 		return
@@ -126,6 +137,26 @@ ui_usage :: proc(data: rawptr, usage: provider.Usage) {
 		"[tokens] input %d (%d from cache, %d written to cache), output %d\n",
 		usage.input, usage.cache_read, usage.cache_write, usage.output,
 	))
+}
+
+@(private = "file")
+ui_count :: proc(ui: ^UI, usage: provider.Usage) {
+	name := models.label(models.current(ui.models)) if ui.models != nil else ""
+	entry: ^Tally
+	for &each in ui.tally {
+		if each.model == name {
+			entry = &each
+		}
+	}
+	if entry == nil {
+		append(&ui.tally, Tally{model = strings.clone(name)})
+		entry = &ui.tally[len(ui.tally) - 1]
+	}
+	entry.requests += 1
+	entry.usage.input += usage.input
+	entry.usage.cache_read += usage.cache_read
+	entry.usage.cache_write += usage.cache_write
+	entry.usage.output += usage.output
 }
 
 ui_notice :: proc(data: rawptr, message: string) {

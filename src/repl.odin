@@ -23,6 +23,12 @@ REPL_HELP :: `/help     this list
 /effort   /effort high: low, medium, high, xhigh, max or default
 /compact  replace the conversation with a summary, to free context
 /clear    forget the conversation
+/rewind   list your prompts; /rewind NUMBER goes back to before one, also in the files
+/resume   list the sessions of this folder; /resume NUMBER switches to one
+/fork     go on in a copy of this session
+/name     /name TEXT names this session
+/export   write the conversation to a Markdown file; /export FILE chooses it
+/usage    tokens used so far, by model
 /status   model, context, workspace and protections
 /skills   skills and your own commands; /name uses one
 /mcp      MCP servers and their tools
@@ -41,6 +47,10 @@ Interactive :: struct {
 	hub:     ^mcp.Hub,
 	library: ^skills.Library,
 	models:  ^models.Models,
+	home:    string,
+	marks:   [dynamic]Mark,
+	reshow:  bool,   // a command replaced the conversation; the screen should follow
+	draft:   string, // a command gives this prompt back; in the temp allocator
 }
 
 Line_Action :: enum {
@@ -75,13 +85,17 @@ repl :: proc(s: ^Interactive) -> int {
 		if said != "" {
 			fmt.eprintln(said)
 		}
+		if s.draft != "" {
+			state: textutil.Strip_State
+			fmt.eprintfln("The prompt was:\n%s", textutil.strip_controls(&state, s.draft, context.temp_allocator))
+		}
+		s.draft, s.reshow = "", false
 		switch action {
 		case .Done:
 		case .Exit:
 			return 0
 		case .Prompt:
-			undo.begin_prompt(s.journal)
-			prompt_once(a, ui, prompt)
+			report(ui, ask_model(s, prompt, line))
 		}
 		interrupt.reset()
 	}
@@ -105,6 +119,10 @@ run_line :: proc(s: ^Interactive, line: string) -> (action: Line_Action, said, p
 		problem := models.set_effort(s.models, "" if argument == "default" else argument) if argument != "" else ""
 		effort := models.current(s.models).effort
 		return .Done, problem if problem != "" else fmt.tprintf("Effort: %s", effort if effort != "" else "default of the model"), ""
+	case "/resume": return .Done, resume_command(s, argument), ""
+	case "/rewind": return .Done, rewind_command(s, argument), ""
+	case "/export": return .Done, export_command(s, argument), ""
+	case "/name":   return .Done, name_command(s, argument), ""
 	}
 	switch line {
 	case "/exit", "/quit":
@@ -129,8 +147,13 @@ run_line :: proc(s: ^Interactive, line: string) -> (action: Line_Action, said, p
 		show_servers(&b, s.hub)
 	case "/undo":
 		show_undo(&b, a, s.journal)
+	case "/fork":
+		strings.write_string(&b, fork_command(s))
+	case "/usage":
+		strings.write_string(&b, usage_command(s))
 	case "/clear":
 		agent.clear_history(a)
+		s.reshow = true
 		strings.write_string(&b, "The conversation is forgotten. Files stay as they are.")
 	case "/compact":
 		before := agent.context_used(a)
@@ -213,14 +236,11 @@ show_undo :: proc(out: ^strings.Builder, a: ^agent.Agent, journal: ^undo.Journal
 		strings.write_string(out, "Nothing to undo. Changes made by commands are not recorded.")
 		return
 	}
+	show_outcomes(out, outcomes)
 	b := strings.builder_make(context.temp_allocator)
 	for outcome in outcomes {
-		name := textutil.printable_line(outcome.path, context.temp_allocator)
 		if outcome.problem == "" {
-			fmt.sbprintfln(out, "Restored %s", name)
 			fmt.sbprintf(&b, "\n%s", outcome.path)
-		} else {
-			fmt.sbprintfln(out, "Left alone: %s %s", name, outcome.problem)
 		}
 	}
 	if strings.builder_len(b) > 0 {

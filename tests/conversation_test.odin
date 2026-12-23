@@ -11,6 +11,7 @@ import "../src/permissions"
 import "../src/provider"
 import "../src/session"
 import "../src/tools"
+import "../src/trust"
 import "../src/undo"
 
 @(test)
@@ -222,6 +223,88 @@ program_continues_a_session :: proc(t: ^testing.T) {
 		last := request_body(requests[2])
 		testing.expect(t, strings.contains(last, "PROJECT RULES") && strings.contains(last, "FIRST") && strings.contains(last, "SECOND") && strings.contains(last, "THIRD"), last)
 		testing.expect_value(t, strings.count(last, `"role":"assistant","content":"fine"`), 2)
+	}
+}
+
+// Records of dropped messages and of what was typed.
+@(test)
+session_goes_back_and_knows_what_was_typed :: proc(t: ^testing.T) {
+	messages := session.parse_messages(`{"type":"message","role":"user","content":"news\n\nA","typed":"A"}
+{"type":"message","role":"assistant","content":"","tool_calls":[{"id":"1","name":"x","arguments":"{}"}]}
+{"type":"message","role":"user","content":"hook","automatic":true}
+{"type":"drop","count":1}
+{"type":"message","role":"user","content":"B"}
+{"type":"drop","count":99}
+{"type":"drop","count":-5}
+{"type":"message","role":"user","content":"C\n\nmore","typed":"C"}
+`, context.temp_allocator)
+	if testing.expect_value(t, len(messages), 1) {
+		testing.expect_value(t, agent.typed_part(messages[0]), "C")
+	}
+}
+
+@(test)
+sessions_can_be_named_copied_and_switched :: proc(t: ^testing.T) {
+	home, project := make_project(t)
+	put(t, join(project, "f"), "old")
+	WRITE :: `{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"write_file","arguments":"{\"path\":\"f\",\"content\":\"new\"}"}}]},"finish_reason":"tool_calls"}]}`
+	reply := event_stream(OK_REPLY, `{"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":2}}`, "[DONE]")
+	server: Fake_Server
+	server_start(t, &server, {reply, event_stream(WRITE, "[DONE]"), reply, reply, reply, reply, reply})
+	url := fmt.tprintf("%s/v1", server.url)
+	code, screen := converse(t, home, project, {}, {"--trust", "--yes", "--base-url", url}, {
+		{"\n> ", "ONE\n"}, {"fine", "TWO\n"}, {"fine", "/name my work\n"}, {"Named", "/rewind\n"},
+		{"2  TWO", "/rewind 2\n"}, {"number or text> ", "1\n"}, {"The prompt was:\r\nTWO", "THREE\n"},
+		{"fine", "/fork\n"}, {"is a copy", "FOUR\n"}, {"fine", "/resume my work\n"}, {"Continuing", "FIVE\n"},
+		{"fine", "/export out.md\n"}, {"Written to", "/export out.md\n"}, {"exists already", "/usage\n"},
+		{"5 requests, input 50 (0 from cache, 0 written to cache), output 10", "/resume\n"}, {"[my work] ONE  (this one)", "/exit\n"},
+	})
+	testing.expect(t, code == 0, screen)
+	testing.expect_value(t, get(join(project, "f")), "old")
+
+	stdout: string
+	code, stdout, _ = run_program(t, home, project, {}, {"export", "my work"})
+	testing.expect(t, code == 0 && strings.contains(stdout, "FIVE") && !strings.contains(stdout, "TWO") && !strings.contains(stdout, "FOUR"), stdout)
+	testing.expect_value(t, get(join(project, "out.md")), stdout)
+
+	stderr: string
+	code, _, stderr = run_program(t, home, project, {}, {"--trust", "--base-url", url, "--resume", "my work", "--fork", "run", "SIX"})
+	testing.expect(t, code == 0, stderr)
+	_, stdout, _ = run_program(t, home, project, {}, {"export", "my work"})
+	testing.expect(t, !strings.contains(stdout, "SIX"), "the original has changed")
+
+	requests := server_stop(&server)
+	has :: proc(request, expected: string) -> bool {
+		for word in ([]string{"ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX"}) {
+			if strings.contains(request, word) != strings.contains(expected, word) {
+				return false
+			}
+		}
+		return true
+	}
+	if testing.expect(t, len(requests) == 7, screen) {
+		for expected, i in ([]string{"ONE", "ONE TWO", "ONE TWO", "ONE THREE", "ONE THREE FOUR", "ONE THREE FIVE", "ONE THREE FIVE SIX"}) {
+			testing.expectf(t, has(requests[i], expected), "request %d: %s", i, requests[i])
+		}
+	}
+}
+
+// The full-screen interface shows the other conversation and gives the prompt
+// back into the editor.
+@(test)
+full_screen_goes_back :: proc(t: ^testing.T) {
+	home, project := make_project(t)
+	testing.expect_value(t, trust.remember(home, project), "")
+	reply := event_stream(OK_REPLY, "[DONE]")
+	server: Fake_Server
+	server_start(t, &server, {reply, reply, reply})
+	code, screen := converse(t, home, project, {}, {"--base-url", fmt.tprintf("%s/v1", server.url)}, {
+		{"ready", "ONE\r"}, {"fine", ""}, {"ready", "TWO\r"}, {"fine", ""}, {"ready", "/rewind 2\r"}, {"Back to before", ""}, {"ready", "x\r"}, {"fine", ""}, {"ready", "\x04"},
+	}, 100, full = true)
+	requests := server_stop(&server)
+	testing.expect(t, code == 0, screen)
+	if testing.expect_value(t, len(requests), 3) {
+		testing.expect(t, strings.contains(requests[2], "ONE") && strings.contains(requests[2], "TWOx") && strings.count(requests[2], "TWO") == 1, requests[2])
 	}
 }
 

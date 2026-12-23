@@ -30,6 +30,9 @@ Message :: struct {
 	// Assistant only: the model stopped thinking because of the limit in
 	// `Request.max_thinking`. There is nothing but reasoning then.
 	cut_off:      bool,
+	// User only: what the user typed, if `content` has more than that.
+	typed:        string,
+	automatic:    bool, // User only: OpenVoid wrote it, not the user
 	origin:       int, // which model wrote it, see package models; 0 if unknown
 }
 

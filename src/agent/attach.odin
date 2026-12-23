@@ -8,6 +8,7 @@ import "core:strings"
 import "core:unicode/utf8"
 
 import "../permissions"
+import "../provider"
 import "../tools"
 
 MAX_ATTACHMENTS :: 20
@@ -54,9 +55,12 @@ attach :: proc(gate: ^permissions.Gate, prompt: string, allocator := context.all
 }
 
 // What the user typed, without the attachments.
-typed_part :: proc(prompt: string) -> string {
-	at := strings.index(prompt, ATTACHED)
-	return prompt if at < 0 else prompt[:at]
+typed_part :: proc(message: provider.Message) -> string {
+	if message.typed != "" {
+		return message.typed
+	}
+	at := strings.index(message.content, ATTACHED)
+	return message.content if at < 0 else message.content[:at]
 }
 
 // Completes the path at the end of "text @some/pa" as far as it is clear.

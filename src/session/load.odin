@@ -15,6 +15,7 @@ MAX_SESSION_BYTES :: 256 * 1024 * 1024
 Summary :: struct {
 	id:        string, // the file name without its extension
 	workspace: string,
+	name:      string, // given by the user, or ""
 	title:     string, // the first prompt, "" if there is none
 }
 
@@ -40,6 +41,7 @@ list :: proc(home, workspace: string, limit: int, allocator := context.allocator
 		}
 		summary, ok := summarize(entry.fullpath, allocator)
 		if ok && summary.workspace == workspace && summary.title != "" {
+			summary.name = read_name(entry.fullpath, allocator)
 			summary.id = strings.clone(strings.trim_suffix(entry.name, ".jsonl"), allocator)
 			append(&result, summary)
 		}
@@ -69,7 +71,10 @@ summarize :: proc(path: string, allocator := context.allocator) -> (summary: Sum
 			workspace, _ := textutil.string_field(record, "workspace")
 			summary.workspace = strings.clone(workspace, allocator)
 		} else if type == "message" && role == "user" {
-			content, _ := textutil.string_field(record, "content")
+			content, typed := textutil.string_field(record, "typed")
+			if !typed {
+				content, _ = textutil.string_field(record, "content")
+			}
 			summary.title = strings.clone(content, allocator)
 			return summary, true
 		}
@@ -77,43 +82,52 @@ summarize :: proc(path: string, allocator := context.allocator) -> (summary: Sum
 	return summary, summary.workspace != ""
 }
 
-// Opens a transcript to go on with it, and returns its conversation without
-// the system prompt. `problem` is empty on success.
-resume :: proc(home, id, workspace: string, secrets: []string, allocator := context.allocator) -> (s: Session, messages: []provider.Message, problem: string) {
+// Reads the conversation of a transcript, without the system prompt. `problem`
+// is empty on success. In `allocator`, which should be an arena.
+read :: proc(home, id, workspace: string, allocator := context.allocator) -> (path: string, whole: bool, messages: []provider.Message, problem: string) {
 	for c in id {
 		switch c {
 		case '0' ..= '9', 'T', 'Z', '.', '-':
 		case:
-			return {}, nil, "that is not a session id; see 'openvoid sessions'"
+			return "", false, nil, "there is no session with that name or id; see 'openvoid sessions'"
 		}
 	}
-	path := fmt.aprintf("%s/%s.jsonl", directory(home), id, allocator = allocator)
+	path = fmt.aprintf("%s/%s.jsonl", directory(home), id, allocator = allocator)
 	info, stat_err := os.lstat(path, context.temp_allocator)
 	if id == "" || stat_err != nil || info.type != .Regular {
-		return {}, nil, "there is no such session; see 'openvoid sessions'"
+		return "", false, nil, "there is no such session; see 'openvoid sessions'"
 	}
 	if info.size > MAX_SESSION_BYTES {
-		return {}, nil, "the session is too large"
+		return "", false, nil, "the session is too large"
 	}
 	data, read_err := os.read_entire_file(path, allocator)
 	if read_err != nil {
-		return {}, nil, "cannot read the session"
+		return "", false, nil, "cannot read the session"
 	}
 	summary, _ := summarize(path, context.temp_allocator)
 	if summary.workspace != workspace {
-		return {}, nil, fmt.aprintf("that session belongs to %s; start OpenVoid there", summary.workspace, allocator = allocator)
+		return "", false, nil, fmt.aprintf("that session belongs to %s; start OpenVoid there", summary.workspace, allocator = allocator)
 	}
-	messages = parse_messages(string(data), allocator)
+	return path, len(data) == 0 || data[len(data) - 1] == '\n', parse_messages(string(data), allocator), ""
+}
 
+// Like `read`, and opens the transcript to go on with it. The session itself is
+// in the context's allocator.
+resume :: proc(home, id, workspace: string, secrets: []string, allocator := context.allocator) -> (s: Session, messages: []provider.Message, problem: string) {
+	path: string
+	whole: bool
+	path, whole, messages, problem = read(home, id, workspace, allocator)
+	if problem != "" {
+		return
+	}
 	file, open_err := os.open(path, {.Write, .Append})
 	if open_err != nil {
 		return {}, nil, "cannot write to the session"
 	}
-	s = {file = file, path = path, secrets = secrets}
-	if len(data) > 0 && data[len(data) - 1] != '\n' {
+	if !whole {
 		os.write_string(file, "\n") // the last run was cut off within a line
 	}
-	return s, messages, ""
+	return {file, strings.clone(path), secrets, context.allocator}, messages, ""
 }
 
 // Rebuilds a conversation that a server accepts: every tool call gets exactly
@@ -144,6 +158,12 @@ parse_messages :: proc(data: string, allocator := context.allocator) -> []provid
 			}
 			continue
 		}
+		if type == "drop" {
+			close_calls(&messages, &open_calls)
+			count, _ := record["count"].(json.Float)
+			resize(&messages, len(messages) - int(clamp(count, 0, f64(len(messages)))))
+			continue
+		}
 		if type != "message" {
 			continue
 		}
@@ -151,7 +171,9 @@ parse_messages :: proc(data: string, allocator := context.allocator) -> []provid
 		switch role {
 		case "user":
 			close_calls(&messages, &open_calls)
-			append(&messages, provider.Message{role = .User, content = content})
+			typed, _ := textutil.string_field(record, "typed")
+			automatic, _ := record["automatic"].(json.Boolean)
+			append(&messages, provider.Message{role = .User, content = content, typed = typed, automatic = automatic})
 
 		case "assistant":
 			close_calls(&messages, &open_calls)

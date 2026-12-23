@@ -13,6 +13,7 @@ Command :: enum {
 	Trust_List,
 	Trust_Remove,
 	Sessions,
+	Export,
 }
 
 LATEST :: "latest"
@@ -27,11 +28,12 @@ Args :: struct {
 	accept_edits: bool,
 	allow, deny:  []string, // rules, see `permissions.parse_rule`
 	no_network: bool,   // for commands
-	folder:     string, // of `trust remove`
+	folder:     string, // of `trust remove`; the session of `export`
 	no_mcp:     bool,
 	plain:      bool,
 	plan:       bool,   // start in plan mode
-	resume:     string, // a session id, or LATEST
+	resume:     string, // a session id, a name, or LATEST
+	fork:       bool,   // go on in a copy of it
 }
 
 // Parses arguments, without the program name. `problem` is empty on success.
@@ -56,6 +58,10 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 				return parse_trust(argv[i + 1:])
 			case args.command == .Repl && arg == "sessions" && !only_positional:
 				args.command = .Sessions
+			case args.command == .Repl && arg == "export" && !only_positional:
+				args.command = .Export
+			case args.command == .Export && args.folder == "":
+				args.folder = arg
 			case args.command == .Run && !have_prompt:
 				args.prompt = arg
 				have_prompt = true
@@ -110,6 +116,8 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 			args.trust = true
 		case "--continue", "-c":
 			args.resume = LATEST
+		case "--fork":
+			args.fork = true
 		case "--accept-edits":
 			args.accept_edits = true
 		case "--plan":
@@ -130,6 +138,9 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 
 	if args.command == .Run && strings.trim_space(args.prompt) == "" {
 		return {}, "run needs a prompt"
+	}
+	if args.fork && args.resume == "" {
+		return {}, "--fork needs --continue or --resume"
 	}
 	if args.no_sandbox && args.no_network {
 		return {}, "--no-network needs the sandbox; it cannot be used with --no-sandbox"

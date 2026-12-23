@@ -52,7 +52,7 @@ prompts_take_files_along :: proc(t: ^testing.T) {
 	text := agent.attach(&gate, "compare @a.txt, @a.txt and @sub.", context.temp_allocator)
 	testing.expect_value(t, strings.count(text, "ALPHA"), 1)
 	testing.expect(t, strings.contains(text, "b.txt") && !strings.contains(text, "BETA"), text)
-	testing.expect_value(t, agent.typed_part(text), "compare @a.txt, @a.txt and @sub.")
+	testing.expect_value(t, agent.typed_part({content = text}), "compare @a.txt, @a.txt and @sub.")
 	for prompt in ([]string{"mail me@a.txt", "@none @ @../private", "\xff @\xff"}) {
 		testing.expect_value(t, agent.attach(&gate, prompt, context.temp_allocator), prompt)
 	}
