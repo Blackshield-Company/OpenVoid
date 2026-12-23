@@ -5,6 +5,7 @@ import "core:strings"
 
 import "agent"
 import "interrupt"
+import "mcp"
 import "permissions"
 import "textutil"
 import "undo"
@@ -15,11 +16,12 @@ REPL_HELP :: `/help     this list
 /compact  replace the conversation with a summary, to free context
 /clear    forget the conversation
 /status   model, context, workspace and protections
+/mcp      MCP servers and their tools
 /exit     quit (also Ctrl-D)
 Ctrl-C stops a reply. End a line with \ to go on in the next one.`
 
 // Reads prompts until /exit or end of input. Errors do not end the session.
-repl :: proc(a: ^agent.Agent, ui: ^UI, journal: ^undo.Journal, model: string) -> int {
+repl :: proc(a: ^agent.Agent, ui: ^UI, journal: ^undo.Journal, hub: ^mcp.Hub, model: string) -> int {
 	ui_banner(ui)
 	if ui.can_ask {
 		fmt.eprintfln("OpenVoid %s, model %s, workspace %s\n/help lists the commands, /exit quits.", VERSION, model, textutil.printable_line(a.gate.root, context.temp_allocator))
@@ -46,6 +48,8 @@ repl :: proc(a: ^agent.Agent, ui: ^UI, journal: ^undo.Journal, model: string) ->
 		case "/plan":
 			a.gate.read_only = !a.gate.read_only
 			fmt.eprintln("Plan mode is on: no file is changed and no command runs." if a.gate.read_only else "Plan mode is off.")
+		case "/mcp":
+			show_servers(hub)
 		case "/undo":
 			show_undo(a, journal)
 		case "/clear":
@@ -112,6 +116,21 @@ show_undo :: proc(a: ^agent.Agent, journal: ^undo.Journal) {
 	if strings.builder_len(b) > 0 {
 		// Otherwise the model goes on as if its edits were still there.
 		agent.tell(a, fmt.tprintf("(The user took back your last edits. These files are as they were before:%s)", strings.to_string(b)))
+	}
+}
+
+@(private = "file")
+show_servers :: proc(hub: ^mcp.Hub) {
+	if len(hub.servers) == 0 {
+		fmt.eprintln("No MCP servers are running. They are set up in ~/.config/openvoid/mcp.json.")
+	}
+	for &server in hub.servers {
+		fmt.eprintfln("%s: %s", server.name, fmt.tprintf("%d tools", server.tool_count) if server.alive else "stopped")
+		for tool in hub.tools {
+			if tool.server == &server {
+				fmt.eprintfln("  %s%s", tool.name, "" if !tool.free else "  (runs without asking)")
+			}
+		}
 	}
 }
 

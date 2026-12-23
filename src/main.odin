@@ -3,12 +3,14 @@ package main
 import "core:fmt"
 import "core:mem/virtual"
 import "core:os"
+import "core:slice"
 import "core:strings"
 
 import "agent"
 import "config"
 import "credentials"
 import "interrupt"
+import "mcp"
 import "permissions"
 import "provider"
 import "sandbox"
@@ -56,6 +58,7 @@ Options:
                      200000 with anthropic)
   --trust            trust this folder for this session, without asking
   --no-network       cut commands off from the network
+  --no-mcp           do not start the servers in ~/.config/openvoid/mcp.json
   --no-sandbox       run commands with your full rights
   -h, --help         show this help
   --version          show the version
@@ -163,13 +166,31 @@ run :: proc() -> int {
 		return EXIT_USAGE
 	}
 
+	servers, server_secrets, servers_problem := mcp.load_config(home, startup)
+	if servers_problem != "" {
+		fmt.eprintfln("openvoid: %s", textutil.printable(servers_problem, startup))
+		return EXIT_USAGE
+	}
+	cfg.secrets = slice.concatenate([][]string{cfg.secrets, server_secrets}, startup)
+	if !sandbox.seal_inherited_files() {
+		fmt.eprintln("openvoid: cannot list the open files in /proc/self/fd")
+		return EXIT_FAILURE
+	}
+	interrupt.install()
+	// Before the limits below, which are for commands. A server is chosen by
+	// the user and may need more.
+	hub: mcp.Hub
+	defer mcp.destroy(&hub)
+	if len(servers) > 0 && !args.no_mcp {
+		mcp.start(&hub, servers, &gate, ui_warning, &ui, startup)
+		if interrupt.requested() {
+			return EXIT_INTERRUPTED
+		}
+	}
+
 	if args.no_sandbox {
 		gate.isolation = .Disabled
 	} else {
-		if !sandbox.seal_inherited_files() {
-			fmt.eprintln("openvoid: cannot list the open files in /proc/self/fd")
-			return EXIT_FAILURE
-		}
 		// First, so that the trial run of the sandbox includes it.
 		sockets_isolated := sandbox.isolate_abstract_sockets()
 		sandboxed: bool
@@ -250,17 +271,17 @@ run :: proc() -> int {
 		context_tokens = cfg.context_tokens,
 		instructions   = instructions,
 		restored       = restored,
+		external       = {&hub, mcp.specs(&hub, startup), mcp.call},
 	}) != nil {
 		fmt.eprintln("openvoid: out of memory")
 		return EXIT_FAILURE
 	}
 	defer agent.destroy(&a)
 
-	interrupt.install()
 	if args.command == .Run {
 		return prompt_once(&a, &ui, prompt)
 	}
-	return repl(&a, &ui, &journal, cfg.model)
+	return repl(&a, &ui, &journal, &hub, cfg.model)
 }
 
 // Asks whether to trust the folder, unless that is already settled.

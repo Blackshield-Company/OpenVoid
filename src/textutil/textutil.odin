@@ -29,6 +29,26 @@ parse_object :: proc(data: string, allocator := context.allocator) -> (object: j
 	return
 }
 
+// Turns floats without a fraction into integers, in place. The parser reads
+// every number as a float, which would be written with a long tail of zeros.
+whole_numbers :: proc(value: json.Value) -> json.Value {
+	#partial switch v in value {
+	case json.Float:
+		if abs(v) < 1 << 53 && f64(i64(v)) == v {
+			return json.Integer(v)
+		}
+	case json.Array:
+		for &item in v {
+			item = whole_numbers(item)
+		}
+	case json.Object:
+		for _, &item in v {
+			item = whole_numbers(item)
+		}
+	}
+	return value
+}
+
 @(private)
 has_valid_strings :: proc(data: string) -> bool {
 	in_string := false

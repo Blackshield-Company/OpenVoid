@@ -16,6 +16,13 @@ Result :: struct {
 	failed: bool,
 }
 
+// Tools that come from elsewhere. `call` must ask the gate itself.
+External :: struct {
+	data:  rawptr,
+	specs: []provider.Tool_Spec, // names must differ from the built-in ones
+	call:  proc(data: rawptr, name, arguments: string, allocator: runtime.Allocator) -> Result,
+}
+
 Tool :: struct {
 	spec: provider.Tool_Spec,
 	run:  proc(gate: ^permissions.Gate, args: json.Object, allocator: runtime.Allocator) -> Result,
@@ -111,7 +118,6 @@ failure :: proc(allocator: runtime.Allocator, format: string, args: ..any) -> Re
 
 // Asks for approval. With a `danger`, a clause that says what is wrong, --yes
 // is not enough. The result is only meaningful when `allowed` is false.
-@(private)
 approve :: proc(gate: ^permissions.Gate, question: string, allocator: runtime.Allocator, danger := "") -> (refusal: Result, allowed: bool) {
 	question := question
 	if danger != "" {

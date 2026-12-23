@@ -38,6 +38,7 @@ Options :: struct {
 	secrets:   []string, // redacted from tool results; not owned
 	max_turns: int,      // 0: DEFAULT_MAX_TURNS
 	context_tokens: int, // size of the model's context; 0: DEFAULT_CONTEXT_TOKENS
+	external:       tools.External,
 	instructions:   string, // added to the system prompt, see `load_instructions`
 	restored:       []provider.Message, // an earlier conversation to go on with
 }
@@ -78,7 +79,10 @@ init :: proc(a: ^Agent, options: Options) -> runtime.Allocator_Error {
 	virtual.arena_init_growing(&a.arena) or_return
 	allocator := virtual.arena_allocator(&a.arena)
 	a.history = make([dynamic]provider.Message, allocator)
-	a.specs = tools.builtin_specs(context.allocator)
+	builtin := tools.builtin_specs(context.temp_allocator)
+	a.specs = make([]provider.Tool_Spec, len(builtin) + len(a.external.specs))
+	copy(a.specs, builtin)
+	copy(a.specs[len(builtin):], a.external.specs)
 
 	commands := ""
 	if a.gate.isolation == .Sandboxed {
@@ -212,6 +216,8 @@ step :: proc(a: ^Agent) -> (done: bool, err: provider.Error) {
 			}
 			if is_loop(a, call) {
 				result.output = "you made exactly this call several times in a row, and the result will not change; do something else"
+			} else if is_external(a, call.name) {
+				result = a.external.call(a.external.data, call.name, call.arguments, context.temp_allocator)
 			} else {
 				result = tools.execute(a.gate, call.name, call.arguments, context.temp_allocator)
 			}
@@ -248,6 +254,16 @@ check_session :: proc(a: ^Agent, err: os.Error) {
 	if a.observer.warning != nil {
 		a.observer.warning(a.observer.data, "cannot write the session transcript; it is incomplete")
 	}
+}
+
+@(private)
+is_external :: proc(a: ^Agent, name: string) -> bool {
+	for spec in a.external.specs {
+		if spec.name == name {
+			return true
+		}
+	}
+	return false
 }
 
 @(private)

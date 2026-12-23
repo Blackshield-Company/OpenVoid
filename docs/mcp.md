@@ -1,15 +1,42 @@
-# MCP (not implemented)
+# MCP servers
 
-OpenVoid cannot talk to MCP servers yet. This is planned for the next milestone.
-`src/tools/mcp.odin` only declares the interface, `MCP_Client`; nothing uses it.
+OpenVoid can use the tools of [MCP](https://modelcontextprotocol.io) servers
+that run on this computer and speak over standard input and output. Servers
+behind a URL are not supported, and neither are resources, prompts and requests
+from a server to the model.
 
-To do:
+List them in `~/.config/openvoid/mcp.json`:
 
-- Start servers over stdio and speak JSON-RPC, including the handshake.
-- Decide how servers are configured in `config.json`.
-- Offer server tools to the model next to the built-in ones, with names that
-  cannot clash. `tools.execute` and `tools.builtin_specs` only know the built-in
-  table today.
-- Ask the permission gate before every call. A server is a separate process, so
-  the workspace limit does not apply to it.
-- Apply the usual size cap, timeout, Ctrl-C handling and key redaction.
+```json
+{
+  "servers": {
+    "notes": {
+      "command": ["/home/me/bin/notes-mcp", "--stdio"],
+      "env": {"NOTES_TOKEN": "..."},
+      "tools": ["search", "add"],
+      "allow": ["search"]
+    }
+  }
+}
+```
+
+| Member | Meaning |
+| --- | --- |
+| `command` | the program and its arguments; there is no shell |
+| `env` | more environment variables |
+| `tools` | offer only these tools; without it, all of them |
+| `allow` | run these tools without asking |
+| `enabled` | `false` leaves the server out |
+
+The model sees a tool as `mcp__notes__search`. Every offered tool costs tokens in
+each request, so use `tools` with servers that have many. `/mcp` shows the
+servers and their tools, and `--no-mcp` starts none.
+
+A server starts in your home directory after you trust the folder, and ends with
+OpenVoid. If it does not start within 15 seconds, OpenVoid goes on without it and
+shows the last line of its error output. A call may take 5 minutes, and Ctrl-C
+ends it. A result is cut after 64 KiB.
+
+Servers run **outside the sandbox** with your full rights. OpenVoid therefore
+asks before each call that is not in `allow`, unless you pass `--yes`. In plan
+mode no server tool runs. A project cannot add a server.

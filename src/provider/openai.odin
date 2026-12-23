@@ -154,6 +154,7 @@ encode_request :: proc(model: string, request: Request, allocator := context.all
 	}
 	for tool, i in request.tools {
 		parameters := textutil.parse_object(tool.parameters, context.temp_allocator) or_return
+		textutil.whole_numbers(parameters)
 		wire.tools[i] = {"function", {tool.name, tool.description, parameters}}
 	}
 	data, err := json.marshal(wire, {sort_maps_by_key = true}, allocator) // the same every time, for prompt caches
