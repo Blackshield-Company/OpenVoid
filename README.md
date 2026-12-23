@@ -23,7 +23,7 @@ tests need it as well as Python 3.
 ## Use
 
 ```sh
-openvoid                              # interactive; /exit or Ctrl-D quits
+openvoid                              # full screen; /exit or Ctrl-D quits
 openvoid run "what does build.sh do?" # one prompt, then exit
 git diff | openvoid run -             # reads the prompt from standard input
 openvoid --continue                   # goes on with the latest session here
@@ -41,6 +41,7 @@ openvoid --continue                   # goes on with the latest session here
 | `--plan` | start in plan mode: change nothing, run nothing |
 | `--max-turns <n>` | model turns per prompt, 100 by default |
 | `--context-tokens <n>` | size of the model's context |
+| `--plain` | line by line instead of full screen |
 | `--trust` | trust this folder for this session, without asking |
 | `--no-network` | cut commands off from the network |
 | `--no-mcp` | start no [MCP servers](docs/mcp.md) |
@@ -48,12 +49,30 @@ openvoid --continue                   # goes on with the latest session here
 | `-h`, `--help` | show help |
 | `--version` | show the version |
 
-Ctrl-C stops the current reply or command. The answer goes to stdout and
-everything else to stderr. Exit codes: 0 success, 1 failure, 2 bad arguments or
-settings, 130 interrupted.
+With `run`, the answer goes to stdout and everything else to stderr. Exit codes:
+0 success, 1 failure, 2 bad arguments or settings, 130 interrupted.
 
-In a session, a line that ends in `\` continues on the next one. These commands
-exist:
+### Keys
+
+| Key | Meaning |
+| --- | --- |
+| Enter | send; while OpenVoid works, the prompt waits for its turn |
+| Alt-Enter, or `\` and Enter | new line |
+| Esc, Ctrl-C | stop the reply or command; prompts that waited come back for editing |
+| Shift-Tab | switch plan mode on or off |
+| Tab | complete a command or skill |
+| Ctrl-O | show everything: thoughts, whole results and changes |
+| Page Up, Page Down, wheel | scroll; hold Shift to select text with the mouse |
+| Up, Down | move between lines, then through earlier prompts |
+| Ctrl-D, Ctrl-Z | quit, suspend |
+
+A question is answered with `y` and Enter. Keys that you press just as it appears
+do not count, because they were meant for something else.
+
+`--plain`, or a terminal that cannot do more, gives a simple prompt instead. There
+only Ctrl-C and a `\` at the end of a line work.
+
+### Commands
 
 | Command | Meaning |
 | --- | --- |
@@ -211,8 +230,8 @@ Missing or limited:
 - Claude's effort and thinking settings are the model's defaults. A reply is
   limited to 64,000 tokens; a longer one ends in an error.
 - Tool calls run one after another. MCP servers must be local programs.
-- The prompt has basic terminal line editing only, and no history.
-- No full-screen interface yet.
+- The full-screen interface does not color source code, and prompts from earlier
+  sessions are in the history only with `--continue` or `--resume`.
 - Linux only.
 
 [docs/ROADMAP.md](docs/ROADMAP.md) says what comes next, and

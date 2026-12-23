@@ -15,12 +15,13 @@ QUESTION :: "Do you trust this folder?"
 
 Step :: struct {
 	wait_for: string,
-	type:     string,
+	type:     string, // empty: only waits, longer than the pause before a question counts
 }
 
 // Runs the program on a terminal. Types each text once the program has shown
-// what the step waits for. Returns everything the terminal displayed.
-converse :: proc(t: ^testing.T, home, workspace: string, environment, arguments: []string, steps: []Step, columns: u16 = 0, stdout: ^os.File = nil) -> (code: int, screen: string) {
+// what the step waits for. Returns everything the terminal displayed. Without
+// `full` it uses the plain interface.
+converse :: proc(t: ^testing.T, home, workspace: string, environment, arguments: []string, steps: []Step, columns: u16 = 0, stdout: ^os.File = nil, full := false) -> (code: int, screen: string) {
 	terminal := open_terminal(t, "")
 	defer posix.close(terminal.master)
 	size := [4]u16{40, columns, 0, 0}
@@ -30,10 +31,13 @@ converse :: proc(t: ^testing.T, home, workspace: string, environment, arguments:
 
 	command := make([dynamic]string, context.temp_allocator)
 	append(&command, os.get_env("OPENVOID_BIN", context.temp_allocator))
+	if !full {
+		append(&command, "--plain")
+	}
 	append(&command, ..arguments)
 	env := make([dynamic]string, context.temp_allocator)
+	append(&env, ..environment) // first, because the first one counts
 	append(&env, fmt.tprintf("HOME=%s", home), "PATH=/usr/bin:/bin", "TERM=xterm")
-	append(&env, ..environment)
 	process, err := os.process_start({
 		working_dir = workspace, command = command[:], env = env[:],
 		stdin = terminal.slave, stdout = stdout if stdout != nil else terminal.slave, stderr = terminal.slave,
@@ -56,7 +60,8 @@ converse :: proc(t: ^testing.T, home, workspace: string, environment, arguments:
 		if step < len(steps) {
 			if at := strings.index(strings.to_string(shown)[seen:], steps[step].wait_for); at >= 0 {
 				seen += at + len(steps[step].wait_for)
-				time.sleep(50 * time.Millisecond) // typed text is flushed before a question
+				// Typed text is flushed before a question.
+				time.sleep((50 if steps[step].type != "" else 700) * time.Millisecond)
 				posix.write(terminal.master, raw_data(steps[step].type), len(steps[step].type))
 				step += 1
 				continue

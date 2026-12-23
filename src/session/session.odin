@@ -16,6 +16,11 @@ Session :: struct {
 	secrets: []string, // redacted from every record; not owned
 }
 
+// What `--resume` takes.
+id :: proc(s: ^Session) -> string {
+	return strings.trim_suffix(s.path[strings.last_index_byte(s.path, '/') + 1:], ".jsonl")
+}
+
 @(private)
 Start_Record :: struct {
 	time:      string,

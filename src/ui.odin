@@ -21,6 +21,7 @@ UI :: struct {
 	mid_line: bool, // streamed text has not ended its line yet
 	thinking: bool, // the open line is reasoning on stderr
 	strip:    textutil.Strip_State, // of the streamed text
+	screen:   ^Screen, // set while the full-screen interface runs: everything goes there
 }
 
 ui_init :: proc(ui: ^UI) {
@@ -63,6 +64,10 @@ ui_observer :: proc(ui: ^UI) -> agent.Observer {
 // Reasoning is only shown on a terminal, dimmed.
 ui_text :: proc(data: rawptr, kind: provider.Text_Kind, text: string) {
 	ui := (^UI)(data)
+	if ui.screen != nil {
+		screen_push(ui.screen, {kind = .Stream, block = .Thought if kind == .Reasoning else .Answer, text = text})
+		return
+	}
 	thinking := kind == .Reasoning
 	if thinking && !ui.color {
 		return
@@ -86,12 +91,20 @@ ui_text :: proc(data: rawptr, kind: provider.Text_Kind, text: string) {
 
 ui_tool_call :: proc(data: rawptr, call: provider.Tool_Call) {
 	ui := (^UI)(data)
+	if ui.screen != nil {
+		screen_push(ui.screen, {kind = .Tool, text = call.name, more = call.arguments})
+		return
+	}
 	ui_end_line(ui)
 	ui_dim(ui, fmt.tprintf("[%s] %s\n", one_line(call.name), one_line(call.arguments)))
 }
 
 ui_tool_result :: proc(data: rawptr, result: tools.Result) {
 	ui := (^UI)(data)
+	if ui.screen != nil {
+		screen_push(ui.screen, {kind = .Result, text = result.output, failed = result.failed})
+		return
+	}
 	if result.failed {
 		state: textutil.Strip_State
 		output := textutil.strip_controls(&state, result.output, context.temp_allocator)
@@ -103,6 +116,10 @@ ui_tool_result :: proc(data: rawptr, result: tools.Result) {
 
 ui_usage :: proc(data: rawptr, usage: provider.Usage) {
 	ui := (^UI)(data)
+	if ui.screen != nil {
+		screen_status(ui.screen)
+		return
+	}
 	ui_end_line(ui)
 	ui_dim(ui, fmt.tprintf(
 		"[tokens] input %d (%d from cache, %d written to cache), output %d\n",
@@ -112,16 +129,29 @@ ui_usage :: proc(data: rawptr, usage: provider.Usage) {
 
 ui_notice :: proc(data: rawptr, message: string) {
 	ui := (^UI)(data)
+	if ui.screen != nil {
+		screen_push(ui.screen, {kind = .Text, block = .Info, text = message})
+		return
+	}
 	ui_end_line(ui)
 	ui_dim(ui, fmt.tprintf("[%s]\n", textutil.printable_line(message, context.temp_allocator)))
 }
 
 ui_warning :: proc(data: rawptr, message: string) {
-	ui_end_line((^UI)(data))
+	ui := (^UI)(data)
+	if ui.screen != nil {
+		screen_push(ui.screen, {kind = .Text, block = .Warning, text = message})
+		return
+	}
+	ui_end_line(ui)
 	fmt.eprintfln("openvoid: warning: %s", textutil.printable(message, context.temp_allocator))
 }
 
 ui_error :: proc(ui: ^UI, message: string) {
+	if ui.screen != nil {
+		screen_push(ui.screen, {kind = .Text, block = .Error, text = message})
+		return
+	}
 	ui_end_line(ui)
 	fmt.eprintfln("openvoid: %s", textutil.printable(message, context.temp_allocator))
 }
@@ -139,7 +169,12 @@ ui_end_line :: proc(ui: ^UI) {
 }
 
 ui_ask :: proc(data: rawptr, question: string) -> bool {
-	ui_end_line((^UI)(data))
+	ui := (^UI)(data)
+	if ui.screen != nil {
+		// Visible codes instead of control characters, as below.
+		return screen_ask(ui.screen, textutil.printable(question, context.temp_allocator))
+	}
+	ui_end_line(ui)
 	fmt.eprintf("%s\n[y/N] ", textutil.printable(question, context.temp_allocator))
 	// Drop anything typed or pasted before the question appeared.
 	posix.tcflush(posix.STDIN_FILENO, .TCIFLUSH)

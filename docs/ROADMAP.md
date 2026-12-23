@@ -11,7 +11,7 @@ Rule: "as good as OpenCode" is a measured claim. Same model, same tasks, both ha
 3. Benchmark: a fixed set of real coding tasks with test-based scoring, run against OpenCode. Re-run after every milestone.
 4. MCP client.
 5. Subagents, skills, plan mode, session resume, hooks.
-6. Full TUI.
+6. Full TUI: done, except coloring of source code.
 Later: the rest of the feature survey (research from public sources).
 
 Speed targets to measure: startup time, idle memory, tool execution overhead. Model latency is outside the harness's control.

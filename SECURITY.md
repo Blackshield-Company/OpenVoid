@@ -117,7 +117,9 @@ so it is a safety net against accidents and not a boundary.
 ### Terminal output and keys
 
 Control sequences are removed from model text and tool output. In questions they
-are shown as visible codes instead, so that you see what you approve.
+are shown as visible codes instead, so that you see what you approve. Keys that
+you press before a question or within a moment after it do not answer it, and a
+paste never does.
 
 API keys are replaced with `[redacted]` in tool results, server errors and
 transcripts. That does not catch an encoded key. Transcripts are not encrypted

@@ -9,7 +9,11 @@
 
 ## Layout
 
-- `src/main.odin`, `src/ui.odin`: startup, REPL, terminal input and output
+- `src/main.odin`: startup. `src/repl.odin`: the commands of a session
+- `src/ui.odin`: output and questions, line by line or handed to the screen
+- `src/fullscreen.odin`: the full-screen interface and its two threads
+- `src/tui`: keys, editor, wrapping and drawing; only `terminal.odin` needs a
+  terminal
 - `src/config`: settings and arguments
 - `src/credentials`: the stored Anthropic key and the hidden prompt for it
 - `src/provider`: chat types, the `Provider` interface, HTTP, SSE, and the
@@ -56,6 +60,9 @@
   API rejects the thinking blocks and the prompt cache misses.
 - Text from the model, a tool or a server goes through `textutil.strip_controls`
   before it reaches the terminal, or `textutil.printable` in a question.
+- In the full-screen interface the worker thread owns the agent and everything it
+  touches, the other one the terminal and the view. They only meet in `Screen`,
+  under its mutex. Nothing may print to the terminal while it runs.
 - Strings must be valid UTF-8 before `json.marshal`, which otherwise writes
   invalid JSON. Parse with `textutil.parse_object`: the `core` parser defaults
   to JSON5, ignores trailing data and cuts strings with bad escapes short.

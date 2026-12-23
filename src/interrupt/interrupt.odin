@@ -20,6 +20,11 @@ requested :: proc "contextless" () -> bool {
 	return intrinsics.atomic_load(&flag)
 }
 
+// The same as Ctrl-C, for when the terminal sends it as a key.
+request :: proc "contextless" () {
+	intrinsics.atomic_store(&flag, true)
+}
+
 reset :: proc "contextless" () {
 	intrinsics.atomic_store(&flag, false)
 }

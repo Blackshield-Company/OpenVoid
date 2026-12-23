@@ -27,6 +27,7 @@ Args :: struct {
 	no_network: bool,   // for commands
 	folder:     string, // of `trust remove`
 	no_mcp:     bool,
+	plain:      bool,
 	plan:       bool,   // start in plan mode
 	resume:     string, // a session id, or LATEST
 }
@@ -103,6 +104,8 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 			args.plan = true
 		case "--no-sandbox":
 			args.no_sandbox = true
+		case "--plain":
+			args.plain = true
 		case "--no-mcp":
 			args.no_mcp = true
 		case "--no-network":

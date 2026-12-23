@@ -62,6 +62,7 @@ Options:
   --trust            trust this folder for this session, without asking
   --no-network       cut commands off from the network
   --no-mcp           do not start the servers in ~/.config/openvoid/mcp.json
+  --plain            line by line instead of the full-screen interface
   --no-sandbox       run commands with your full rights
   -h, --help         show this help
   --version          show the version
@@ -298,7 +299,15 @@ run :: proc() -> int {
 		}
 		return prompt_once(&a, &ui, prompt)
 	}
-	return repl(&a, &ui, &journal, &hub, &library, cfg.model)
+	interactive := Interactive{&a, &ui, &journal, &hub, &library, cfg.model}
+	if !args.plain && can_use_full_screen(&ui) {
+		code := full_screen(&interactive, restored)
+		if session_err == nil && len(a.history) > 1 {
+			fmt.eprintfln("To go on with this conversation: openvoid --resume %s", session.id(&transcript))
+		}
+		return code
+	}
+	return repl(&interactive)
 }
 
 // Asks whether to trust the folder, unless that is already settled.
