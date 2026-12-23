@@ -266,8 +266,7 @@ run :: proc() -> int {
 	}
 
 	a: agent.Agent
-	external := []tools.External{{&hub, mcp.specs(&hub, startup), mcp.call}, skills.external(&library)}
-	if agent.init(&a, {
+	options := agent.Options {
 		model    = model,
 		gate     = &gate,
 		session  = &transcript if session_err == nil else nil,
@@ -277,8 +276,10 @@ run :: proc() -> int {
 		context_tokens = cfg.context_tokens,
 		instructions   = instructions,
 		restored       = restored,
-		external       = external,
-	}) != nil {
+	}
+	external := []tools.External{agent.explorer(&options), skills.external(&library), {&hub, mcp.specs(&hub, startup), mcp.call}}
+	options.external = external
+	if agent.init(&a, options) != nil {
 		fmt.eprintln("openvoid: out of memory")
 		return EXIT_FAILURE
 	}

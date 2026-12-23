@@ -2,10 +2,10 @@
 
 A terminal AI agent harness written in [Odin](https://odin-lang.org). It sends
 your prompt to an OpenAI-compatible chat API or to Claude, streams the answer,
-and lets the model read, list and write files and run commands in the current
+and lets the model search, read and change files and run commands in the current
 directory.
 
-Status: an early version, a small working skeleton. See [Status](#status).
+Status: an early version that works. See [Status](#status).
 
 ## Build
 
@@ -25,6 +25,8 @@ tests need it as well as Python 3.
 ```sh
 openvoid                              # interactive; /exit or Ctrl-D quits
 openvoid run "what does build.sh do?" # one prompt, then exit
+git diff | openvoid run -             # reads the prompt from standard input
+openvoid --continue                   # goes on with the latest session here
 ```
 
 | Option | Meaning |
@@ -34,8 +36,14 @@ openvoid run "what does build.sh do?" # one prompt, then exit
 | `--base-url <url>` | API base URL of `openai`, including `/v1` |
 | `--anthropic-base-url <url>` | API base URL of `anthropic`, without `/v1` |
 | `-y`, `--yes` | allow file writes and commands without asking, with [exceptions](#tools-and-permissions) |
+| `-c`, `--continue` | go on with the latest session in this folder |
+| `--resume <id>` | go on with another one; `openvoid sessions` lists them |
+| `--plan` | start in plan mode: change nothing, run nothing |
+| `--max-turns <n>` | model turns per prompt, 100 by default |
+| `--context-tokens <n>` | size of the model's context |
 | `--trust` | trust this folder for this session, without asking |
 | `--no-network` | cut commands off from the network |
+| `--no-mcp` | start no [MCP servers](docs/mcp.md) |
 | `--no-sandbox` | run commands with your full rights |
 | `-h`, `--help` | show help |
 | `--version` | show the version |
@@ -43,6 +51,18 @@ openvoid run "what does build.sh do?" # one prompt, then exit
 Ctrl-C stops the current reply or command. The answer goes to stdout and
 everything else to stderr. Exit codes: 0 success, 1 failure, 2 bad arguments or
 settings, 130 interrupted.
+
+In a session, a line that ends in `\` continues on the next one. These commands
+exist:
+
+| Command | Meaning |
+| --- | --- |
+| `/plan` | switch plan mode on or off |
+| `/undo` | restore the files that the last prompt changed; not what commands did |
+| `/compact` | replace the conversation with a summary |
+| `/clear` | start a new conversation |
+| `/skills`, `/mcp` | list skills, or MCP servers and their tools |
+| `/status`, `/help`, `/exit` | |
 
 ## Trust
 
@@ -70,7 +90,8 @@ openvoid auth logout anthropic  # deletes the stored key
 The key is stored in `~/.config/openvoid/credentials.json`, readable only by
 you. `ANTHROPIC_API_KEY` overrides the stored key.
 
-After each model turn, OpenVoid shows the tokens used:
+After each model turn, OpenVoid shows the tokens used, as it does with other
+servers that report them:
 
 ```
 [tokens] input 5212 (5000 from cache, 200 written to cache), output 345
@@ -82,6 +103,31 @@ prompts are not cached.
 
 If the API is overloaded or a rate limit is reached, OpenVoid retries up to four
 times and waits as long as the server asks, but at most two minutes.
+
+## Instructions and skills
+
+OpenVoid adds two files to the system prompt: `~/.config/openvoid/AGENTS.md`,
+and the project's `AGENTS.md` or, without one, `CLAUDE.md`. Each may have 32 KiB.
+
+A skill is a folder with a `SKILL.md`, which starts with a short header:
+
+```markdown
+---
+description: Prepares a release. Use when asked to release or tag a version.
+---
+Steps for the model...
+```
+
+OpenVoid looks in `~/.config/openvoid/skills`, and in `.agents/skills` and
+`.claude/skills` of the project. The folder's name is the skill's name. The model
+sees the descriptions and loads a skill when it needs it. `/name` loads one
+yourself, with an optional task after it.
+
+## Long conversations
+
+When a conversation fills 80% of the model's context, OpenVoid replaces it with a
+summary that the model writes. Set `context_tokens` to the size your server
+really has. The transcript keeps everything.
 
 ## Settings
 
@@ -98,6 +144,8 @@ Each provider has its own settings:
 | `anthropic_base_url` | `OPENVOID_ANTHROPIC_BASE_URL` | `https://api.anthropic.com` |
 | `anthropic_model` | `OPENVOID_ANTHROPIC_MODEL` | `claude-opus-5-6` |
 | not allowed | `ANTHROPIC_API_KEY` | the stored key |
+| `context_tokens` | `OPENVOID_CONTEXT_TOKENS` | 128000, or 200000 with `anthropic` |
+| `max_turns` | `OPENVOID_MAX_TURNS` | 100 |
 
 `--model` applies to the provider in use. `base_url` never applies to
 `anthropic`, so the Anthropic key only goes to `anthropic_base_url`. That URL
@@ -111,10 +159,14 @@ and are removed from the environment of commands.
 
 | Tool | Asks first | Limits |
 | --- | --- | --- |
-| `read_file` | no | first 64 KiB, text only |
+| `read_file` | no | 64 KiB at a time, text only |
 | `list_dir` | no | first 500 entries |
-| `write_file` | yes | |
-| `run_command` | yes | first 32 KiB of output, 120 seconds |
+| `grep`, `glob` | no | 200 matches; files that `.gitignore` names are left out |
+| `edit_file`, `write_file` | yes | |
+| `run_command` | yes | first 8 and last 24 KiB of output, 120 seconds unless the model asks for up to 600 |
+| `explore` | no | a helper with its own context that can only search and read |
+| `skill` | no | 64 KiB |
+| tools of [MCP servers](docs/mcp.md) | yes, unless you allow them | 64 KiB |
 
 The workspace is the directory you start in. File tools refuse any path that
 leaves it, also through `..` or symlinks. They also refuse `~/.ssh`, `~/.gnupg`,
@@ -146,15 +198,14 @@ Works: everything above.
 
 Missing or limited:
 
-- No MCP support, only a planned interface: [docs/mcp.md](docs/mcp.md).
 - The Anthropic provider is tested against a local fake server only, not yet
   against the real API.
 - Claude's effort and thinking settings are the model's defaults. A reply is
   limited to 64,000 tokens; a longer one ends in an error.
-- Token counts are shown for `anthropic` only.
-- A conversation is never shortened, so a long session can exceed the model's
-  context and fail. Transcripts cannot be resumed.
-- A prompt gets at most 16 model turns.
+- Tool calls run one after another. MCP servers must be local programs.
 - The prompt has basic terminal line editing only, and no history.
-- `write_file` replaces whole files and does not write atomically.
+- No hooks and no full-screen interface yet.
 - Linux only.
+
+[docs/ROADMAP.md](docs/ROADMAP.md) says what comes next, and
+[bench](bench/run.py) compares OpenVoid with OpenCode on the same model.

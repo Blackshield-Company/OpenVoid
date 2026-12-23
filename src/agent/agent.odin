@@ -6,6 +6,7 @@ import "base:runtime"
 import "core:fmt"
 import "core:mem/virtual"
 import "core:os"
+import "core:slice"
 import "core:strings"
 
 import "../interrupt"
@@ -40,6 +41,7 @@ Options :: struct {
 	context_tokens: int, // size of the model's context; 0: DEFAULT_CONTEXT_TOKENS
 	external:       []tools.External, // must outlive the agent
 	instructions:   string, // added to the system prompt, see `load_instructions`
+	helper:         bool, // has the reading tools only, see `explore`
 	restored:       []provider.Message, // an earlier conversation to go on with
 }
 
@@ -81,7 +83,11 @@ init :: proc(a: ^Agent, options: Options) -> runtime.Allocator_Error {
 	a.history = make([dynamic]provider.Message, allocator)
 	builtin := tools.builtin_specs(context.temp_allocator)
 	specs := make([dynamic]provider.Tool_Spec)
-	append(&specs, ..builtin)
+	for spec in builtin {
+		if !a.helper || slice.contains(READING_TOOLS[:], spec.name) {
+			append(&specs, spec)
+		}
+	}
 	for source in a.external {
 		append(&specs, ..source.specs)
 	}
@@ -124,8 +130,9 @@ run :: proc(a: ^Agent, prompt: string) -> provider.Error {
 	}
 	before := len(a.history)
 	text := prompt
-	if a.news != "" || a.gate.read_only {
-		text = fmt.tprintf("%s%s%s", a.news, PLAN_NOTE if a.gate.read_only else "", prompt)
+	planning := a.gate.read_only && !a.helper
+	if a.news != "" || planning {
+		text = fmt.tprintf("%s%s%s", a.news, PLAN_NOTE if planning else "", prompt)
 	}
 	add(a, {role = .User, content = valid_text(a, text)})
 

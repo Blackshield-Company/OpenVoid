@@ -6,13 +6,14 @@ flags=(-vet -strict-style)
 
 mkdir -p "$root/build"
 
+# Arguments: name of the program, optimization
 build() {
-	nice -n 19 odin build "$root/src" -out:"$root/build/openvoid" "${flags[@]}"
+	nice -n 19 odin build "$root/src" -out:"$root/build/$1" "-o:$2" "${flags[@]}"
 }
 
 run_tests() {
 	# Some tests run the program itself. Two compilers at once.
-	build &
+	build openvoid-test minimal &
 	local program=$! compiled=0
 	nice -n 19 odin build "$root/tests" -build-mode:test -out:"$root/build/tests" "${flags[@]}" \
 		-define:ODIN_TEST_THREADS=1 \
@@ -27,15 +28,15 @@ run_tests() {
 	# shellcheck disable=SC2064
 	trap "rm -rf '$home'" EXIT
 	# One thread, because some tests change the environment.
-	HOME="$home" OPENVOID_BIN="$root/build/openvoid" nice -n 19 "$root/build/tests"
+	HOME="$home" OPENVOID_BIN="$root/build/openvoid-test" nice -n 19 "$root/build/tests"
 }
 
 case "${1:-}" in
-build) build ;;
+build) build openvoid speed ;;
 test) run_tests ;;
 run)
 	shift
-	build
+	build openvoid speed
 	exec "$root/build/openvoid" "$@"
 	;;
 *)

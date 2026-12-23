@@ -14,8 +14,13 @@
 - `src/credentials`: the stored Anthropic key and the hidden prompt for it
 - `src/provider`: chat types, the `Provider` interface, HTTP, SSE, and the
   OpenAI and Anthropic clients
-- `src/agent`: the loop between model and tools
-- `src/tools`: built-in tools, and the planned MCP interface
+- `src/agent`: the loop between model and tools, summaries, project
+  instructions, and the read-only helper
+- `src/tools`: built-in tools
+- `src/search`: glob patterns, `.gitignore` rules and the directory walker
+- `src/mcp`: the client for MCP servers; `tests/mcp_server.py` is a fake one
+- `src/skills`: finds and loads skills
+- `src/undo`: the journal behind `/undo`
 - `src/permissions`: workspace paths, approval, and the destructive command check
 - `src/sandbox`: the bubblewrap command line and what else contains commands
 - `src/trust`: the folders the user trusts
@@ -24,6 +29,7 @@
 - `src/session`: transcripts
 - `src/interrupt`: the Ctrl-C flag
 - `src/textutil`: strict JSON objects, redaction, removal of terminal codes
+- `bench`: tasks with hidden checks, run with OpenVoid and OpenCode
 - `tests`: one package that tests the packages through their public API
 
 ## Rules
@@ -32,10 +38,14 @@
   `$(odin root)` before you use it.
 - A tool must pass every path through `permissions.resolve` and call `approve`
   before any side effect. Cap its output, and return failures as results.
+- Tools from elsewhere (`tools.External`) are not covered by `tools.execute`. They
+  must ask the gate themselves.
 - Read nothing in the workspace and contact no server before `confirm_trust`. No
-  project file may set the server, a key, `--yes`, the sandbox or trust.
+  project file may set the server, a key, `--yes`, the sandbox, trust or an MCP
+  server.
 - When you change what a layer protects, change SECURITY.md and its test too. Break
   the protection once to see the test fail.
+- Claim "faster" or "as good as" only with numbers from `bench/run.py`.
 - Never print or log a `Config` or an API key. Text that may contain a key goes
   through `textutil.redact` with all known keys, not only the one in use.
 - The Anthropic key goes only to `anthropic_base_url`.

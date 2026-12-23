@@ -9,6 +9,8 @@ page says what protects you, and what does not.
   output of a command) can contain instructions, and the model may follow them.
   OpenVoid cannot detect this. Assume that anyone who can put text in front of
   the model can make it use every tool you allow.
+  The project's `AGENTS.md`, `CLAUDE.md` and skills are such text as well, and the
+  model is told to follow them. Trusting a folder includes trusting these.
 - **A careless model** deletes or overwrites the wrong thing.
 - **A hostile project** contains links, file names or settings made to trick
   the harness.
@@ -24,6 +26,7 @@ trusted. The API server sees everything the model sees.
 | Approval | Writes and commands you decline | What you approve without reading, or everything with `--yes` |
 | File tool rules | Paths outside the workspace, credential stores | Other secrets inside the workspace |
 | Command sandbox | Changes outside the workspace, reading your home directory | See [below](#the-command-sandbox) |
+| Plan mode | All changes, commands and MCP calls | Reading |
 | Destructive command check | Common accidents | Any deliberate attempt |
 | Output cleaning | Text that drives your terminal | Text that lies |
 
@@ -37,15 +40,32 @@ folder; `--trust` does, for one session.
 
 No file in a project can change the API server, the key, `--yes`, the sandbox or
 trust. OpenVoid reads its settings only from your home directory, the
-environment and the options.
+environment and the options. The same goes for MCP servers.
 
 ### File tools
 
-`read_file`, `list_dir` and `write_file` run in OpenVoid itself, not in the
-sandbox. They resolve links and `..` first, and then refuse everything outside
+`read_file`, `list_dir`, `grep`, `glob`, `edit_file` and `write_file` run in
+OpenVoid itself, not in the sandbox. They resolve links and `..` first, and then refuse everything outside
 the workspace. They also refuse `~/.ssh`, `~/.gnupg`, `~/.aws` and
 `~/.config/openvoid`, even if the workspace contains them. Reading `.env` files
-and writing in `.git` needs your approval, also with `--yes`.
+and writing in `.git` needs your approval, also with `--yes`. `grep` skips `.env`
+files and follows no links, and `edit_file` refuses `.env` files.
+
+`explore` starts a helper that cannot write, run commands or use MCP servers.
+The `skill` tool reads files below a skill's own folder without asking.
+
+### Plan mode
+
+In plan mode, OpenVoid refuses every write, every command and every MCP call,
+whatever the model tries. Reading still works, and still sends what it reads.
+
+### MCP servers
+
+Servers run outside the sandbox with your full rights, and only you can add them.
+OpenVoid asks before each call unless you put the tool in `allow` or pass `--yes`.
+A server can put text in front of the model, both in its answers and in the
+descriptions of its tools. OpenVoid's own API keys are not in its environment, and
+values from `env` that look like keys are redacted from what the model sees.
 
 Other secrets in the workspace are read without asking.
 

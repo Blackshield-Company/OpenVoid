@@ -10,6 +10,7 @@ import "../src/agent"
 import "../src/permissions"
 import "../src/provider"
 import "../src/session"
+import "../src/tools"
 import "../src/undo"
 
 @(test)
@@ -244,4 +245,31 @@ repl_commands_work :: proc(t: ^testing.T) {
 		testing.expect(t, strings.contains(requests[0], `write \nit`), requests[0])
 		testing.expect(t, strings.contains(requests[2], "took back your last edits") && strings.contains(requests[2], "Plan mode is on"), requests[2])
 	}
+}
+
+@(test)
+agent_asks_a_helper_that_can_only_read :: proc(t: ^testing.T) {
+	root := make_dir(t)
+	put(t, join(root, "f"), "42")
+	gate := permissions.Gate{root = root, assume_yes = true}
+	script := Script{replies = {
+		tool_reply({{"1", "explore", `{"question":"what is in f?"}`}}),
+		tool_reply({{"2", "write_file", `{"path":"g","content":"x"}`}, {"3", "read_file", `{"path":"f"}`}}),
+		{role = .Assistant, content = " f holds 42 "},
+		{role = .Assistant, content = "done"},
+	}}
+	options := agent.Options{model = scripted(&script), gate = &gate}
+	external := []tools.External{agent.explorer(&options)}
+	options.external = external
+	a: agent.Agent
+	agent.init(&a, options)
+	defer agent.destroy(&a)
+	testing.expect_value(t, agent.run(&a, "go").kind, provider.Error_Kind.None)
+	testing.expect_value(t, script.calls, 4)
+	// system, prompt, call, answer of the helper, reply
+	if testing.expect_value(t, len(a.history), 5) {
+		testing.expect_value(t, a.history[3].content, "f holds 42")
+	}
+	testing.expect(t, !os.exists(join(root, "g")), "the helper wrote a file")
+	testing.expect(t, !gate.read_only)
 }
