@@ -30,17 +30,23 @@ canonical :: proc(path: string, allocator := context.allocator) -> (resolved: st
 // Turns a path from the model into a canonical path inside the workspace.
 // The last components may be missing, so files can be created, but links that
 // lead outside, dangling links and `..` below a missing directory are refused.
-// So are the credentials file and the credential stores, under any name.
+// So are the credentials file and the credential stores, under any name. With
+// full access every path is allowed, and ~ is the home directory.
 resolve :: proc(gate: ^Gate, path: string, allocator := context.allocator) -> (resolved: string, err: Path_Error) {
 	if path == "" || strings.contains_rune(path, 0) {
 		return "", .Invalid
 	}
 
 	existing := path
-	if !strings.has_prefix(path, "/") {
+	if gate.full_access && (path == "~" || strings.has_prefix(path, "~/")) {
+		existing = strings.concatenate({gate.home, path[1:]}, context.temp_allocator)
+	} else if !strings.has_prefix(path, "/") {
 		existing = strings.concatenate({gate.root, "/", path}, context.temp_allocator)
 	}
 	resolved = settle(existing) or_return
+	if gate.full_access {
+		return strings.clone(resolved, allocator), .None
+	}
 	if !contains(gate, resolved) {
 		return "", .Outside_Workspace
 	}

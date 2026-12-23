@@ -45,6 +45,8 @@
   `$(odin root)` before you use it.
 - A tool must pass every path through `permissions.resolve` and call `approve`
   before any side effect. Cap its output, and return failures as results.
+- `Gate.full_access` lifts limits because the user asked for it. A new limit must
+  respect it, and only the user's own settings may turn it on.
 - Tools from elsewhere (`tools.External`) are not covered by `tools.execute`. They
   must ask the gate themselves.
 - Read nothing in the workspace and contact no server before `confirm_trust`. No

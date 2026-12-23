@@ -115,6 +115,10 @@ init :: proc(a: ^Agent, options: Options) -> runtime.Allocator_Error {
 		commands = " Commands run in a sandbox: only the workspace and a private, temporary /tmp are writable, " +
 			"and the rest of the home directory is hidden."
 	}
+	if a.gate.full_access && !a.helper {
+		commands = " You have full access to this computer: every file tool also takes an absolute path or one that starts with ~/, " +
+			"your own settings in ~/.config/openvoid included, and commands run with all rights of the user. Nobody is asked before a change."
+	}
 	system := fmt.tprintf(SYSTEM_PROMPT, a.gate.root, commands, a.instructions)
 	append(&a.history, provider.Message{role = .System, content = valid_text(a, system)})
 	for message in a.restored {

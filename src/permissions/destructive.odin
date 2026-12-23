@@ -10,7 +10,13 @@ import "core:strings"
 // variables, encodings, scripts and aliases all get past it. It errs towards
 // asking.
 destructive_reason :: proc(command, root, home: string) -> string {
-	return scan(command, root, home, 0)
+	return scan(command, root, home, 0, false)
+}
+
+// The part of it that also holds with full access: commands that wipe the home
+// directory or a disk, which nothing brings back.
+wipe_reason :: proc(command, root, home: string) -> string {
+	return scan(command, root, home, 0, true)
 }
 
 @(private = "file")
@@ -25,7 +31,7 @@ Segment :: struct {
 }
 
 @(private = "file")
-scan :: proc(command, root, home: string, depth: int) -> string {
+scan :: proc(command, root, home: string, depth: int, only_wipes: bool) -> string {
 	if depth > MAX_DEPTH {
 		return "it nests commands too deeply to check"
 	}
@@ -51,12 +57,12 @@ scan :: proc(command, root, home: string, depth: int) -> string {
 			case "curl", "wget", "fetch", "aria2c", "nc", "ncat", "socat":
 				fetches = true
 			}
-			if reason := check(name, current, directory, root, home, depth); reason != "" {
+			if reason := check(name, current, directory, root, home, depth, only_wipes); reason != "" {
 				return reason
 			}
 		}
 	}
-	if !fetches {
+	if !fetches || only_wipes {
 		return ""
 	}
 	for segment in segments {
@@ -76,11 +82,11 @@ scan :: proc(command, root, home: string, depth: int) -> string {
 }
 
 @(private = "file")
-check :: proc(name: string, words: []string, directory, root, home: string, depth: int) -> string {
+check :: proc(name: string, words: []string, directory, root, home: string, depth: int, only_wipes: bool) -> string {
 	arguments := words[1:]
 	switch name {
 	case "sudo", "doas", "pkexec", "su":
-		return "it asks for administrator rights"
+		return "" if only_wipes else "it asks for administrator rights"
 
 	case "dd":
 		for word in arguments {
@@ -125,6 +131,9 @@ check :: proc(name: string, words: []string, directory, root, home: string, dept
 		}
 
 	case "git":
+		if only_wipes {
+			return ""
+		}
 		pushes := false
 		for word in arguments {
 			switch {
@@ -138,7 +147,7 @@ check :: proc(name: string, words: []string, directory, root, home: string, dept
 		}
 
 	case "eval":
-		return scan(strings.join(arguments, " ", context.temp_allocator), directory, home, depth + 1)
+		return scan(strings.join(arguments, " ", context.temp_allocator), directory, home, depth + 1, only_wipes)
 
 	case:
 		if name == "mkfs" || strings.has_prefix(name, "mkfs.") {
@@ -146,7 +155,7 @@ check :: proc(name: string, words: []string, directory, root, home: string, dept
 		}
 		if is_shell(name) {
 			for word in arguments {
-				if reason := scan(word, directory, home, depth + 1); reason != "" {
+				if reason := scan(word, directory, home, depth + 1, only_wipes); reason != "" {
 					return reason
 				}
 			}
@@ -252,7 +261,7 @@ may_start_command :: proc(words: []string, start: int) -> bool {
 		return true
 	}
 	switch os.base(words[0]) {
-	case "env", "nohup", "nice", "ionice", "timeout", "exec", "command", "builtin", "xargs", "stdbuf", "setsid", "busybox":
+	case "sudo", "doas", "pkexec", "env", "nohup", "nice", "ionice", "timeout", "exec", "command", "builtin", "xargs", "stdbuf", "setsid", "busybox":
 		return true
 	case "find":
 		return strings.has_prefix(words[start - 1], "-exec") || strings.has_prefix(words[start - 1], "-ok")

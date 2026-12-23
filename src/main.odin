@@ -55,6 +55,10 @@ Options:
   -y, --yes          allow file writes and commands without asking; clearly
                      destructive commands, .env files and .git still ask
   --accept-edits     change files without asking, but ask before commands
+  --full-access      any file on this computer and any command, without asking
+                     and without the sandbox; "full_access": true in
+                     config.json makes it the default
+  --no-full-access   not in this session
   --allow <rule>     allow a tool, or some uses: 'run_command:git log*'
   --deny <rule>      forbid it; both can be given more than once
   -c, --continue     go on with the latest session in this folder
@@ -174,18 +178,27 @@ run :: proc() -> int {
 		}
 		prompt = piped
 	}
+	cfg, config_problem := config.load(home, config.from_environment(startup), args.flags, startup)
+	if config_problem != "" {
+		fmt.eprintfln("openvoid: %s", config_problem)
+		return EXIT_USAGE
+	}
+
+	if (cfg.full_access || args.full_access) && !args.no_full_access {
+		if args.no_network {
+			fmt.eprintln("openvoid: --no-network needs the sandbox; add --no-full-access")
+			return EXIT_USAGE
+		}
+		set_full_access(&gate)
+	}
+
+	// Only the user's own settings are read before this.
 	if permissions.holds_credentials(&gate, root) {
 		fmt.eprintln("openvoid: this folder holds credentials; start somewhere else")
 		return EXIT_FAILURE
 	}
 	if !confirm_trust(&ui, real_home, root, args.trust) {
 		return EXIT_FAILURE
-	}
-
-	cfg, config_problem := config.load(home, config.from_environment(startup), args.flags, startup)
-	if config_problem != "" {
-		fmt.eprintfln("openvoid: %s", config_problem)
-		return EXIT_USAGE
 	}
 
 	rules_problem: string
@@ -228,7 +241,7 @@ run :: proc() -> int {
 	}
 
 	gate.no_network = args.no_network
-	if args.no_sandbox {
+	if args.no_sandbox || gate.full_access {
 		gate.isolation = .Disabled
 	} else {
 		// First, so that the trial run of the sandbox includes it.
@@ -248,6 +261,10 @@ run :: proc() -> int {
 			ui_warning(&ui, "bubblewrap (bwrap) is missing or does not work here, so commands are not sandboxed; " +
 				"each one needs your approval, even with --yes")
 		}
+	}
+
+	if gate.full_access {
+		ui_notice(&ui, "full access: any file and any command, without asking (--no-full-access turns it off)")
 	}
 
 	resume_id := args.resume
@@ -409,6 +426,14 @@ read_piped_prompt :: proc(allocator := context.allocator) -> (prompt: string, ok
 	data, err := os.read_entire_file(os.stdin, allocator)
 	prompt = strings.trim_space(string(data))
 	return prompt, err == nil && prompt != ""
+}
+
+// Lifts the limits on paths, the sandbox and the questions. What stays: the
+// user's own rules, plan mode, and a question before a disk or the home
+// directory is wiped.
+set_full_access :: proc(gate: ^permissions.Gate) {
+	gate.full_access = true
+	gate.credentials, gate.stores = "", nil
 }
 
 trust_list :: proc(home: string) -> int {

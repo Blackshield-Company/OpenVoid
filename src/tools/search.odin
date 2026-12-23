@@ -54,6 +54,18 @@ start_argument :: proc(gate: ^permissions.Gate, args: json.Object, allocator: ru
 	return
 }
 
+// The gate to walk with, and what goes in front of the names it finds. Outside
+// the workspace, which needs full access, the start takes the workspace's place.
+@(private)
+search_base :: proc(gate: ^permissions.Gate, start: string) -> (base: permissions.Gate, prefix: string) {
+	base = gate^
+	if !permissions.contains(gate, start) {
+		base.root = start
+		prefix = start if start == "/" else strings.concatenate({start, "/"}, context.temp_allocator)
+	}
+	return
+}
+
 @(private)
 compile_globs :: proc(pattern: string) -> (globs: []search.Glob, ok: bool) {
 	patterns := search.expand_braces(pattern, context.temp_allocator) or_return
@@ -107,12 +119,13 @@ glob_files :: proc(gate: ^permissions.Gate, args: json.Object, allocator: runtim
 	if !os.is_directory(start) {
 		return failure(allocator, "path is not a directory")
 	}
-	if start != gate.root {
-		state.prefix = len(start) - len(gate.root) + (1 if gate.root == "/" else 0)
+	base, outside := search_base(gate, start)
+	if start != base.root {
+		state.prefix = len(start) - len(base.root) + (1 if base.root == "/" else 0)
 	}
 
 	walk := search.Walk {
-		gate = gate,
+		gate = &base,
 		data = &state,
 		visit = proc(data: rawptr, file: search.File) -> bool {
 			state := (^State)(data)
@@ -130,7 +143,7 @@ glob_files :: proc(gate: ^permissions.Gate, args: json.Object, allocator: runtim
 	slice.stable_sort_by(state.found[:], proc(a, b: Found) -> bool { return a.modified > b.modified })
 	b := strings.builder_make(allocator)
 	for file in state.found[:min(len(state.found), MAX_GLOB_RESULTS)] {
-		fmt.sbprintln(&b, file.name)
+		fmt.sbprintf(&b, "%s%s\n", outside, file.name)
 	}
 	switch {
 	case len(state.found) == 0:
@@ -151,6 +164,8 @@ Grep :: struct {
 	literals:     []string, // every match contains all of them; longest first
 	plain:        bool,     // the pattern is nothing but the first literal
 	ignore_case:  bool,     // then the literals are in lower case
+	outside:      string,   // in front of the names, see `search_base`
+	env_files:    bool,     // search those too
 	files:        []search.File,
 	results:      []File_Matches, // one per file, on the heap
 	next:         int,            // the next file to search, taken atomically
@@ -212,9 +227,12 @@ grep :: proc(gate: ^permissions.Gate, args: json.Object, allocator: runtime.Allo
 	if !ok {
 		return refusal
 	}
+	g.env_files = gate.full_access
 	if os.is_directory(start) {
+		base: permissions.Gate
+		base, g.outside = search_base(gate, start)
 		walk := search.Walk {
-			gate = gate,
+			gate = &base,
 			data = &list,
 			visit = proc(data: rawptr, file: search.File) -> bool {
 				list := (^List)(data)
@@ -227,7 +245,7 @@ grep :: proc(gate: ^permissions.Gate, args: json.Object, allocator: runtime.Allo
 		}
 		search.walk(&walk, start)
 	} else {
-		append(&list.files, search.File{start, strings.trim_prefix(start[len(gate.root):], "/")})
+		append(&list.files, search.File{start, relative(gate, start)})
 	}
 
 	b := strings.builder_make(allocator)
@@ -308,7 +326,7 @@ grep_worker :: proc(g: ^Grep) {
 
 @(private)
 grep_file :: proc(g: ^Grep, file: search.File, buffer, folded: ^[dynamic]byte) -> (result: File_Matches) {
-	if permissions.is_env_file(file.name) {
+	if !g.env_files && permissions.is_env_file(file.name) {
 		result.note = .Env
 		return
 	}
@@ -371,7 +389,7 @@ grep_file :: proc(g: ^Grep, file: search.File, buffer, folded: ^[dynamic]byte) -
 			}
 			shown, cut = shown[:size], "..."
 		}
-		fmt.sbprintf(&b, "%s:%d: %s%s\n", file.name, number, shown, cut)
+		fmt.sbprintf(&b, "%s%s:%d: %s%s\n", g.outside, file.name, number, shown, cut)
 		result.count += 1
 		if result.count >= MAX_GREP_MATCHES {
 			break

@@ -31,6 +31,7 @@ Gate :: struct {
 	assume_yes:  bool,     // --yes
 	no_network:  bool,     // --no-network: no web pages either
 	accept_edits: bool,    // change files without asking
+	full_access: bool,     // any path and any action without asking, see `main.set_full_access`
 	rules:       [dynamic]Rule,
 	interactive: bool,     // a person can see the question and answer it
 	ask:         Ask_Proc,
@@ -82,7 +83,7 @@ authorize :: proc(gate: ^Gate, request: Request) -> Decision {
 	case effect == .Deny:
 		return .Forbidden
 	case request.danger, effect == .Ask:
-	case effect == .Allow, gate.assume_yes, gate.accept_edits && is_edit:
+	case effect == .Allow, gate.full_access, gate.assume_yes, gate.accept_edits && is_edit:
 		return .Allowed
 	}
 	if !gate.interactive || gate.ask == nil {

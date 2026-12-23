@@ -121,6 +121,19 @@ Without a working bubblewrap, OpenVoid says so and asks before every command,
 also with `--yes`. With `--no-sandbox`, commands have your full rights, and only
 OpenVoid's own API keys are removed from their environment.
 
+### Full access
+
+`full_access` in `config.json` and `--full-access` turn off the file tool rules,
+the approvals, the command sandbox and most of the destructive command check. A
+project cannot turn it on. Then the model, and whoever gets text in front of it
+through a web page, a file or an MCP server, can do whatever your account can:
+read your keys and send them away, change your shell's startup files, or add MCP
+servers and hooks for the next start. It can also change its own rules.
+
+Folder trust, plan mode and your rules still hold for its tools, and a command that
+plainly wipes a disk or your home directory still asks. OpenVoid still redacts its
+own API keys from what the model sees. Use it on a computer you have backups of.
+
 ### Rules
 
 [Rules](docs/permissions.md) allow, ask for or forbid uses of tools. They come from

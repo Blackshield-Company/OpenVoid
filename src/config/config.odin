@@ -69,6 +69,7 @@ Config :: struct {
 	fallback:       []string, // names in `models`, tried in this order
 	max_thinking:   int,      // tokens before the model must act; 0: any
 	max_turns:      int,
+	full_access:    bool, // see `permissions.Gate`
 	// Every known key, also those not in use, for redaction.
 	secrets: []string,
 }
@@ -86,6 +87,7 @@ Overrides :: struct {
 	max_turns:          string,
 	effort:             string,
 	max_thinking:       string,
+	full_access:        bool, // config file only
 }
 
 // Reads the environment variables.
@@ -192,6 +194,7 @@ load :: proc(home: string, environment, flags: Overrides, allocator := context.a
 		return cfg, "max_thinking_tokens must be a whole number; 0 means no limit"
 	}
 	cfg.effort = merged.effort
+	cfg.full_access = file.full_access
 
 	// The others. Each key goes to its own server only.
 	for name, object in more.models {
@@ -344,6 +347,13 @@ load_file :: proc(path: string, allocator := context.allocator) -> (settings: Ov
 		return {}, {}, fmt.aprintf("%s is not a valid JSON object", path, allocator = allocator)
 	}
 	for key, value in object {
+		if key == "full_access" {
+			is_boolean: bool
+			if settings.full_access, is_boolean = value.(json.Boolean); !is_boolean {
+				return {}, {}, fmt.aprintf("%s: %q must be true or false", path, key, allocator = allocator)
+			}
+			continue
+		}
 		target: ^string
 		if key == "models" {
 			list, is_object := value.(json.Object)

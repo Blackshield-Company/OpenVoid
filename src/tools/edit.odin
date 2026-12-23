@@ -32,7 +32,7 @@ edit_file :: proc(gate: ^permissions.Gate, args: json.Object, allocator: runtime
 	}
 	replace_all, _ := args["replace_all"].(json.Boolean)
 
-	if permissions.is_env_file(path) || permissions.is_env_file(given) {
+	if !gate.full_access && (permissions.is_env_file(path) || permissions.is_env_file(given)) {
 		// Errors and matches would tell the model what is in it.
 		return failure(allocator, "edit_file does not work on .env files; ask the user to change it")
 	}
@@ -49,7 +49,7 @@ edit_file :: proc(gate: ^permissions.Gate, args: json.Object, allocator: runtime
 	}
 
 	question := fmt.tprintf("Edit %s?\n%s", textutil.printable_line(path, context.temp_allocator), edit_preview(edit))
-	if denied, allowed := approve(gate, "edit_file", relative(gate, path), question, allocator, git_danger(path, given)); !allowed {
+	if denied, allowed := approve(gate, "edit_file", relative(gate, path), question, allocator, git_danger(gate, path, given)); !allowed {
 		return denied
 	}
 	// The user may have taken a while, and may have changed the file.
@@ -376,7 +376,10 @@ write_atomically :: proc(path, content: string, existed: bool) -> (problem: stri
 }
 
 @(private)
-git_danger :: proc(path, given: string) -> string {
+git_danger :: proc(gate: ^permissions.Gate, path, given: string) -> string {
+	if gate.full_access {
+		return ""
+	}
 	if permissions.is_in_git_directory(path) || permissions.is_in_git_directory(given) {
 		return "files in .git can make git run programs"
 	}

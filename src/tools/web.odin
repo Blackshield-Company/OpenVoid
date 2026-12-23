@@ -52,7 +52,7 @@ web_fetch :: proc(gate: ^permissions.Gate, args: json.Object, allocator: runtime
 		return failure(allocator, "limit must be a positive number of lines")
 	}
 	local := is_local_site(site)
-	danger := "this address is on this computer or in your own network" if local else ""
+	danger := "this address is on this computer or in your own network" if local && !gate.full_access else ""
 	if denied, allowed := approve(gate, "web_fetch", url, fmt.tprintf("Read this web page?\n%s", url), allocator, danger, site); !allowed {
 		return denied
 	}
@@ -62,7 +62,7 @@ web_fetch :: proc(gate: ^permissions.Gate, args: json.Object, allocator: runtime
 		return failure(allocator, "cannot initialise libcurl")
 	}
 	defer curl.easy_cleanup(handle)
-	download := Download{ctx = context, local = local || uses_proxy(), body = make([dynamic]byte, context.temp_allocator)}
+	download := Download{ctx = context, local = local || gate.full_access || uses_proxy(), body = make([dynamic]byte, context.temp_allocator)}
 	error_buffer: [curl.ERROR_SIZE]byte
 	curl.easy_setopt(handle, .URL, strings.clone_to_cstring(url, context.temp_allocator))
 	curl.easy_setopt(handle, .PROTOCOLS_STR, cstring("http,https"))

@@ -138,7 +138,8 @@ execute :: proc(gate: ^permissions.Gate, name, arguments: string, allocator := c
 	return failure(allocator, "unknown tool %q", name)
 }
 
-// What the rules look at: the command, or the path in the workspace.
+// What the rules look at: the command, or the path in the workspace. A path
+// outside it, which needs full access, is absolute.
 @(private)
 subject :: proc(gate: ^permissions.Gate, name: string, args: json.Object) -> string {
 	if name == permissions.COMMAND_TOOL {
@@ -161,6 +162,9 @@ subject :: proc(gate: ^permissions.Gate, name: string, args: json.Object) -> str
 relative :: proc(gate: ^permissions.Gate, path: string) -> string {
 	if path == gate.root {
 		return "."
+	}
+	if !permissions.contains(gate, path) {
+		return path // only with full access
 	}
 	return strings.trim_prefix(strings.trim_prefix(path, gate.root), "/")
 }

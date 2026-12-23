@@ -294,7 +294,7 @@ show_status :: proc(out: ^strings.Builder, a: ^agent.Agent, model: ^config.Choic
 	case .Disabled:    commands = "without a sandbox"
 	}
 	fmt.sbprintfln(out, "Commands:  %s", commands)
-	fmt.sbprintfln(out, "Approval:  %s", "not possible (plan mode)" if a.gate.read_only else "only for risky actions (--yes)" if a.gate.assume_yes else permissions_text(a.gate))
+	fmt.sbprintfln(out, "Approval:  %s", "not possible (plan mode)" if a.gate.read_only else "only before wiping a disk or the home directory (full access)" if a.gate.full_access else "only for risky actions (--yes)" if a.gate.assume_yes else permissions_text(a.gate))
 	if len(a.gate.rules) > 0 {
 		fmt.sbprintfln(out, "Rules:     %d, see ~/.config/openvoid/permissions.json", len(a.gate.rules))
 	}

@@ -91,7 +91,7 @@ config_reads_environment_variables :: proc(t: ^testing.T) {
 	testing.expect_value(
 		t,
 		config.from_environment(context.temp_allocator),
-		config.Overrides{"anthropic", "http://env/v1", "env-model", "env-key", "https://claude", "claude-env", "claude-key", "9000", "7", "low", ""},
+		config.Overrides{"anthropic", "http://env/v1", "env-model", "env-key", "https://claude", "claude-env", "claude-key", "9000", "7", "low", "", false},
 	)
 }
 

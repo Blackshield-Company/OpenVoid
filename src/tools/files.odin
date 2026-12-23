@@ -26,7 +26,7 @@ read_file :: proc(gate: ^permissions.Gate, args: json.Object, allocator: runtime
 	if limit, ok = count_argument(args, "limit", max(int)); !ok {
 		return failure(allocator, "limit must be a positive number of lines")
 	}
-	if permissions.is_env_file(path) || permissions.is_env_file(given) {
+	if !gate.full_access && (permissions.is_env_file(path) || permissions.is_env_file(given)) {
 		question := fmt.tprintf("Read %s and send it to the model?", textutil.printable_line(path, context.temp_allocator))
 		if denied, allowed := approve(gate, "read_file", relative(gate, path), question, allocator, danger = ".env files often hold secrets"); !allowed {
 			return denied
@@ -150,7 +150,7 @@ write_file :: proc(gate: ^permissions.Gate, args: json.Object, allocator: runtim
 	}
 	verb := "Replace" if exists else "Create"
 	question := fmt.tprintf("%s %s (%d bytes)?", verb, textutil.printable_line(path, context.temp_allocator), len(content))
-	if denied, allowed := approve(gate, "write_file", relative(gate, path), question, allocator, git_danger(path, given)); !allowed {
+	if denied, allowed := approve(gate, "write_file", relative(gate, path), question, allocator, git_danger(gate, path, given)); !allowed {
 		return denied
 	}
 	if problem := replace_file(gate, path, before, content, exists); problem != "" {

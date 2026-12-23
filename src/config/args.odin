@@ -33,6 +33,7 @@ Args :: struct {
 	trust:      bool,   // --trust: this session only
 	no_sandbox: bool,
 	accept_edits: bool,
+	full_access, no_full_access: bool, // for this session, whatever config.json says
 	allow, deny:  []string, // rules, see `permissions.parse_rule`
 	no_network: bool,   // for commands
 	folder:     string, // of `trust remove`; the session of `export`
@@ -135,6 +136,10 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 			args.fork = true
 		case "--accept-edits":
 			args.accept_edits = true
+		case "--full-access":
+			args.full_access = true
+		case "--no-full-access":
+			args.no_full_access = true
 		case "--plan":
 			args.plan = true
 		case "--no-sandbox":
@@ -162,6 +167,12 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 	}
 	if args.no_sandbox && args.no_network {
 		return {}, "--no-network needs the sandbox; it cannot be used with --no-sandbox"
+	}
+	if args.full_access && args.no_full_access {
+		return {}, "--full-access and --no-full-access exclude each other"
+	}
+	if args.full_access && args.no_network {
+		return {}, "--no-network needs the sandbox; it cannot be used with --full-access"
 	}
 	return
 }

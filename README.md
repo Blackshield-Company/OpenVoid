@@ -37,6 +37,7 @@ openvoid --continue                   # goes on with the latest session here
 | `--anthropic-base-url <url>` | API base URL of `anthropic`, without `/v1` |
 | `-y`, `--yes` | allow file writes and commands without asking, with [exceptions](#tools-and-permissions) |
 | `--accept-edits` | change files without asking, but ask before commands |
+| `--full-access` | any file and any command, without asking, see [below](#full-access) |
 | `--allow <rule>`, `--deny <rule>` | [rules](docs/permissions.md) for this session, such as `run_command:git log*` |
 | `-c`, `--continue` | go on with the latest session in this folder |
 | `--resume <id>` | go on with another one, by id or name; `openvoid sessions` lists them |
@@ -192,6 +193,7 @@ Each provider has its own settings:
 | not allowed | `ANTHROPIC_API_KEY` | the stored key |
 | `context_tokens` | `OPENVOID_CONTEXT_TOKENS` | 128000, or 200000 with `anthropic` |
 | `max_turns` | `OPENVOID_MAX_TURNS` | 100 |
+| `full_access` | only `--full-access` and `--no-full-access` | `false` |
 
 `--model` applies to the provider in use. `base_url` never applies to
 `anthropic`, so the Anthropic key only goes to `anthropic_base_url`. That URL
@@ -235,6 +237,19 @@ Some things need your approval even with `--yes`: commands that look clearly
 destructive, such as `sudo` or `git push --force`, reading `.env` files,
 writing in `.git` with `write_file`, and web pages on this computer or in your
 own network.
+
+### Full access
+
+`"full_access": true` in `config.json`, or `--full-access` for one session, lifts
+these limits. The model can read and change every file your account can, also
+OpenVoid's own settings, `.env` files and key folders such as `~/.ssh`. Commands
+run without the sandbox, web pages may be on your own network, and nothing asks first. Paths may start with `~/`.
+
+What stays: your own [rules](docs/permissions.md), plan mode, trusting a new folder
+once, and a question before a command that would wipe a disk or your home
+directory. `--no-full-access` turns it off for one session.
+
+### What this does not stop
 
 None of this makes a hostile model safe. It can read every other file in the
 workspace without asking, and what it reads is sent to the configured API.

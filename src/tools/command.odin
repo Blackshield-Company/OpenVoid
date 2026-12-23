@@ -42,7 +42,7 @@ run_command :: proc(gate: ^permissions.Gate, args: json.Object, allocator: runti
 	if !valid_timeout {
 		return failure(allocator, "timeout must be a positive number of seconds")
 	}
-	danger := permissions.destructive_reason(command, gate.root, gate.home)
+	danger := permissions.wipe_reason(command, gate.root, gate.home) if gate.full_access else permissions.destructive_reason(command, gate.root, gate.home)
 	place := ""
 	switch gate.isolation {
 	case .Sandboxed:
