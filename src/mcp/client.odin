@@ -310,9 +310,10 @@ call :: proc(data: rawptr, name, arguments: string, allocator: runtime.Allocator
 	if _, ok := textutil.parse_object(arguments, context.temp_allocator); !ok {
 		return failed(allocator, "arguments are not a valid JSON object")
 	}
-	if hub.gate.read_only || !tool.free {
+	effect := permissions.judge(hub.gate, name, arguments)
+	if hub.gate.read_only || !tool.free || effect == .Ask || effect == .Deny {
 		question := fmt.tprintf("Call %s of the MCP server %s? It runs outside the sandbox.\n%s", tool.name, tool.server.name, arguments)
-		if denied, allowed := tools.approve(hub.gate, question, allocator); !allowed {
+		if denied, allowed := tools.approve(hub.gate, name, arguments, question, allocator); !allowed {
 			return denied
 		}
 	}

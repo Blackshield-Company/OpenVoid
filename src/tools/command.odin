@@ -55,7 +55,7 @@ run_command :: proc(gate: ^permissions.Gate, args: json.Object, allocator: runti
 		}
 	}
 	question := fmt.tprintf("Run this command%s?\n%s", place, command)
-	if denied, allowed := approve(gate, question, allocator, danger); !allowed {
+	if denied, allowed := approve(gate, permissions.COMMAND_TOOL, command, question, allocator, danger); !allowed {
 		return denied
 	}
 	return shell(gate.root, command, time.Duration(min(seconds, MAX_COMMAND_TIMEOUT)) * time.Second, allocator, gate.isolation, gate.wrapper)

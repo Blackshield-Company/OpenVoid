@@ -11,6 +11,7 @@ View :: struct {
 	editor:   Editor,
 	answer:   Editor, // to a question
 	asking:   bool,
+	offer:    bool, // "always" is a possible answer
 	color:    bool,
 	details:  bool,
 	scroll:   int, // rows between the end of the conversation and the lower edge
@@ -158,7 +159,10 @@ render :: proc(v: ^View, rows, columns: int) -> (frame: Frame) {
 	out := make([dynamic]string, context.temp_allocator)
 
 	editor := &v.answer if v.asking else &v.editor
-	prompt := "allow? [y/N] " if v.asking else "> "
+	prompt := "> "
+	if v.asking {
+		prompt = "allow? [y/N/a] " if v.offer else "allow? [y/N] "
+	}
 	input, cursor_row, cursor_column := editor_rows(editor, prompt, width, max(rows / 3, 1), v.color)
 
 	v.page = max(rows - len(input) - 1, 0)

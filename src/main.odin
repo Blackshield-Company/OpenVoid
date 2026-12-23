@@ -51,6 +51,9 @@ Options:
                      (default ` + config.DEFAULT_ANTHROPIC_BASE_URL + `)
   -y, --yes          allow file writes and commands without asking; clearly
                      destructive commands, .env files and .git still ask
+  --accept-edits     change files without asking, but ask before commands
+  --allow <rule>     allow a tool, or some uses: 'run_command:git log*'
+  --deny <rule>      forbid it; both can be given more than once
   -c, --continue     go on with the latest session in this folder
   --resume <id>      go on with another one, see 'openvoid sessions'
   --plan             start in plan mode: change nothing, run nothing
@@ -141,7 +144,9 @@ run :: proc() -> int {
 		interactive = ui.can_ask,
 		ask         = ui_ask,
 		ask_data    = &ui,
+		warn        = ui_warning,
 		read_only   = args.plan,
+		accept_edits = args.accept_edits,
 	}
 	if args.command == .Sessions {
 		return show_sessions(real_home, root)
@@ -168,6 +173,18 @@ run :: proc() -> int {
 	if config_problem != "" {
 		fmt.eprintfln("openvoid: %s", config_problem)
 		return EXIT_USAGE
+	}
+
+	rules_problem: string
+	if gate.rules, rules_problem = permissions.load_rules(real_home, startup); rules_problem != "" {
+		fmt.eprintfln("openvoid: %s", textutil.printable(rules_problem, startup))
+		return EXIT_USAGE
+	}
+	for text in args.allow {
+		append(&gate.rules, permissions.parse_rule(.Allow, text))
+	}
+	for text in args.deny {
+		append(&gate.rules, permissions.parse_rule(.Deny, text))
 	}
 
 	servers, server_secrets, servers_problem := mcp.load_config(home, startup)
@@ -346,7 +363,7 @@ confirm_trust :: proc(ui: ^UI, home, root: string, for_session: bool) -> bool {
 		fmt.eprintln("\nWarning: " + EXPOSES + "\nYour answer counts for this session only.")
 	}
 	fmt.eprintln()
-	if !ui_ask(ui, "Do you trust this folder?") {
+	if ui_ask(ui, "Do you trust this folder?", "") != .Yes {
 		fmt.eprintln("Not trusted. Nothing was read or sent.")
 		return false
 	}

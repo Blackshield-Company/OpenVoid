@@ -20,7 +20,7 @@ OpenClaw and Hermes Agent. In this order:
 
 1. Typing: own `/commands` from files, `!command`, `@file` with completion. Done.
 2. Permission rules: allow, ask and deny by tool and pattern; "always" as an
-   answer; a mode that accepts edits but asks for commands.
+   answer; a mode that accepts edits but asks for commands. Done.
 3. Models: `/model`, named models in the settings, fallback when a server fails,
    effort, and a limit for replies that think without end.
 4. Tools: a task list the user can see, questions with choices, reading web pages.

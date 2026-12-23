@@ -24,6 +24,8 @@ Args :: struct {
 	assume_yes: bool,
 	trust:      bool,   // --trust: this session only
 	no_sandbox: bool,
+	accept_edits: bool,
+	allow, deny:  []string, // rules, see `permissions.parse_rule`
 	no_network: bool,   // for commands
 	folder:     string, // of `trust remove`
 	no_mcp:     bool,
@@ -35,6 +37,11 @@ Args :: struct {
 // Parses arguments, without the program name. `problem` is empty on success.
 parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Args, problem: string) {
 	have_prompt, only_positional: bool
+	allow := make([dynamic]string, allocator)
+	deny := make([dynamic]string, allocator)
+	defer if problem == "" {
+		args.allow, args.deny = allow[:], deny[:]
+	}
 
 	for i := 0; i < len(argv); i += 1 {
 		arg := argv[i]
@@ -64,7 +71,7 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 		has_inline := strings.contains(arg, "=")
 
 		switch name {
-		case "--provider", "--model", "--base-url", "--anthropic-base-url", "--context-tokens", "--max-turns", "--resume":
+		case "--provider", "--model", "--base-url", "--anthropic-base-url", "--context-tokens", "--max-turns", "--resume", "--allow", "--deny":
 			value := inline_value
 			if !has_inline {
 				i += 1
@@ -82,6 +89,8 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 			case "--context-tokens":     args.flags.context_tokens = value
 			case "--max-turns":          args.flags.max_turns = value
 			case "--resume":             args.resume = value
+			case "--allow":              append(&allow, value)
+			case "--deny":               append(&deny, value)
 			case "--anthropic-base-url": args.flags.anthropic_base_url = value
 			}
 			continue
@@ -100,6 +109,8 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 			args.trust = true
 		case "--continue", "-c":
 			args.resume = LATEST
+		case "--accept-edits":
+			args.accept_edits = true
 		case "--plan":
 			args.plan = true
 		case "--no-sandbox":

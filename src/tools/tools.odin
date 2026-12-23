@@ -106,9 +106,35 @@ execute :: proc(gate: ^permissions.Gate, name, arguments: string, allocator := c
 		if !ok {
 			return failure(allocator, "arguments are not a valid JSON object: %s", arguments)
 		}
+		if permissions.judge(gate, name, subject(gate, name, args)) == .Deny {
+			return failure(allocator, "%s", permissions.decision_message(.Forbidden))
+		}
 		return tool.run(gate, args, allocator)
 	}
 	return failure(allocator, "unknown tool %q", name)
+}
+
+// What the rules look at: the command, or the path in the workspace.
+@(private)
+subject :: proc(gate: ^permissions.Gate, name: string, args: json.Object) -> string {
+	if name == permissions.COMMAND_TOOL {
+		command, _ := textutil.string_field(args, "command")
+		return command
+	}
+	path, given := textutil.string_field(args, "path")
+	if !given {
+		return "."
+	}
+	resolved, err := permissions.resolve(gate, path, context.temp_allocator)
+	return relative(gate, resolved) if err == .None else path
+}
+
+@(private)
+relative :: proc(gate: ^permissions.Gate, path: string) -> string {
+	if path == gate.root {
+		return "."
+	}
+	return strings.trim_prefix(strings.trim_prefix(path, gate.root), "/")
 }
 
 @(private)
@@ -118,12 +144,12 @@ failure :: proc(allocator: runtime.Allocator, format: string, args: ..any) -> Re
 
 // Asks for approval. With a `danger`, a clause that says what is wrong, --yes
 // is not enough. The result is only meaningful when `allowed` is false.
-approve :: proc(gate: ^permissions.Gate, question: string, allocator: runtime.Allocator, danger := "") -> (refusal: Result, allowed: bool) {
+approve :: proc(gate: ^permissions.Gate, tool, subject, question: string, allocator: runtime.Allocator, danger := "") -> (refusal: Result, allowed: bool) {
 	question := question
 	if danger != "" {
 		question = fmt.tprintf("Careful: %s.\n%s", danger, question)
 	}
-	decision := permissions.authorize(gate, question, even_with_yes = danger != "")
+	decision := permissions.authorize(gate, {tool, subject, question, danger != ""})
 	if decision == .Allowed {
 		return {}, true
 	}

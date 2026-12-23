@@ -49,7 +49,7 @@ edit_file :: proc(gate: ^permissions.Gate, args: json.Object, allocator: runtime
 	}
 
 	question := fmt.tprintf("Edit %s?\n%s", textutil.printable_line(path, context.temp_allocator), edit_preview(edit))
-	if denied, allowed := approve(gate, question, allocator, git_danger(path, given)); !allowed {
+	if denied, allowed := approve(gate, "edit_file", relative(gate, path), question, allocator, git_danger(path, given)); !allowed {
 		return denied
 	}
 	// The user may have taken a while, and may have changed the file.

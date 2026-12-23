@@ -168,21 +168,26 @@ ui_end_line :: proc(ui: ^UI) {
 	ui.strip = .Text
 }
 
-ui_ask :: proc(data: rawptr, question: string) -> bool {
+ui_ask :: proc(data: rawptr, question, offer: string) -> permissions.Answer {
 	ui := (^UI)(data)
 	if ui.screen != nil {
 		// Visible codes instead of control characters, as below.
-		return screen_ask(ui.screen, textutil.printable(question, context.temp_allocator))
+		return screen_ask(ui.screen, textutil.printable(question, context.temp_allocator), offer)
 	}
 	ui_end_line(ui)
-	fmt.eprintf("%s\n[y/N] ", textutil.printable(question, context.temp_allocator))
+	fmt.eprintln(textutil.printable(question, context.temp_allocator))
+	if offer != "" {
+		fmt.eprintf("(a: %s)\n[y/N/a] ", offer)
+	} else {
+		fmt.eprint("[y/N] ")
+	}
 	// Drop anything typed or pasted before the question appeared.
 	posix.tcflush(posix.STDIN_FILENO, .TCIFLUSH)
 	answer, ok := read_line(context.temp_allocator)
 	if !ok {
 		fmt.eprintln()
 	}
-	return ok && !interrupt.requested() && permissions.is_yes(answer)
+	return permissions.read_answer(answer, offer) if ok && !interrupt.requested() else .No
 }
 
 @(private = "file")

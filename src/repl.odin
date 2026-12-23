@@ -15,6 +15,7 @@ import "undo"
 
 REPL_HELP :: `/help     this list
 /plan     plan mode on or off: look and think, but change nothing
+/edits    change files without asking, on or off
 /undo     take back the file edits of the last prompt that made any
 /compact  replace the conversation with a summary, to free context
 /clear    forget the conversation
@@ -98,6 +99,15 @@ run_line :: proc(s: ^Interactive, line: string) -> (action: Line_Action, said, p
 	case "/plan":
 		a.gate.read_only = !a.gate.read_only
 		strings.write_string(&b, "Plan mode is on: no file is changed and no command runs." if a.gate.read_only else "Plan mode is off.")
+	case "/edits":
+		a.gate.accept_edits = !a.gate.accept_edits
+		strings.write_string(&b, "Files are changed without asking. Commands still need approval." if a.gate.accept_edits else "Edits need approval again.")
+	case "/mode": // Shift-Tab: ask, accept edits, plan
+		switch {
+		case a.gate.read_only:    a.gate.read_only, a.gate.accept_edits = false, false
+		case a.gate.accept_edits: a.gate.read_only, a.gate.accept_edits = true, false
+		case:                     a.gate.accept_edits = true
+		}
 	case "/skills":
 		show_skills(&b, s.library)
 	case "/mcp":
@@ -228,9 +238,15 @@ show_status :: proc(out: ^strings.Builder, a: ^agent.Agent, model: string) {
 	}
 	fmt.sbprintfln(out, "Commands:  %s", commands)
 	fmt.sbprintfln(out, "Approval:  %s", "not possible (plan mode)" if a.gate.read_only else "only for risky actions (--yes)" if a.gate.assume_yes else permissions_text(a.gate))
+	if len(a.gate.rules) > 0 {
+		fmt.sbprintfln(out, "Rules:     %d, see ~/.config/openvoid/permissions.json", len(a.gate.rules))
+	}
 }
 
 @(private = "file")
 permissions_text :: proc(gate: ^permissions.Gate) -> string {
-	return "for every edit and command" if gate.interactive else "no terminal to ask on"
+	if !gate.interactive {
+		return "no terminal to ask on"
+	}
+	return "for commands, not for edits" if gate.accept_edits else "for every edit and command"
 }

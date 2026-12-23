@@ -104,6 +104,17 @@ Without a working bubblewrap, OpenVoid says so and asks before every command,
 also with `--yes`. With `--no-sandbox`, commands have your full rights, and only
 OpenVoid's own API keys are removed from their environment.
 
+### Rules
+
+[Rules](docs/permissions.md) allow, ask for or forbid uses of tools. They come from
+your own file and options only, never from a project. A rule cannot allow what
+always needs a question: destructive commands, `.env` files, `.git`, and commands
+without a sandbox. A pattern that allows commands never covers a chain of them.
+
+A rule that forbids something is a safety net like the check below: a command can
+do in another way what a rule forbids, and `grep` can read what `read_file` may
+not.
+
 ### Destructive commands
 
 Commands that look clearly destructive need your approval, also with `--yes`:

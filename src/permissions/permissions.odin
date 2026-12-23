@@ -2,8 +2,15 @@
 // (`resolve`) and for every action with side effects (`authorize`).
 package permissions
 
-// Asks the user a yes/no question.
-Ask_Proc :: #type proc(data: rawptr, question: string) -> bool
+Answer :: enum {
+	No,
+	Yes,
+	Always, // only where it was offered
+}
+
+// Asks the user a question. `offer` says what "always" would mean; "" if that
+// is no possible answer.
+Ask_Proc :: #type proc(data: rawptr, question, offer: string) -> Answer
 
 // How commands are contained. The zero value is the careful one.
 Isolation :: enum {
@@ -20,9 +27,12 @@ Gate :: struct {
 	isolation:   Isolation,
 	wrapper:     []string, // command prefix that starts the sandbox
 	assume_yes:  bool,     // --yes
+	accept_edits: bool,    // change files without asking
+	rules:       [dynamic]Rule,
 	interactive: bool,     // a person can see the question and answer it
 	ask:         Ask_Proc,
 	ask_data:    rawptr,
+	warn:        proc(data: rawptr, message: string), // gets `ask_data`; may be nil
 	read_only:    bool, // plan mode: refuse everything with side effects
 	changed:      Changed_Proc, // told about every file a tool wrote; may be nil
 	changed_data: rawptr,
@@ -43,20 +53,64 @@ Decision :: enum {
 	Declined,
 	No_Terminal,
 	Read_Only,
+	Forbidden,
 }
 
-// With `even_with_yes` the user is asked although --yes was given.
-authorize :: proc(gate: ^Gate, question: string, even_with_yes := false) -> Decision {
+// Something with side effects.
+Request :: struct {
+	tool:     string,
+	subject:  string, // see `judge`
+	question: string,
+	danger:   bool, // ask, whatever else allows it
+}
+
+authorize :: proc(gate: ^Gate, request: Request) -> Decision {
 	if gate.read_only {
 		return .Read_Only
 	}
-	if gate.assume_yes && !even_with_yes {
+	effect := judge(gate, request.tool, request.subject)
+	is_edit := request.tool == "edit_file" || request.tool == "write_file"
+	switch {
+	case effect == .Deny:
+		return .Forbidden
+	case request.danger, effect == .Ask:
+	case effect == .Allow, gate.assume_yes, gate.accept_edits && is_edit:
 		return .Allowed
 	}
 	if !gate.interactive || gate.ask == nil {
 		return .No_Terminal
 	}
-	return .Allowed if gate.ask(gate.ask_data, question) else .Declined
+	// A rule cannot overrule a danger or another rule, so do not offer one.
+	offer := ""
+	if !request.danger && effect != .Ask && request.tool != "" {
+		switch {
+		case is_edit:                      offer = "change files without asking in this session"
+		case request.tool == COMMAND_TOOL: offer = "always run exactly this command in this folder"
+		case:                              offer = "always allow this tool in this folder"
+		}
+	}
+	switch gate.ask(gate.ask_data, request.question, offer) {
+	case .No:
+		return .Declined
+	case .Yes:
+	case .Always:
+		if offer == "" {
+			return .Declined
+		}
+		if is_edit {
+			gate.accept_edits = true
+		} else {
+			is_command := request.tool == COMMAND_TOOL
+			problem := remember_rule(gate, {
+				effect = .Allow, tool = request.tool, folder = gate.root,
+				pattern = request.subject if is_command else "", exact = is_command,
+			})
+			if problem != "" && gate.warn != nil {
+				gate.warn(gate.ask_data, problem)
+			}
+		}
+	}
+	return .Allowed
 }
 
 // Only an explicit yes counts.
@@ -68,11 +122,23 @@ is_yes :: proc(answer: string) -> bool {
 	return false
 }
 
+// The answer that a text means. Everything unclear is a no.
+read_answer :: proc(text, offer: string) -> Answer {
+	if is_yes(text) {
+		return .Yes
+	}
+	if offer != "" && (text == "a" || text == "A" || text == "always") {
+		return .Always
+	}
+	return .No
+}
+
 decision_message :: proc(decision: Decision) -> string {
 	switch decision {
 	case .Allowed:     return "allowed"
 	case .Declined:    return "permission denied: the user declined this action"
 	case .No_Terminal: return "permission denied: approval is required but there is no terminal to ask on (--yes allows it)"
+	case .Forbidden:   return "permission denied: a rule of the user forbids this"
 	case .Read_Only:   return "not done: the user turned on plan mode, which allows no changes and no commands. Look at files and describe a plan instead"
 	}
 	return "permission denied"

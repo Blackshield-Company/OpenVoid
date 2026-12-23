@@ -30,13 +30,8 @@ Screen :: struct {
 	line:    string, // for the worker; owned
 	ready:   bool, // `line` is set
 	stop:    bool,
-	answer:  Answer,
-}
-
-Answer :: enum {
-	None,
-	No,
-	Yes,
+	answered: bool,
+	answer:   permissions.Answer,
 }
 
 Event_Kind :: enum {
@@ -63,7 +58,7 @@ Event :: struct {
 
 Status :: struct {
 	used, limit: int,
-	plan:        bool,
+	plan, edits: bool,
 }
 
 // A key within this time after a question was still meant for the text before.
@@ -71,12 +66,12 @@ ANSWER_PAUSE :: 400 * time.Millisecond
 FRAME_TIME   :: 30 * time.Millisecond
 
 @(private = "file")
-COMMANDS := [?]string{"/clear", "/compact", "/exit", "/help", "/mcp", "/plan", "/skills", "/status", "/undo"}
+COMMANDS := [?]string{"/clear", "/compact", "/edits", "/exit", "/help", "/mcp", "/plan", "/skills", "/status", "/undo"}
 
 @(private = "file")
 KEYS :: `Enter sends, Alt-Enter or \ and Enter starts a new line
 Esc or Ctrl-C stops the reply, Ctrl-D quits
-Shift-Tab switches plan mode, Tab completes a command or an @path
+Shift-Tab goes from asking to accepting edits to plan mode, Tab completes a command or an @path
 Ctrl-O shows everything: thoughts, whole results and changes
 Page Up, Page Down and the wheel scroll; hold Shift to select text
 Up and Down go through earlier prompts`
@@ -100,21 +95,21 @@ screen_push :: proc(s: ^Screen, event: Event) {
 
 screen_status :: proc(s: ^Screen) {
 	a := s.session.agent
-	screen_push(s, {kind = .Status, status = {agent.context_used(a), a.context_tokens, a.gate.read_only}})
+	screen_push(s, {kind = .Status, status = {agent.context_used(a), a.context_tokens, a.gate.read_only, a.gate.accept_edits}})
 }
 
 // Called by the worker. Waits for the person.
-screen_ask :: proc(s: ^Screen, question: string) -> bool {
+screen_ask :: proc(s: ^Screen, question, offer: string) -> permissions.Answer {
 	{
 		sync.guard(&s.mutex)
-		s.answer = .None
+		s.answered, s.answer = false, .No
 	}
-	screen_push(s, {kind = .Question, text = question})
+	screen_push(s, {kind = .Question, text = question, more = offer})
 	sync.guard(&s.mutex)
-	for s.answer == .None && !s.stop && !interrupt.requested() {
+	for !s.answered && !s.stop && !interrupt.requested() {
 		sync.cond_wait_with_timeout(&s.changed, &s.mutex, 100 * time.Millisecond)
 	}
-	return s.answer == .Yes && !s.stop && !interrupt.requested()
+	return s.answer if s.answered && !s.stop && !interrupt.requested() else .No
 }
 
 @(private = "file")
@@ -173,8 +168,10 @@ Desk :: struct {
 	since:        time.Tick, // busy
 	queue:        [dynamic]string,
 	quit:         bool,
+	mode:         bool, // Shift-Tab was pressed
 	armed:        bool, // the question may be answered
 	touched:      time.Tick, // last key before that
+	offer:        string, // what "always" means for the question; owned
 	note:         string, // literal, until the next key
 }
 
@@ -270,6 +267,7 @@ full_screen :: proc(session: ^Interactive, restored: []provider.Message) -> int 
 		delete(line)
 	}
 	delete(d.queue)
+	delete(d.offer)
 	tui.decoder_destroy(&decoder)
 	tui.view_destroy(&d.view)
 	posix.close(s.wake[0])
@@ -280,7 +278,7 @@ full_screen :: proc(session: ^Interactive, restored: []provider.Message) -> int 
 @(private = "file")
 welcome :: proc(d: ^Desk, restored: []provider.Message) {
 	a := d.session.agent
-	d.status = {agent.context_used(a), a.context_tokens, a.gate.read_only}
+	d.status = {agent.context_used(a), a.context_tokens, a.gate.read_only, a.gate.accept_edits}
 	no_color := os.get_env("NO_COLOR", context.temp_allocator)
 	d.view.color = no_color == ""
 	_, columns := tui.terminal_size()
@@ -327,8 +325,14 @@ take_events :: proc(d: ^Desk) -> (any: bool) {
 		case .Clear:    tui.clear_blocks(&d.view)
 		case .Exit:     d.quit = true
 		case .Question:
-			tui.add_text(&d.view, .Question, event.text)
-			d.view.asking, d.view.scroll = true, 0
+			text := event.text
+			if event.more != "" {
+				text = fmt.tprintf("%s\na: %s", text, event.more)
+			}
+			tui.add_text(&d.view, .Question, text)
+			delete(d.offer)
+			d.offer = strings.clone(event.more)
+			d.view.asking, d.view.offer, d.view.scroll = true, event.more != "", 0
 			d.armed, d.touched = false, time.tick_now()
 			tui.editor_set(&d.view.answer, "")
 		case .Idle:
@@ -348,12 +352,17 @@ take_events :: proc(d: ^Desk) -> (any: bool) {
 // Gives the worker the next line that waits.
 @(private = "file")
 next :: proc(d: ^Desk) {
-	if d.busy || len(d.queue) == 0 || d.quit {
+	if d.busy || len(d.queue) == 0 && !d.mode || d.quit {
 		return
 	}
-	line := d.queue[0]
-	ordered_remove(&d.queue, 0)
-	tui.add_text(&d.view, .User, line)
+	line: string
+	if d.mode { // shows in the status line only
+		line, d.mode = strings.clone("/mode"), false
+	} else {
+		line = d.queue[0]
+		ordered_remove(&d.queue, 0)
+		tui.add_text(&d.view, .User, line)
+	}
 	d.busy, d.since = true, time.tick_now()
 	{
 		sync.guard(&d.mutex)
@@ -385,17 +394,17 @@ stop_reply :: proc(d: ^Desk) {
 }
 
 @(private = "file")
-reply :: proc(d: ^Desk, answer: Answer) {
+reply :: proc(d: ^Desk, answer: permissions.Answer) {
 	if !d.view.asking {
 		return
 	}
 	d.view.asking = false
 	tui.remove_question(&d.view) // the tool above says what it was about
-	if answer != .Yes {
+	if answer == .No {
 		tui.add_text(&d.view, .Info, "not allowed")
 	}
 	sync.lock(&d.mutex)
-	d.answer = answer
+	d.answer, d.answered = answer, true
 	sync.unlock(&d.mutex)
 	sync.cond_broadcast(&d.changed)
 }
@@ -429,7 +438,7 @@ handle_key :: proc(d: ^Desk, key: tui.Key) {
 			return
 		}
 		if key.kind == .Enter {
-			reply(d, .Yes if permissions.is_yes(strings.trim_space(tui.editor_text(&view.answer))) else .No)
+			reply(d, permissions.read_answer(strings.trim_space(tui.editor_text(&view.answer)), d.offer))
 		} else if key.kind != .Newline && key.kind != .Paste {
 			tui.editor_key(&view.answer, key)
 		}
@@ -466,7 +475,7 @@ handle_key :: proc(d: ^Desk, key: tui.Key) {
 		if d.busy {
 			d.note = "not while it works"
 		} else {
-			submit(d, "/plan")
+			d.mode = true
 		}
 	case .Tab:
 		complete(d)
@@ -521,7 +530,7 @@ show_state :: proc(d: ^Desk) {
 	hint := "/help"
 	if d.view.asking {
 		strings.write_string(&b, "needs your answer")
-		hint = "y and Enter allows, Esc stops"
+		hint = "y or a and Enter allows, Esc stops" if d.view.offer else "y and Enter allows, Esc stops"
 	} else if d.busy {
 		passed := time.tick_since(d.since)
 		fmt.sbprintf(&b, "%s working %ds", WHEEL[int(passed / (100 * time.Millisecond)) % len(WHEEL)], int(time.duration_seconds(passed)))
@@ -532,6 +541,8 @@ show_state :: proc(d: ^Desk) {
 	fmt.sbprintf(&b, "  %s  context %d%%", d.session.model, d.status.used * 100 / max(d.status.limit, 1))
 	if d.status.plan {
 		strings.write_string(&b, "  PLAN MODE")
+	} else if d.status.edits {
+		strings.write_string(&b, "  ACCEPTS EDITS")
 	}
 	d.view.queued = len(d.queue)
 	tui.set_status(&d.view, strings.to_string(b), d.note if d.note != "" else hint)

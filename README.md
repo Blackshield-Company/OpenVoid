@@ -36,6 +36,8 @@ openvoid --continue                   # goes on with the latest session here
 | `--base-url <url>` | API base URL of `openai`, including `/v1` |
 | `--anthropic-base-url <url>` | API base URL of `anthropic`, without `/v1` |
 | `-y`, `--yes` | allow file writes and commands without asking, with [exceptions](#tools-and-permissions) |
+| `--accept-edits` | change files without asking, but ask before commands |
+| `--allow <rule>`, `--deny <rule>` | [rules](docs/permissions.md) for this session, such as `run_command:git log*` |
 | `-c`, `--continue` | go on with the latest session in this folder |
 | `--resume <id>` | go on with another one; `openvoid sessions` lists them |
 | `--plan` | start in plan mode: change nothing, run nothing |
@@ -59,14 +61,15 @@ With `run`, the answer goes to stdout and everything else to stderr. Exit codes:
 | Enter | send; while OpenVoid works, the prompt waits for its turn |
 | Alt-Enter, or `\` and Enter | new line |
 | Esc, Ctrl-C | stop the reply or command; prompts that waited come back for editing |
-| Shift-Tab | switch plan mode on or off |
+| Shift-Tab | from asking to accepting edits to plan mode, and back |
 | Tab | complete a command, a skill or an `@path` |
 | Ctrl-O | show everything: thoughts, whole results and changes |
 | Page Up, Page Down, wheel | scroll; hold Shift to select text with the mouse |
 | Up, Down | move between lines, then through earlier prompts |
 | Ctrl-D, Ctrl-Z | quit, suspend |
 
-A question is answered with `y` and Enter. Keys that you press just as it appears
+A question is answered with `y` and Enter, or with `a` for "always" where that is
+offered. Keys that you press just as it appears
 do not count, because they were meant for something else.
 
 `--plain`, or a terminal that cannot do more, gives a simple prompt instead. There
@@ -77,6 +80,7 @@ only Ctrl-C and a `\` at the end of a line work.
 | Command | Meaning |
 | --- | --- |
 | `/plan` | switch plan mode on or off |
+| `/edits` | change files without asking, on or off |
 | `/undo` | restore the files that the last prompt changed; not what commands did |
 | `/compact` | replace the conversation with a summary |
 | `/clear` | start a new conversation |
