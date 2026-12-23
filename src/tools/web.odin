@@ -282,9 +282,15 @@ html_text :: proc(html: string, allocator := context.allocator) -> string {
 		}
 		name = strings.to_lower(name, context.temp_allocator)
 		switch name {
-		case "script", "style", "noscript", "svg", "head", "template", "iframe":
+		case "script", "style", "noscript", "svg", "template", "iframe":
 			if !closing && !strings.has_suffix(tag, "/") {
 				rest = after_element(rest, name)
+			}
+		case "title":
+			if !closing {
+				strings.write_string(&b, "Title: ")
+			} else {
+				break_line(&b, 2)
 			}
 		case "h1", "h2", "h3", "h4", "h5", "h6":
 			break_line(&b, 2)

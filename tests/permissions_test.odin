@@ -1,5 +1,6 @@
 package tests
 
+import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:testing"
@@ -178,6 +179,26 @@ rules_judge :: proc(t: ^testing.T) {
 	testing.expect_value(t, decide(&gate, {tool = "run_command", subject = "git commit"}), permissions.Decision.No_Terminal)
 	gate.read_only = true
 	testing.expect_value(t, decide(&gate, {tool = "run_command", subject = "make"}), permissions.Decision.Read_Only)
+}
+
+// The options, through the whole program.
+@(test)
+rules_from_the_options_count :: proc(t: ^testing.T) {
+	home := make_dir(t)
+	project := join(home, "project")
+	testing.expect_value(t, os.mkdir_all(project), nil)
+	server: Fake_Server
+	server_start(t, &server, {
+		command_reply("touch allowed"), command_reply("touch denied"), command_reply("touch unknown"), event_stream(OK_REPLY, "[DONE]"),
+	})
+	url := fmt.tprintf("%s/v1", server.url)
+	code, _, stderr := run_program(t, home, project, {}, {
+		"--trust", "--allow", "run_command:touch *", "--deny", "run_command:*denied", "--deny=run_command:*unknown", "--base-url", url, "run", "go",
+	})
+	testing.expect_value(t, code, 0)
+	testing.expect(t, os.exists(join(project, "allowed")), stderr)
+	testing.expect(t, !os.exists(join(project, "denied")) && !os.exists(join(project, "unknown")), stderr)
+	server_stop(&server)
 }
 
 @(test)

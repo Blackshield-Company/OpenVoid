@@ -50,9 +50,6 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 	have_prompt, only_positional: bool
 	allow := make([dynamic]string, allocator)
 	deny := make([dynamic]string, allocator)
-	defer if problem == "" {
-		args.allow, args.deny = allow[:], deny[:]
-	}
 
 	for i := 0; i < len(argv); i += 1 {
 		arg := argv[i]
@@ -174,6 +171,7 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 	if args.full_access && args.no_network {
 		return {}, "--no-network needs the sandbox; it cannot be used with --full-access"
 	}
+	args.allow, args.deny = allow[:], deny[:]
 	return
 }
 

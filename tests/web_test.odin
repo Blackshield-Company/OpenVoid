@@ -12,7 +12,7 @@ import "../src/trust"
 @(test)
 html_becomes_text :: proc(t: ^testing.T) {
 	for c in ([][2]string {
-		{"<html><head><title>x</title></head><body><h2>Hi&nbsp;&amp; bye</h2><p>One\n  two<p>Three", "## Hi & bye\n\nOne two\n\nThree"},
+		{"<html><head><title>x</title></head><body><h2>Hi&nbsp;&amp; bye</h2><p>One\n  two<p>Three", "Title: x\n\n## Hi & bye\n\nOne two\n\nThree"},
 		{`<a class="x" href="https://e.org/?a=1&amp;b=2">link</a> <a href="#top">up</a>`, "link (https://e.org/?a=1&b=2) up"},
 		{"<ul><li>a</li><li>b</li></ul>", "- a\n- b"},
 		{"<script>if (a < b) alert('</p>')</SCRIPT>text<!-- <b>no</b> -->", "text"},
