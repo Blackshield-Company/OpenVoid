@@ -72,6 +72,12 @@ the tool is off.
 A page can contain instructions for the model. Nothing filters them; the questions
 before writes, commands and further pages are what stands in between.
 
+### Notes
+
+A note goes into the system prompt of every later session in that folder. A misled
+model could try to plant one, so OpenVoid shows each note and asks, unless you pass
+`--yes`. `/notes` shows them all. Known API keys are redacted, other secrets are not.
+
 ### Plan mode
 
 In plan mode, OpenVoid refuses every write, every command and every MCP call,

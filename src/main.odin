@@ -14,6 +14,7 @@ import "hooks"
 import "interrupt"
 import "mcp"
 import "models"
+import "notes"
 import "permissions"
 import "provider"
 import "sandbox"
@@ -313,7 +314,9 @@ run :: proc() -> int {
 	instructions, sources := agent.load_instructions(&gate, real_home, startup)
 	library := skills.load(&gate, real_home, startup)
 	library.secrets = cfg.secrets
-	instructions = strings.concatenate({instructions, skills.summary(&library, startup)}, startup)
+	book: notes.Book
+	notes.init(&book, &gate, real_home, cfg.secrets, startup)
+	instructions = strings.concatenate({instructions, skills.summary(&library, startup), notes.summary(&book, startup)}, startup)
 	instructions = textutil.redact(instructions, cfg.secrets, startup)
 	for source in sources {
 		ui_notice(&ui, fmt.tprintf("instructions from %s", source))
@@ -336,7 +339,7 @@ run :: proc() -> int {
 	helpers := agent.Helpers{options = &options, own = library.agents}
 	jobs := tools.Jobs{gate = &gate}
 	defer tools.jobs_destroy(&jobs)
-	external := []tools.External{agent.helpers(&helpers, startup), skills.external(&library), tools.jobs_external(&jobs), {&hub, mcp.specs(&hub, startup), mcp.call}}
+	external := []tools.External{agent.helpers(&helpers, startup), skills.external(&library), tools.jobs_external(&jobs), notes.external(&book), {&hub, mcp.specs(&hub, startup), mcp.call}}
 	options.external = external
 	if agent.init(&a, options) != nil {
 		fmt.eprintln("openvoid: out of memory")
@@ -364,7 +367,7 @@ run :: proc() -> int {
 		}
 		return code
 	}
-	interactive := Interactive{agent = &a, ui = &ui, journal = &journal, hub = &hub, library = &library, jobs = &jobs, models = &available, home = home}
+	interactive := Interactive{agent = &a, ui = &ui, journal = &journal, hub = &hub, library = &library, jobs = &jobs, book = &book, models = &available, home = home}
 	defer delete(interactive.marks)
 	if !args.plain && can_use_full_screen(&ui) {
 		code := full_screen(&interactive, restored)

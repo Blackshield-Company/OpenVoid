@@ -26,6 +26,7 @@
 - `src/mcp`: the client for MCP servers; `tests/mcp_server.py` is a fake one
 - `src/hooks`: the user's commands around tools and at the end
 - `src/skills`: finds and loads skills, own commands and own agents
+- `src/notes`: notes about a project for later sessions
 - `src/undo`: the journal behind `/undo`
 - `src/permissions`: workspace paths, approval, and the destructive command check
 - `src/sandbox`: the bubblewrap command line and what else contains commands

@@ -1,4 +1,4 @@
-// Writes OpenVoid's own files in ~/.config/openvoid, readable only by their
+// Writes OpenVoid's own files in the home directory, readable only by their
 // owner.
 package userfile
 

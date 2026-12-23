@@ -23,7 +23,7 @@ READING_TOOLS := [?]string{"read_file", "list_dir", "grep", "glob"}
 
 // These change nothing either.
 @(private)
-TALKING_TOOLS := [?]string{"skill", "explore", "web_fetch", "todo", "ask_user", "read_command"}
+TALKING_TOOLS := [?]string{"skill", "explore", "web_fetch", "todo", "ask_user", "read_command", "remember"}
 
 @(private)
 EXPLORE_SPEC :: provider.Tool_Spec {

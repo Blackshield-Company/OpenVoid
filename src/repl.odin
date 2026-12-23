@@ -10,6 +10,7 @@ import "config"
 import "interrupt"
 import "mcp"
 import "models"
+import "notes"
 import "permissions"
 import "skills"
 import "textutil"
@@ -31,6 +32,8 @@ REPL_HELP :: `/help     this list
 /export   write the conversation to a Markdown file; /export FILE chooses it
 /usage    tokens used so far, by model
 /status   model, context, workspace and protections
+/init     let the model write or improve AGENTS.md for this project
+/notes    what OpenVoid remembers about this project; /notes add TEXT, /notes remove NUMBER
 /skills   skills, your own commands (/name uses one) and your own agents
 /mcp      MCP servers and their tools
 /jobs     commands in the background; /jobs stop NUMBER ends one
@@ -38,6 +41,12 @@ REPL_HELP :: `/help     this list
 !command  run a command yourself; the model sees its output with your next prompt
 @path     add a file or folder to the prompt
 Ctrl-C stops a reply. End a line with \ to go on in the next one.`
+
+INIT_PROMPT :: "Write an AGENTS.md at the top of this project: what a coding agent has to know before it works here. " +
+	"First look at the project: its files, build and test setup, and existing instructions such as CLAUDE.md, CONTRIBUTING.md or a README. " +
+	"Include the commands to build, test, check and run a single test, as they really are here; how the code is organized, where that needs " +
+	"several files to see; and rules and traps that are not obvious. Leave out what any developer knows, long lists of files, and everything " +
+	"you did not verify. Keep it under 60 lines. If there is an AGENTS.md already, improve it and keep what is still right."
 
 OWN_COMMAND_TIME :: 10 * time.Minute
 
@@ -50,6 +59,7 @@ Interactive :: struct {
 	library: ^skills.Library,
 	models:  ^models.Models,
 	jobs:    ^tools.Jobs,
+	book:    ^notes.Book,
 	home:    string,
 	marks:   [dynamic]Mark,
 	reshow:  bool,   // a command replaced the conversation; the screen should follow
@@ -123,6 +133,7 @@ run_line :: proc(s: ^Interactive, line: string) -> (action: Line_Action, said, p
 		effort := models.current(s.models).effort
 		return .Done, problem if problem != "" else fmt.tprintf("Effort: %s", effort if effort != "" else "default of the model"), ""
 	case "/jobs":   return .Done, jobs_command(s, argument), ""
+	case "/notes":  return .Done, notes_command(s, argument), ""
 	case "/resume": return .Done, resume_command(s, argument), ""
 	case "/rewind": return .Done, rewind_command(s, argument), ""
 	case "/export": return .Done, export_command(s, argument), ""
@@ -151,6 +162,8 @@ run_line :: proc(s: ^Interactive, line: string) -> (action: Line_Action, said, p
 		show_servers(&b, s.hub)
 	case "/undo":
 		show_undo(&b, a, s.journal)
+	case "/init":
+		return .Prompt, "", INIT_PROMPT
 	case "/fork":
 		strings.write_string(&b, fork_command(s))
 	case "/usage":
@@ -273,6 +286,41 @@ show_skills :: proc(out: ^strings.Builder, library: ^skills.Library) {
 }
 
 @(private = "file")
+notes_command :: proc(s: ^Interactive, argument: string) -> string {
+	word, _, rest := strings.partition(argument, " ")
+	rest = strings.trim_space(rest)
+	switch word {
+	case "":
+		list, ok := notes.load(s.book)
+		if !ok {
+			return fmt.tprintf("%s cannot be read or belongs to something else.", s.book.path)
+		}
+		if len(list) == 0 {
+			return "There are no notes about this project. /notes add TEXT makes one."
+		}
+		b := strings.builder_make(context.temp_allocator)
+		for note, i in list {
+			fmt.sbprintfln(&b, "%d  %s", i + 1, textutil.printable_line(note, context.temp_allocator))
+		}
+		fmt.sbprintf(&b, "The model gets them at the start of each session. They are in %s", s.book.path)
+		return strings.to_string(b)
+	case "add":
+		if problem := notes.add(s.book, rest); problem != "" {
+			return problem
+		}
+		agent.tell(s.agent, fmt.tprintf("(The user made a note for all sessions: %s)", rest))
+		return "Noted."
+	case "remove":
+		number, _ := strconv.parse_int(rest, 10)
+		if problem := notes.remove(s.book, number); problem != "" {
+			return problem
+		}
+		return "Removed. This session may still know it."
+	}
+	return "/notes lists them, /notes add TEXT makes one, /notes remove NUMBER removes one."
+}
+
+@(private = "file")
 jobs_command :: proc(s: ^Interactive, argument: string) -> string {
 	if argument != "" {
 		word, _, rest := strings.partition(argument, " ")
@@ -288,7 +336,7 @@ jobs_command :: proc(s: ^Interactive, argument: string) -> string {
 	}
 	b := strings.builder_make(context.temp_allocator)
 	for job, i in s.jobs.list {
-		fmt.sbprintfln(&b, "%2d  %s", i + 1, textutil.printable_line(tools.job_line(job), context.temp_allocator))
+		fmt.sbprintfln(&b, "%d  %s", i + 1, textutil.printable_line(tools.job_line(job), context.temp_allocator))
 	}
 	return strings.trim_right(strings.to_string(b), "\n")
 }

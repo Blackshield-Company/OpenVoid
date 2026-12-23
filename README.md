@@ -95,6 +95,8 @@ only Ctrl-C and a `\` at the end of a line work.
 | `/fork`, `/name <text>` | go on in a copy of this session, or name it |
 | `/export`, `/export <file>` | write the conversation to a Markdown file in the workspace |
 | `/usage` | tokens used since the start, by model |
+| `/init` | let the model write `AGENTS.md` for this project, or improve it |
+| `/notes`, `/notes add <text>`, `/notes remove <number>` | [notes](#notes) about this project |
 | `/jobs`, `/jobs stop <number>` | list commands in the background, or end one |
 | `/skills`, `/mcp` | list skills, your own commands and agents, or MCP servers and their tools |
 | `/status`, `/help`, `/exit` | |
@@ -222,6 +224,7 @@ and are removed from the environment of commands.
 | `todo` | no | the list of tasks you see while the model works |
 | `ask_user` | | asks you a question with choices; not offered without a terminal |
 | `explore` | no | a helper with its own context that can only search and read; up to 4 at the same time |
+| `remember` | yes | keeps a [note](#notes) for later sessions |
 | `agent` | as its tools do | one of [your own agents](docs/agents.md), with its own context |
 | `skill` | no | 64 KiB |
 | tools of [MCP servers](docs/mcp.md) | yes, unless you allow them | 64 KiB |
@@ -257,6 +260,16 @@ directory. `--no-full-access` turns it off for one session.
 None of this makes a hostile model safe. It can read every other file in the
 workspace without asking, and what it reads is sent to the configured API.
 [SECURITY.md](SECURITY.md) says what each layer does and does not stop.
+
+## Notes
+
+OpenVoid can keep short notes about a project, such as "the tests need the database
+running". The model proposes them and you say yes or no, or you write them with
+`/notes add`. The model gets them at the start of every session in that folder.
+
+They are in `~/.local/share/openvoid/notes/`, one text file for each folder that you
+can edit, and not in the project. For what the whole team should know, use
+`AGENTS.md`, which `/init` writes.
 
 ## Sessions
 

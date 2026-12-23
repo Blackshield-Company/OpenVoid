@@ -59,7 +59,7 @@ resume_command :: proc(s: ^Interactive, argument: string) -> string {
 	if argument == "" {
 		b := strings.builder_make(context.temp_allocator)
 		for each, i in sessions {
-			fmt.sbprintfln(&b, "%2d  %s%s", i + 1, session_line(each), "  (this one)" if each.id == current else "")
+			fmt.sbprintfln(&b, "%d  %s%s", i + 1, session_line(each), "  (this one)" if each.id == current else "")
 		}
 		if len(sessions) == 0 {
 			return "There are no earlier sessions in this folder."
@@ -133,7 +133,7 @@ rewind_command :: proc(s: ^Interactive, argument: string) -> string {
 	b := strings.builder_make(context.temp_allocator)
 	if argument == "" {
 		for at, i in prompts[max(len(prompts) - LIST_LIMIT, 0):] {
-			fmt.sbprintfln(&b, "%2d  %s", max(len(prompts) - LIST_LIMIT, 0) + i + 1, short_line(agent.typed_part(a.history[at])))
+			fmt.sbprintfln(&b, "%d  %s", max(len(prompts) - LIST_LIMIT, 0) + i + 1, short_line(agent.typed_part(a.history[at])))
 		}
 		strings.write_string(&b, "/rewind NUMBER goes back to before that prompt.")
 		return strings.to_string(b)
