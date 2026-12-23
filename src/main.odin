@@ -5,6 +5,7 @@ import "core:mem/virtual"
 import "core:os"
 import "core:slice"
 import "core:strings"
+import "core:time"
 
 import "agent"
 import "config"
@@ -60,6 +61,8 @@ Options:
   --resume <id>      go on with another one, by its id or name; see
                      'openvoid sessions'
   --fork             with one of these: go on in a copy of the session
+  --output <format>  what run prints: text, json (one object at the end) or
+                     stream-json (a line for everything that happens)
   --plan             start in plan mode: change nothing, run nothing
   --effort <level>   how hard the model works: low, medium, high, xhigh or max
   --max-turns <n>    model turns per prompt (default 100)
@@ -140,6 +143,7 @@ run :: proc() -> int {
 	}
 	ui: UI
 	ui_init(&ui)
+	ui.output = args.output
 	gate := permissions.Gate {
 		root        = root,
 		home        = real_home,
@@ -329,7 +333,17 @@ run :: proc() -> int {
 		if args.prompt != "-" { // piped text is data
 			prompt = agent.attach(&gate, prompt, startup)
 		}
-		return report(&ui, agent.run(&a, prompt, typed))
+		if ui.output == .Stream_Json {
+			id := session.id(&transcript) if session_err == nil else ""
+			emit({type = "start", session = id, workspace = root, model = models.current(&available).model})
+		}
+		started := time.tick_now()
+		err := agent.run(&a, prompt, typed)
+		code := report(&ui, err)
+		if ui.output != .Text {
+			emit_result(&ui, &a, err, code, time.tick_since(started))
+		}
+		return code
 	}
 	interactive := Interactive{agent = &a, ui = &ui, journal = &journal, hub = &hub, library = &library, models = &available, home = home}
 	defer delete(interactive.marks)

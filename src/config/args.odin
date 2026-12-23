@@ -18,6 +18,13 @@ Command :: enum {
 
 LATEST :: "latest"
 
+// What `run` prints on stdout.
+Output :: enum {
+	Text,
+	Json,        // one object at the end
+	Stream_Json, // a line for everything that happens
+}
+
 Args :: struct {
 	command:    Command,
 	prompt:     string,
@@ -31,6 +38,7 @@ Args :: struct {
 	folder:     string, // of `trust remove`; the session of `export`
 	no_mcp:     bool,
 	plain:      bool,
+	output:     Output,
 	plan:       bool,   // start in plan mode
 	resume:     string, // a session id, a name, or LATEST
 	fork:       bool,   // go on in a copy of it
@@ -77,7 +85,7 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 		has_inline := strings.contains(arg, "=")
 
 		switch name {
-		case "--provider", "--model", "--base-url", "--anthropic-base-url", "--context-tokens", "--max-turns", "--effort", "--resume", "--allow", "--deny":
+		case "--provider", "--model", "--base-url", "--anthropic-base-url", "--context-tokens", "--max-turns", "--effort", "--resume", "--allow", "--deny", "--output":
 			value := inline_value
 			if !has_inline {
 				i += 1
@@ -96,6 +104,13 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 			case "--max-turns":          args.flags.max_turns = value
 			case "--effort":             args.flags.effort = value
 			case "--resume":             args.resume = value
+			case "--output":
+				switch value {
+				case "text":        args.output = .Text
+				case "json":        args.output = .Json
+				case "stream-json": args.output = .Stream_Json
+				case:               return {}, "--output is text, json or stream-json"
+				}
 			case "--allow":              append(&allow, value)
 			case "--deny":               append(&deny, value)
 			case "--anthropic-base-url": args.flags.anthropic_base_url = value
@@ -138,6 +153,9 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 
 	if args.command == .Run && strings.trim_space(args.prompt) == "" {
 		return {}, "run needs a prompt"
+	}
+	if args.output != .Text && args.command != .Run {
+		return {}, "--output is for 'openvoid run'"
 	}
 	if args.fork && args.resume == "" {
 		return {}, "--fork needs --continue or --resume"

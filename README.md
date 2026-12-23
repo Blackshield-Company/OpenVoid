@@ -39,7 +39,9 @@ openvoid --continue                   # goes on with the latest session here
 | `--accept-edits` | change files without asking, but ask before commands |
 | `--allow <rule>`, `--deny <rule>` | [rules](docs/permissions.md) for this session, such as `run_command:git log*` |
 | `-c`, `--continue` | go on with the latest session in this folder |
-| `--resume <id>` | go on with another one; `openvoid sessions` lists them |
+| `--resume <id>` | go on with another one, by id or name; `openvoid sessions` lists them |
+| `--fork` | with one of these: go on in a copy of the session |
+| `--output <format>` | what `run` prints: `text`, `json` or `stream-json`, see [scripts](docs/scripts.md) |
 | `--plan` | start in plan mode: change nothing, run nothing |
 | `--effort <level>` | how hard the model works: `low`, `medium`, `high`, `xhigh` or `max` |
 | `--max-turns <n>` | model turns per prompt, 100 by default |

@@ -9,6 +9,7 @@ import "core:sys/posix"
 
 import "agent"
 import "banner"
+import "config"
 import "interrupt"
 import "models"
 import "permissions"
@@ -23,6 +24,7 @@ UI :: struct {
 	mid_line: bool, // streamed text has not ended its line yet
 	thinking: bool, // the open line is reasoning on stderr
 	strip:    textutil.Strip_State, // of the streamed text
+	output:   config.Output,
 	tally:    [dynamic]Tally,
 	models:   ^models.Models, // for `tally`
 	screen:   ^Screen, // set while the full-screen interface runs: everything goes there
@@ -79,6 +81,14 @@ ui_text :: proc(data: rawptr, kind: provider.Text_Kind, text: string) {
 		screen_push(ui.screen, {kind = .Stream, block = .Thought if kind == .Reasoning else .Answer, text = text})
 		return
 	}
+	switch ui.output {
+	case .Text:
+	case .Json:
+		return
+	case .Stream_Json:
+		emit({type = "thought" if kind == .Reasoning else "text", text = text})
+		return
+	}
 	thinking := kind == .Reasoning
 	if thinking && !ui.color {
 		return
@@ -106,6 +116,10 @@ ui_tool_call :: proc(data: rawptr, call: provider.Tool_Call) {
 		screen_push(ui.screen, {kind = .Tool, text = call.name, more = call.arguments})
 		return
 	}
+	if ui.output == .Stream_Json {
+		emit({type = "tool_call", id = call.id, name = call.name, arguments = call.arguments})
+		return
+	}
 	ui_end_line(ui)
 	ui_dim(ui, fmt.tprintf("[%s] %s\n", one_line(call.name), one_line(call.arguments)))
 }
@@ -114,6 +128,10 @@ ui_tool_result :: proc(data: rawptr, result: tools.Result) {
 	ui := (^UI)(data)
 	if ui.screen != nil {
 		screen_push(ui.screen, {kind = .Result, text = result.output, failed = result.failed})
+		return
+	}
+	if ui.output == .Stream_Json {
+		emit({type = "tool_result", text = result.output, failed = result.failed})
 		return
 	}
 	if result.failed {
@@ -130,6 +148,10 @@ ui_usage :: proc(data: rawptr, usage: provider.Usage) {
 	ui_count(ui, usage)
 	if ui.screen != nil {
 		screen_status(ui.screen)
+		return
+	}
+	if ui.output == .Stream_Json {
+		emit_usage(usage)
 		return
 	}
 	ui_end_line(ui)
@@ -165,6 +187,10 @@ ui_notice :: proc(data: rawptr, message: string) {
 		screen_push(ui.screen, {kind = .Text, block = .Info, text = message})
 		return
 	}
+	if ui.output == .Stream_Json {
+		emit({type = "notice", text = message})
+		return
+	}
 	ui_end_line(ui)
 	ui_dim(ui, fmt.tprintf("[%s]\n", textutil.printable_line(message, context.temp_allocator)))
 }
@@ -173,6 +199,10 @@ ui_warning :: proc(data: rawptr, message: string) {
 	ui := (^UI)(data)
 	if ui.screen != nil {
 		screen_push(ui.screen, {kind = .Text, block = .Warning, text = message})
+		return
+	}
+	if ui.output == .Stream_Json {
+		emit({type = "warning", text = message})
 		return
 	}
 	ui_end_line(ui)
