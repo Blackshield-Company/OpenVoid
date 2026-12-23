@@ -273,3 +273,23 @@ agent_asks_a_helper_that_can_only_read :: proc(t: ^testing.T) {
 	testing.expect(t, !os.exists(join(root, "g")), "the helper wrote a file")
 	testing.expect(t, !gate.read_only)
 }
+
+@(test)
+program_gives_the_model_its_thoughts_back :: proc(t: ^testing.T) {
+	home, project := make_project(t)
+	server: Fake_Server
+	server_start(t, &server, {
+		event_stream(
+			`{"choices":[{"delta":{"reasoning_content":"first "}}]}`,
+			`{"choices":[{"delta":{"reasoning_content":"thought"}}]}`,
+			`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"list_dir","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}`, "[DONE]"),
+		event_stream(OK_REPLY, "[DONE]"),
+	})
+	code, stdout, stderr := run_program(t, home, project, {}, {"--base-url", fmt.tprintf("%s/v1", server.url), "--trust", "run", "go"})
+	requests := server_stop(&server)
+	testing.expect(t, code == 0 && !strings.contains(stdout, "thought"), stderr)
+	if testing.expect_value(t, len(requests), 2) {
+		testing.expect(t, !strings.contains(requests[0], "reasoning_content"))
+		testing.expect_value(t, strings.count(requests[1], `"reasoning_content":"first thought"`), 1)
+	}
+}

@@ -117,6 +117,7 @@ clone_message :: proc(message: provider.Message, allocator: runtime.Allocator) -
 	result.content = strings.clone(message.content, allocator)
 	result.tool_call_id = strings.clone(message.tool_call_id, allocator)
 	result.native = strings.clone(message.native, allocator)
+	result.reasoning = strings.clone(message.reasoning, allocator)
 	result.tool_calls = make([]provider.Tool_Call, len(message.tool_calls), allocator)
 	for call, i in message.tool_calls {
 		result.tool_calls[i] = {strings.clone(call.id, allocator), strings.clone(call.name, allocator), strings.clone(call.arguments, allocator)}

@@ -12,6 +12,7 @@ MAX_TOOL_CALLS :: 64
 // Builds one assistant message from streamed chat completion chunks.
 Assembler :: struct {
 	content:       strings.Builder,
+	reasoning:     strings.Builder,
 	calls:         [dynamic]Partial_Call,
 	usage:         Usage,
 	done:          bool,            // saw [DONE]
@@ -31,6 +32,7 @@ Partial_Call :: struct {
 assembler_init :: proc(a: ^Assembler, sink: Sink, allocator := context.allocator) {
 	a^ = {
 		content   = strings.builder_make(allocator),
+		reasoning = strings.builder_make(allocator),
 		calls     = make([dynamic]Partial_Call, allocator),
 		problem   = strings.builder_make(allocator),
 		sink      = sink,
@@ -40,6 +42,7 @@ assembler_init :: proc(a: ^Assembler, sink: Sink, allocator := context.allocator
 
 assembler_destroy :: proc(a: ^Assembler) {
 	strings.builder_destroy(&a.content)
+	strings.builder_destroy(&a.reasoning)
 	strings.builder_destroy(&a.problem)
 	for &call in a.calls {
 		strings.builder_destroy(&call.id)
@@ -95,6 +98,7 @@ assembler_apply :: proc(a: ^Assembler, data: string) -> bool {
 	delta, _ := choice["delta"].(json.Object)
 
 	if text, has_text := textutil.string_field(delta, "reasoning_content"); has_text && text != "" {
+		strings.write_string(&a.reasoning, text)
 		emit(a, .Reasoning, text)
 	}
 	if text, has_text := textutil.string_field(delta, "content"); has_text && text != "" {
@@ -136,6 +140,9 @@ assembler_finish :: proc(a: ^Assembler, allocator := context.allocator) -> (mess
 	message.role = .Assistant
 	message.usage = a.usage
 	message.content = strings.clone(strings.to_string(a.content), allocator)
+	if strings.builder_len(a.reasoning) > 0 {
+		message.reasoning = strings.to_valid_utf8(strings.to_string(a.reasoning), "\ufffd", allocator)
+	}
 	if len(a.calls) > 0 {
 		message.tool_calls = make([]Tool_Call, len(a.calls), allocator)
 	}

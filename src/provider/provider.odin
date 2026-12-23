@@ -24,6 +24,9 @@ Message :: struct {
 	// Assistant only: the reply in the provider's own format, for providers
 	// that must get it back unchanged. Opaque to everyone else.
 	native:       string,
+	// Assistant only: what the model thought, if an OpenAI-compatible server
+	// tells. Goes back to it, or the model thinks it all again in every turn.
+	reasoning:    string,
 }
 
 // Tokens of one model turn. All zero if the server did not report them.

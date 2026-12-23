@@ -109,6 +109,7 @@ Wire_Message :: struct {
 	content:      string,
 	tool_calls:   []Wire_Tool_Call `json:"tool_calls,omitempty"`,
 	tool_call_id: string `json:"tool_call_id,omitempty"`,
+	reasoning:    string `json:"reasoning_content,omitempty"`, // only to servers that sent it
 }
 
 @(private)
@@ -150,7 +151,7 @@ encode_request :: proc(model: string, request: Request, allocator := context.all
 		for call, j in message.tool_calls {
 			calls[j] = {call.id, "function", {call.name, call.arguments}}
 		}
-		wire.messages[i] = {role_name(message.role), message.content, calls, message.tool_call_id}
+		wire.messages[i] = {role_name(message.role), message.content, calls, message.tool_call_id, message.reasoning}
 	}
 	for tool, i in request.tools {
 		parameters := textutil.parse_object(tool.parameters, context.temp_allocator) or_return
