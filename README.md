@@ -41,6 +41,7 @@ openvoid --continue                   # goes on with the latest session here
 | `-c`, `--continue` | go on with the latest session in this folder |
 | `--resume <id>` | go on with another one; `openvoid sessions` lists them |
 | `--plan` | start in plan mode: change nothing, run nothing |
+| `--effort <level>` | how hard the model works: `low`, `medium`, `high`, `xhigh` or `max` |
 | `--max-turns <n>` | model turns per prompt, 100 by default |
 | `--context-tokens <n>` | size of the model's context |
 | `--plain` | line by line instead of full screen |
@@ -82,6 +83,8 @@ only Ctrl-C and a `\` at the end of a line work.
 | `/plan` | switch plan mode on or off |
 | `/edits` | change files without asking, on or off |
 | `/undo` | restore the files that the last prompt changed; not what commands did |
+| `/model`, `/model <name>` | list the [models](docs/models.md), or take another one |
+| `/effort <level>` | the same as `--effort`; `default` leaves it to the model |
 | `/compact` | replace the conversation with a summary |
 | `/clear` | start a new conversation |
 | `/skills`, `/mcp` | list skills and your own commands, or MCP servers and their tools |
@@ -240,7 +243,7 @@ Missing or limited:
 
 - The Anthropic provider is tested against a local fake server only, not yet
   against the real API.
-- Claude's effort and thinking settings are the model's defaults. A reply is
+- Claude's thinking is not shown. A reply is
   limited to 64,000 tokens; a longer one ends in an error.
 - Tool calls run one after another. MCP servers must be local programs.
 - The full-screen interface does not color source code, and prompts from earlier

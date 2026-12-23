@@ -5,6 +5,7 @@ import "core:encoding/json"
 import "core:fmt"
 import "core:math"
 import "core:os"
+import "core:slice"
 import "core:strconv"
 import "core:strings"
 
@@ -18,6 +19,8 @@ DEFAULT_MODEL    :: "local-model"
 DEFAULT_CONTEXT_TOKENS           :: 128_000
 DEFAULT_ANTHROPIC_CONTEXT_TOKENS :: 200_000
 DEFAULT_MAX_TURNS                :: 100
+// A model that thinks longer than this is nearly always lost.
+DEFAULT_MAX_THINKING             :: 24_000
 
 DEFAULT_ANTHROPIC_BASE_URL :: "https://api.anthropic.com"
 DEFAULT_ANTHROPIC_MODEL    :: "claude-opus-5-6"
@@ -32,6 +35,7 @@ ENV_ANTHROPIC_API_KEY  :: "ANTHROPIC_API_KEY"
 
 ENV_CONTEXT_TOKENS     :: "OPENVOID_CONTEXT_TOKENS"
 ENV_MAX_TURNS          :: "OPENVOID_MAX_TURNS"
+ENV_EFFORT             :: "OPENVOID_EFFORT"
 
 Provider_Kind :: enum {
 	OpenAI, // any OpenAI-compatible server
@@ -46,12 +50,24 @@ Endpoint :: struct {
 }
 
 // Holds secrets: never print or log this struct.
-Config :: struct {
+Choice :: struct {
+	name:     string, // in "models" of the settings, or ""
 	provider: Provider_Kind,
 	// Settings of the chosen provider only. The two providers have separate
 	// settings, so that neither key can end up at the other's URL.
 	using endpoint: Endpoint,
 	context_tokens: int,
+	effort:         string, // one of EFFORTS, or "" for the default of the server
+}
+
+EFFORTS :: "low, medium, high, xhigh or max"
+
+// Holds secrets: never print or log this struct.
+Config :: struct {
+	using choice:   Choice,
+	models:         []Choice, // others to switch to, sorted by name
+	fallback:       []string, // names in `models`, tried in this order
+	max_thinking:   int,      // tokens before the model must act; 0: any
 	max_turns:      int,
 	// Every known key, also those not in use, for redaction.
 	secrets: []string,
@@ -68,6 +84,8 @@ Overrides :: struct {
 	anthropic_api_key:  string, // environment only
 	context_tokens:     string,
 	max_turns:          string,
+	effort:             string,
+	max_thinking:       string,
 }
 
 // Reads the environment variables.
@@ -82,6 +100,7 @@ from_environment :: proc(allocator := context.allocator) -> Overrides {
 		anthropic_api_key  = os.get_env(ENV_ANTHROPIC_API_KEY, allocator),
 		context_tokens     = os.get_env(ENV_CONTEXT_TOKENS, allocator),
 		max_turns          = os.get_env(ENV_MAX_TURNS, allocator),
+		effort             = os.get_env(ENV_EFFORT, allocator),
 	}
 }
 
@@ -96,7 +115,8 @@ from_environment :: proc(allocator := context.allocator) -> Overrides {
 load :: proc(home: string, environment, flags: Overrides, allocator := context.allocator) -> (cfg: Config, problem: string) {
 	path := fmt.aprintf("%s/.config/openvoid/config.json", home, allocator = allocator)
 	file: Overrides
-	file, problem = load_file(path, allocator)
+	more: More
+	file, more, problem = load_file(path, allocator)
 	if problem != "" {
 		return
 	}
@@ -125,6 +145,7 @@ load :: proc(home: string, environment, flags: Overrides, allocator := context.a
 		}
 	}
 	cfg.secrets = secrets[:]
+	choices := make([dynamic]Choice, allocator)
 
 	// The key in the file belongs to the server in the file. When a variable
 	// or an option names another server, that one must not get it.
@@ -153,27 +174,138 @@ load :: proc(home: string, environment, flags: Overrides, allocator := context.a
 			}
 			cfg.api_key = stored_key
 		}
-		if cfg.api_key == "" {
-			return cfg, "no Anthropic API key; run 'openvoid auth login anthropic' or set " + ENV_ANTHROPIC_API_KEY
-		}
 
 	case:
 		return cfg, fmt.aprintf("unknown provider %q; use openai or anthropic", merged.provider, allocator = allocator)
 	}
 
-	if flag_model != "" {
-		cfg.model = flag_model
-	}
 	cfg.context_tokens = DEFAULT_ANTHROPIC_CONTEXT_TOKENS if cfg.provider == .Anthropic else DEFAULT_CONTEXT_TOKENS
 	cfg.max_turns = DEFAULT_MAX_TURNS
+	cfg.max_thinking = DEFAULT_MAX_THINKING
 	if !read_number(merged.context_tokens, 4_000, 100_000_000, &cfg.context_tokens) {
 		return cfg, "context_tokens must be a whole number of at least 4000"
 	}
 	if !read_number(merged.max_turns, 1, 1_000_000, &cfg.max_turns) {
 		return cfg, "max_turns must be a whole number of at least 1"
 	}
-	problem = normalize(&cfg)
+	if !read_number(merged.max_thinking, 0, 100_000_000, &cfg.max_thinking) {
+		return cfg, "max_thinking_tokens must be a whole number; 0 means no limit"
+	}
+	cfg.effort = merged.effort
+
+	// The others. Each key goes to its own server only.
+	for name, object in more.models {
+		choice := Choice{name = name, context_tokens = cfg.context_tokens}
+		if problem = read_choice(object, &choice); problem != "" {
+			return cfg, fmt.aprintf("%s: model %q: %s", path, name, problem, allocator = allocator)
+		}
+		if choice.api_key != "" {
+			append(&secrets, choice.api_key)
+		}
+		switch choice.provider {
+		case .OpenAI:
+			if choice.base_url == "" {
+				choice.base_url = file_url
+			}
+			if choice.api_key == "" && same_url(choice.base_url, file_url) {
+				choice.api_key = strings.trim_space(file.api_key)
+			}
+		case .Anthropic:
+			if choice.api_key != "" {
+				return cfg, fmt.aprintf("%s: model %q: an Anthropic key is stored with 'openvoid auth login anthropic', not here", path, name, allocator = allocator)
+			}
+			if choice.base_url == "" {
+				choice.base_url = merged.anthropic_base_url
+			}
+			choice.api_key = anthropic_key if anthropic_key != "" else stored_key
+		}
+		if problem = normalize(&choice); problem != "" {
+			return cfg, fmt.aprintf("%s: model %q: %s", path, name, problem, allocator = allocator)
+		}
+		append(&choices, choice)
+	}
+	slice.sort_by(choices[:], proc(a, b: Choice) -> bool { return a.name < b.name })
+	cfg.models, cfg.fallback, cfg.secrets = choices[:], more.fallback, secrets[:]
+	for name in cfg.fallback {
+		if _, known := more.models[name]; !known {
+			return cfg, fmt.aprintf("%s: the fallback %q is not in \"models\"", path, name, allocator = allocator)
+		}
+	}
+
+	if flag_model != "" {
+		cfg.model = flag_model
+		if flags.provider == "" && flags.base_url == "" && flags.anthropic_base_url == "" {
+			for choice in cfg.models {
+				if choice.name == flag_model {
+					cfg.choice = choice
+				}
+			}
+		}
+	}
+	if flags.effort != "" {
+		cfg.effort = flags.effort
+	}
+	if problem = normalize(&cfg.choice); problem == "" {
+		problem = choice_problem(cfg.choice)
+	}
 	return
+}
+
+// Why this model cannot be used, or "".
+choice_problem :: proc(choice: Choice) -> string {
+	if choice.effort != "" && !is_effort(choice.effort) {
+		return "the effort is " + EFFORTS
+	}
+	if choice.provider == .Anthropic && choice.api_key == "" {
+		return "no Anthropic API key; run 'openvoid auth login anthropic' or set " + ENV_ANTHROPIC_API_KEY
+	}
+	return ""
+}
+
+is_effort :: proc(text: string) -> bool {
+	switch text {
+	case "low", "medium", "high", "xhigh", "max":
+		return true
+	}
+	return false
+}
+
+@(private)
+read_choice :: proc(object: json.Object, choice: ^Choice) -> (problem: string) {
+	for key, value in object {
+		if key == "context_tokens" {
+			number, is_number := value.(json.Float)
+			if !is_number || number < 4000 || number > 1e8 || number != math.floor(number) {
+				return "context_tokens must be a whole number of at least 4000"
+			}
+			choice.context_tokens = int(number)
+			continue
+		}
+		text, is_text := value.(json.String)
+		if !is_text {
+			return fmt.tprintf("%q must be a string", key)
+		}
+		switch key {
+		case "provider":
+			switch text {
+			case "openai":    choice.provider = .OpenAI
+			case "anthropic": choice.provider = .Anthropic
+			case:             return "the provider is openai or anthropic"
+			}
+		case "base_url": choice.base_url = text
+		case "model":    choice.model = text
+		case "api_key":  choice.api_key = strings.trim_space(text)
+		case "effort":   choice.effort = text
+		case:            return fmt.tprintf("unknown setting %q", key)
+		}
+	}
+	if choice.model == "" {
+		return "\"model\" is missing"
+	}
+	if choice.effort != "" && !is_effort(choice.effort) {
+		return "the effort is " + EFFORTS
+	}
+	return ""
 }
 
 // Leaves `target` alone if there is no text.
@@ -190,22 +322,56 @@ read_number :: proc(text: string, low, high: int, target: ^int) -> bool {
 	return true
 }
 
+// What only the file can have.
 @(private)
-load_file :: proc(path: string, allocator := context.allocator) -> (settings: Overrides, problem: string) {
+More :: struct {
+	models:   map[string]json.Object,
+	fallback: []string,
+}
+
+@(private)
+load_file :: proc(path: string, allocator := context.allocator) -> (settings: Overrides, more: More, problem: string) {
 	data, err := os.read_entire_file(path, allocator)
 	if err == .Not_Exist {
 		return
 	}
 	if err != nil {
-		return {}, fmt.aprintf("cannot read %s: %s", path, os.error_string(err), allocator = allocator)
+		return {}, {}, fmt.aprintf("cannot read %s: %s", path, os.error_string(err), allocator = allocator)
 	}
 
 	object, ok := textutil.parse_object(string(data), allocator)
 	if !ok {
-		return {}, fmt.aprintf("%s is not a valid JSON object", path, allocator = allocator)
+		return {}, {}, fmt.aprintf("%s is not a valid JSON object", path, allocator = allocator)
 	}
 	for key, value in object {
 		target: ^string
+		if key == "models" {
+			list, is_object := value.(json.Object)
+			more.models = make(map[string]json.Object, 16, allocator)
+			for name, model in list {
+				choice, is_choice := model.(json.Object)
+				is_object &&= is_choice && name != ""
+				more.models[name] = choice
+			}
+			if !is_object {
+				return {}, {}, fmt.aprintf("%s: \"models\" must be an object of objects", path, allocator = allocator)
+			}
+			continue
+		}
+		if key == "fallback" {
+			list, is_list := value.(json.Array)
+			names := make([]string, len(list), allocator)
+			for name, i in list {
+				is_name: bool
+				names[i], is_name = name.(json.String)
+				is_list &&= is_name
+			}
+			if !is_list {
+				return {}, {}, fmt.aprintf("%s: \"fallback\" must be a list of names", path, allocator = allocator)
+			}
+			more.fallback = names
+			continue
+		}
 		switch key {
 		case "provider":           target = &settings.provider
 		case "base_url":           target = &settings.base_url
@@ -215,15 +381,17 @@ load_file :: proc(path: string, allocator := context.allocator) -> (settings: Ov
 		case "anthropic_model":    target = &settings.anthropic_model
 		case "context_tokens":     target = &settings.context_tokens
 		case "max_turns":          target = &settings.max_turns
+		case "effort":             target = &settings.effort
+		case "max_thinking_tokens": target = &settings.max_thinking
 		case:
-			return {}, fmt.aprintf("%s: unknown setting %q", path, key, allocator = allocator)
+			return {}, {}, fmt.aprintf("%s: unknown setting %q", path, key, allocator = allocator)
 		}
 		text, is_string := value.(json.String)
-		if number, is_number := value.(json.Float); is_number && (key == "context_tokens" || key == "max_turns") {
+		if number, is_number := value.(json.Float); is_number && (key == "context_tokens" || key == "max_turns" || key == "max_thinking_tokens") {
 			text, is_string = fmt.aprintf("%.0f" if number == math.floor(number) else "%f", number, allocator = allocator), true
 		}
 		if !is_string {
-			return {}, fmt.aprintf("%s: %q must be a string", path, key, allocator = allocator)
+			return {}, {}, fmt.aprintf("%s: %q must be a string", path, key, allocator = allocator)
 		}
 		target^ = text
 	}
@@ -246,6 +414,8 @@ apply :: proc(settings: ^Overrides, layer: Overrides) {
 	set(&settings.anthropic_api_key, layer.anthropic_api_key)
 	set(&settings.context_tokens, layer.context_tokens)
 	set(&settings.max_turns, layer.max_turns)
+	set(&settings.effort, layer.effort)
+	set(&settings.max_thinking, layer.max_thinking)
 }
 
 @(private)
@@ -254,7 +424,7 @@ same_url :: proc(a, b: string) -> bool {
 }
 
 @(private)
-normalize :: proc(cfg: ^Config) -> (problem: string) {
+normalize :: proc(cfg: ^Choice) -> (problem: string) {
 	cfg.base_url = strings.trim_right(strings.trim_space(cfg.base_url), "/")
 
 	if !strings.has_prefix(cfg.base_url, "http://") && !strings.has_prefix(cfg.base_url, "https://") {

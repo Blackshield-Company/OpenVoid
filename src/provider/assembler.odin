@@ -18,6 +18,8 @@ Assembler :: struct {
 	done:          bool,            // saw [DONE]
 	finished:      bool,            // saw a finish_reason
 	problem:       strings.Builder, // set when the stream reported or caused an error
+	max_thinking:  int,             // see `Request`
+	cut_off:       bool,
 	sink:          Sink,
 	allocator:     runtime.Allocator,
 }
@@ -100,6 +102,10 @@ assembler_apply :: proc(a: ^Assembler, data: string) -> bool {
 	if text, has_text := textutil.string_field(delta, "reasoning_content"); has_text && text != "" {
 		strings.write_string(&a.reasoning, text)
 		emit(a, .Reasoning, text)
+		if a.max_thinking > 0 && strings.builder_len(a.reasoning) > a.max_thinking && strings.builder_len(a.content) == 0 && len(a.calls) == 0 {
+			a.cut_off = true
+			return false
+		}
 	}
 	if text, has_text := textutil.string_field(delta, "content"); has_text && text != "" {
 		strings.write_string(&a.content, text)
@@ -133,12 +139,13 @@ assembler_finish :: proc(a: ^Assembler, allocator := context.allocator) -> (mess
 	if strings.builder_len(a.problem) > 0 {
 		return {}, {.Failed, strings.clone(strings.to_string(a.problem), allocator)}
 	}
-	if !a.done && !a.finished {
+	if !a.done && !a.finished && !a.cut_off {
 		return {}, {.Failed, strings.clone("the stream ended before the reply was complete", allocator)}
 	}
 
 	message.role = .Assistant
 	message.usage = a.usage
+	message.cut_off = a.cut_off
 	message.content = strings.clone(strings.to_string(a.content), allocator)
 	if strings.builder_len(a.reasoning) > 0 {
 		message.reasoning = strings.to_valid_utf8(strings.to_string(a.reasoning), "\ufffd", allocator)

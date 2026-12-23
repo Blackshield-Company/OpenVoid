@@ -22,6 +22,10 @@ DEFAULT_MAX_TURNS :: 100
 MAX_REPEATS :: 3
 // So often the hooks for `finish` may send the model back to work per prompt.
 MAX_COMPLAINTS :: 3
+// So often per prompt a model that thinks without end is asked to act.
+MAX_NUDGES :: 3
+@(private)
+BYTES_PER_TOKEN :: 4
 
 // Tells the user interface what happens. All procedures get `data`.
 Observer :: struct {
@@ -42,6 +46,7 @@ Options :: struct {
 	secrets:   []string, // redacted from tool results; not owned
 	max_turns: int,      // 0: DEFAULT_MAX_TURNS
 	context_tokens: int, // size of the model's context; 0: DEFAULT_CONTEXT_TOKENS
+	max_thinking:   int, // tokens of reasoning before the model must act; 0: any
 	external:       []tools.External, // must outlive the agent
 	hooks:          []hooks.Hook, // must outlive the agent
 	instructions:   string, // added to the system prompt, see `load_instructions`
@@ -60,6 +65,7 @@ Agent :: struct {
 	counted_tokens: int,
 	last_call:      string, // name and arguments
 	repeats:        int,
+	nudges:         int, // how often this prompt was cut off while it was thinking
 	worked:         bool,   // this prompt used a tool that can do more than read
 	news:           string, // goes in front of the next prompt
 }
@@ -129,7 +135,7 @@ tell :: proc(a: ^Agent, news: string) {
 
 // Handles one user prompt. The error message lives as long as the agent.
 run :: proc(a: ^Agent, prompt: string) -> provider.Error {
-	a.last_call, a.repeats, a.worked = "", 0, false
+	a.last_call, a.repeats, a.nudges, a.worked = "", 0, 0, false
 	if err := make_room(a); err.kind != .None {
 		return err
 	}
@@ -217,11 +223,14 @@ step :: proc(a: ^Agent) -> (done: bool, err: provider.Error) {
 
 	sink := provider.Sink{a.observer.data, a.observer.text, a.observer.warning}
 	message: provider.Message
-	message, err = a.model.complete(a.model.data, {a.history[:], a.specs}, sink, allocator)
+	message, err = a.model.complete(a.model.data, {a.history[:], a.specs, a.max_thinking * BYTES_PER_TOKEN}, sink, allocator)
 	if err.kind != .None {
 		return
 	}
 	report_usage(a, message)
+	if message.cut_off {
+		return false, stop_thinking(a, message.reasoning)
+	}
 
 	// Malformed arguments are reported to the model below, but servers reject
 	// a history that contains them.
@@ -273,6 +282,26 @@ step :: proc(a: ^Agent) -> (done: bool, err: provider.Error) {
 		return false, {.Interrupted, "interrupted"}
 	}
 	return
+}
+
+// Asks a model that got lost in thought to act. It gets the end of its thoughts
+// back; all of them would fill the context.
+@(private)
+stop_thinking :: proc(a: ^Agent, thoughts: string) -> provider.Error {
+	KEEP :: 4000
+	a.nudges += 1
+	if a.nudges > MAX_NUDGES {
+		return {.Failed, "the model only thinks and does not act; try another model or effort, or raise max_thinking_tokens"}
+	}
+	if a.observer.notice != nil {
+		a.observer.notice(a.observer.data, "the model thinks for very long; asking it to act")
+	}
+	end := strings.to_valid_utf8(thoughts[max(len(thoughts) - KEEP, 0):], "", context.temp_allocator)
+	add(a, {role = .User, content = valid_text(a, fmt.tprintf(
+		"(You thought for very long and were stopped. Your thoughts ended with:\n\n%s\n\nDecide now, and take the next step with a tool call or answer. " +
+		"Work out details in code and test them instead of in your head.)", end,
+	))})
+	return {}
 }
 
 // Adds a message to the history and the transcript.

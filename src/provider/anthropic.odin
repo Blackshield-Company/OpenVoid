@@ -18,17 +18,19 @@ Anthropic :: struct {
 	url:       string,
 	model:     string,
 	api_key:   string,
+	effort:    string, // "" leaves it to the model
 	backoff:   time.Duration,
 	allocator: runtime.Allocator,
 }
 
 // `base_url` comes without /v1. `backoff` is the wait before the first retry.
-anthropic_make :: proc(base_url, model, api_key: string, backoff := FIRST_BACKOFF, allocator := context.allocator) -> Provider {
+anthropic_make :: proc(base_url, model, api_key: string, effort := "", backoff := FIRST_BACKOFF, allocator := context.allocator) -> Provider {
 	p := new(Anthropic, allocator)
 	p^ = {
 		url       = strings.concatenate({base_url, "/v1/messages"}, allocator),
 		model     = strings.clone(model, allocator),
 		api_key   = strings.clone(api_key, allocator),
+		effort    = strings.clone(effort, allocator),
 		backoff   = backoff,
 		allocator = allocator,
 	}
@@ -41,6 +43,7 @@ anthropic_destroy :: proc(data: rawptr) {
 	delete(p.url, p.allocator)
 	delete(p.model, p.allocator)
 	delete(p.api_key, p.allocator)
+	delete(p.effort, p.allocator)
 	free(p, p.allocator)
 }
 
@@ -48,7 +51,7 @@ anthropic_destroy :: proc(data: rawptr) {
 anthropic_complete :: proc(data: rawptr, request: Request, sink: Sink, allocator := context.allocator) -> (message: Message, err: Error) {
 	p := (^Anthropic)(data)
 
-	body, encoded := anthropic_encode(p.model, request, context.temp_allocator)
+	body, encoded := anthropic_encode(p.model, request, context.temp_allocator, p.effort)
 	if !encoded {
 		return {}, {.Failed, strings.clone("cannot encode the request", allocator)}
 	}
@@ -91,7 +94,7 @@ anthropic_attempt :: proc(p: ^Anthropic, body: []byte, sink: Sink, allocator: ru
 //
 // Cache breakpoints: one after the tools, one after the system prompt, and the
 // top-level one, which the server puts on the last block of the conversation.
-anthropic_encode :: proc(model: string, request: Request, allocator := context.allocator) -> (body: []byte, ok: bool) {
+anthropic_encode :: proc(model: string, request: Request, allocator := context.allocator, effort := "") -> (body: []byte, ok: bool) {
 	CACHE :: `"cache_control":{"type":"ephemeral"}`
 
 	b := strings.builder_make(allocator)
@@ -103,6 +106,11 @@ anthropic_encode :: proc(model: string, request: Request, allocator := context.a
 	write_json_string(&b, model)
 	fmt.sbprintf(&b, `,"max_tokens":%d,"stream":true,`, ANTHROPIC_MAX_TOKENS)
 	strings.write_string(&b, CACHE)
+	if effort != "" {
+		strings.write_string(&b, `,"output_config":{"effort":`)
+		write_json_string(&b, effort)
+		strings.write_byte(&b, '}')
+	}
 
 	if len(request.tools) > 0 {
 		strings.write_string(&b, `,"tools":[`)

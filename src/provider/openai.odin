@@ -14,16 +14,19 @@ OpenAI :: struct {
 	url:       string,
 	model:     string,
 	api_key:   string,
+	effort:    string, // "" leaves it to the server
 	backoff:   time.Duration,
+	max_thinking: int, // of the request that is running
 	allocator: runtime.Allocator,
 }
 
-openai_make :: proc(base_url, model, api_key: string, backoff := FIRST_BACKOFF, allocator := context.allocator) -> Provider {
+openai_make :: proc(base_url, model, api_key: string, effort := "", backoff := FIRST_BACKOFF, allocator := context.allocator) -> Provider {
 	o := new(OpenAI, allocator)
 	o^ = {
 		url       = strings.concatenate({base_url, "/chat/completions"}, allocator),
 		model     = strings.clone(model, allocator),
 		api_key   = strings.clone(api_key, allocator),
+		effort    = strings.clone(effort, allocator),
 		backoff   = backoff,
 		allocator = allocator,
 	}
@@ -36,6 +39,7 @@ openai_destroy :: proc(data: rawptr) {
 	delete(o.url, o.allocator)
 	delete(o.model, o.allocator)
 	delete(o.api_key, o.allocator)
+	delete(o.effort, o.allocator)
 	free(o, o.allocator)
 }
 
@@ -43,10 +47,11 @@ openai_destroy :: proc(data: rawptr) {
 openai_complete :: proc(data: rawptr, request: Request, sink: Sink, allocator := context.allocator) -> (message: Message, err: Error) {
 	o := (^OpenAI)(data)
 
-	body, encoded := encode_request(o.model, request, context.temp_allocator)
+	body, encoded := encode_request(o.model, request, context.temp_allocator, o.effort)
 	if !encoded {
 		return {}, {.Failed, strings.clone("cannot encode the request", allocator)}
 	}
+	o.max_thinking = request.max_thinking
 	return with_retries(o, body, sink, o.api_key, o.backoff, allocator, openai_attempt)
 }
 
@@ -59,6 +64,7 @@ openai_attempt :: proc(data: rawptr, body: []byte, sink: Sink, allocator: runtim
 	assembler: Assembler
 	assembler_init(&assembler, sink)
 	defer assembler_destroy(&assembler)
+	assembler.max_thinking = o.max_thinking
 	reply := post(o.url, headers, body, &assembler, proc(user: rawptr, data: string) -> bool {
 		return assembler_apply((^Assembler)(user), data)
 	})
@@ -67,7 +73,7 @@ openai_attempt :: proc(data: rawptr, body: []byte, sink: Sink, allocator: runtim
 		return {}, http_failure(reply)
 	}
 	// An assembler problem also aborts the transfer; its message says more.
-	if reply.problem != "" && strings.builder_len(assembler.problem) == 0 {
+	if reply.problem != "" && strings.builder_len(assembler.problem) == 0 && !assembler.cut_off {
 		return {}, {message = fmt.tprintf("request failed: %s", reply.problem)}
 	}
 	err: Error
@@ -132,17 +138,19 @@ Wire_Request :: struct {
 	stream_options: struct {
 		include_usage: bool,
 	},
+	reasoning_effort: string `json:"reasoning_effort,omitempty"`,
 	messages: []Wire_Message,
 	tools:    []Wire_Tool `json:"tools,omitempty"`,
 }
 
 // All strings must be valid UTF-8: the JSON encoder writes invalid bytes as
 // \xNN, which is not JSON. The agent cleans text before it enters history.
-encode_request :: proc(model: string, request: Request, allocator := context.allocator) -> (body: []byte, ok: bool) {
+encode_request :: proc(model: string, request: Request, allocator := context.allocator, effort := "") -> (body: []byte, ok: bool) {
 	wire := Wire_Request {
 		model    = model,
 		stream   = true,
 		stream_options = {include_usage = true},
+		reasoning_effort = effort,
 		messages = make([]Wire_Message, len(request.messages), context.temp_allocator),
 		tools    = make([]Wire_Tool, len(request.tools), context.temp_allocator),
 	}

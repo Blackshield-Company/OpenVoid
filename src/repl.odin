@@ -5,8 +5,10 @@ import "core:strings"
 import "core:time"
 
 import "agent"
+import "config"
 import "interrupt"
 import "mcp"
+import "models"
 import "permissions"
 import "skills"
 import "textutil"
@@ -17,6 +19,8 @@ REPL_HELP :: `/help     this list
 /plan     plan mode on or off: look and think, but change nothing
 /edits    change files without asking, on or off
 /undo     take back the file edits of the last prompt that made any
+/model    list the models; /model NAME takes another one
+/effort   /effort high: low, medium, high, xhigh, max or default
 /compact  replace the conversation with a summary, to free context
 /clear    forget the conversation
 /status   model, context, workspace and protections
@@ -36,7 +40,7 @@ Interactive :: struct {
 	journal: ^undo.Journal,
 	hub:     ^mcp.Hub,
 	library: ^skills.Library,
-	model:   string,
+	models:  ^models.Models,
 }
 
 Line_Action :: enum {
@@ -50,7 +54,7 @@ repl :: proc(s: ^Interactive) -> int {
 	ui, a := s.ui, s.agent
 	ui_banner(ui)
 	if ui.can_ask {
-		fmt.eprintfln("OpenVoid %s, model %s, workspace %s\n/help lists the commands, /exit quits.", VERSION, s.model, textutil.printable_line(a.gate.root, context.temp_allocator))
+		fmt.eprintfln("OpenVoid %s, model %s, workspace %s\n/help lists the commands, /exit quits.", VERSION, models.label(models.current(s.models)), textutil.printable_line(a.gate.root, context.temp_allocator))
 	}
 	for {
 		free_all(context.temp_allocator)
@@ -91,6 +95,17 @@ run_line :: proc(s: ^Interactive, line: string) -> (action: Line_Action, said, p
 	if len(line) > 1 && line[0] == '!' {
 		return .Done, run_own_command(s, strings.trim_space(line[1:])), ""
 	}
+	command, _, argument := strings.partition(line, " ")
+	argument = strings.trim_space(argument)
+	switch command {
+	case "/model":
+		switch_model(&b, s, argument)
+		return .Done, strings.trim_right(strings.to_string(b), "\n"), ""
+	case "/effort":
+		problem := models.set_effort(s.models, "" if argument == "default" else argument) if argument != "" else ""
+		effort := models.current(s.models).effort
+		return .Done, problem if problem != "" else fmt.tprintf("Effort: %s", effort if effort != "" else "default of the model"), ""
+	}
 	switch line {
 	case "/exit", "/quit":
 		return .Exit, "", ""
@@ -125,7 +140,7 @@ run_line :: proc(s: ^Interactive, line: string) -> (action: Line_Action, said, p
 			fmt.sbprintf(&b, "Context: about %d tokens before, %d now.", before, agent.context_used(a))
 		}
 	case "/status":
-		show_status(&b, a, s.model)
+		show_status(&b, a, models.current(s.models))
 	case:
 		expanded, is_skill := skills.expand(s.library, line, context.temp_allocator)
 		if is_skill {
@@ -150,6 +165,27 @@ run_own_command :: proc(s: ^Interactive, command: string) -> string {
 	agent.tell(s.agent, fmt.tprintf("(The user ran this command: %s\n%s)", command, output))
 	state: textutil.Strip_State
 	return textutil.strip_controls(&state, output, context.temp_allocator)
+}
+
+@(private = "file")
+switch_model :: proc(out: ^strings.Builder, s: ^Interactive, name: string) {
+	if name != "" {
+		if problem := models.select(s.models, name); problem != "" {
+			strings.write_string(out, problem)
+			return
+		}
+	}
+	now := models.current(s.models)
+	fmt.sbprintfln(out, "Model: %s at %s", now.model, now.base_url)
+	if name != "" {
+		return
+	}
+	for &choice in s.models.choices {
+		if choice.name != "" {
+			fmt.sbprintfln(out, "/model %s  %s at %s", choice.name, choice.model, choice.base_url)
+		}
+	}
+	strings.write_string(out, "Any other name is a model of the same server. \"models\" in ~/.config/openvoid/config.json adds more.")
 }
 
 // One prompt, which may go over several lines.
@@ -225,10 +261,11 @@ show_servers :: proc(out: ^strings.Builder, hub: ^mcp.Hub) {
 }
 
 @(private = "file")
-show_status :: proc(out: ^strings.Builder, a: ^agent.Agent, model: string) {
+show_status :: proc(out: ^strings.Builder, a: ^agent.Agent, model: ^config.Choice) {
 	used := agent.context_used(a)
-	fmt.sbprintfln(out, "Model:     %s", model)
-	fmt.sbprintfln(out, "Context:   about %d of %d tokens (%d%%), shortened at %d%%", used, a.context_tokens, used * 100 / a.context_tokens, agent.COMPACT_PERCENT)
+	fmt.sbprintfln(out, "Model:     %s at %s%s", model.model, model.base_url, fmt.tprintf(", effort %s", model.effort) if model.effort != "" else "")
+	limit := agent.context_limit(a)
+	fmt.sbprintfln(out, "Context:   about %d of %d tokens (%d%%), shortened at %d%%", used, limit, used * 100 / limit, agent.COMPACT_PERCENT)
 	fmt.sbprintfln(out, "Workspace: %s", textutil.printable_line(a.gate.root, context.temp_allocator))
 	commands: string
 	switch a.gate.isolation {

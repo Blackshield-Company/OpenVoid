@@ -84,7 +84,7 @@ USER_GO := provider.Request{messages = {{role = .User, content = "go"}}}
 ask_claude :: proc(t: ^testing.T, replies: []string, shown: ^Shown = nil, piece := 0) -> (message: provider.Message, err: provider.Error, requests: []string) {
 	server: Fake_Server
 	server_start(t, &server, replies, piece)
-	p := provider.anthropic_make(server.url, "claude-test", FAKE_KEY, time.Millisecond)
+	p := provider.anthropic_make(server.url, "claude-test", FAKE_KEY, backoff = time.Millisecond)
 	defer p.destroy(p.data)
 	sink := shown_sink(shown) if shown != nil else provider.Sink{}
 	message, err = p.complete(p.data, USER_GO, sink, context.temp_allocator)

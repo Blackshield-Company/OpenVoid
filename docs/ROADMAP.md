@@ -22,7 +22,7 @@ OpenClaw and Hermes Agent. In this order:
 2. Permission rules: allow, ask and deny by tool and pattern; "always" as an
    answer; a mode that accepts edits but asks for commands. Done.
 3. Models: `/model`, named models in the settings, fallback when a server fails,
-   effort, and a limit for replies that think without end.
+   effort, and a limit for replies that think without end. Done.
 4. Tools: a task list the user can see, questions with choices, reading web pages.
 5. Sessions: `/resume` with a list, names, forks, going back to an earlier prompt,
    export, `/usage`.

@@ -180,7 +180,7 @@ openai_retries_and_counts_tokens :: proc(t: ^testing.T) {
 		event_stream(`{"choices":[{"delta":{"content":"hi"},"finish_reason":"stop"}]}`, `{"choices":[],"usage":{"prompt_tokens":70,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":60}}}`, "[DONE]"),
 		error_reply(400, "bad"),
 	})
-	p := provider.openai_make(server.url, "m", "", time.Millisecond)
+	p := provider.openai_make(server.url, "m", "", backoff = time.Millisecond)
 	defer p.destroy(p.data)
 	message, err := p.complete(p.data, USER_GO, {}, context.temp_allocator)
 	testing.expect(t, err.kind == .None && message.content == "hi", err.message)

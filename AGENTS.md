@@ -18,6 +18,7 @@
 - `src/credentials`: the stored Anthropic key and the hidden prompt for it
 - `src/provider`: chat types, the `Provider` interface, HTTP, SSE, and the
   OpenAI and Anthropic clients
+- `src/models`: which model answers, switching, and falling back to another
 - `src/agent`: the loop between model and tools, summaries, project
   instructions, and the read-only helper
 - `src/tools`: built-in tools
@@ -55,6 +56,8 @@
 - Never print or log a `Config` or an API key. Text that may contain a key goes
   through `textutil.redact` with all known keys, not only the one in use.
 - The Anthropic key goes only to `anthropic_base_url`.
+- Keys, thoughts and native replies of one server never go to another
+  (`models.for_current`, `config.load`).
 - Claude replies go back unchanged (`Message.native`), and the system prompt,
   the tools and earlier messages never change during a session. Otherwise the
   API rejects the thinking blocks and the prompt cache misses.

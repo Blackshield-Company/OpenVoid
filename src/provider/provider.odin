@@ -27,6 +27,10 @@ Message :: struct {
 	// Assistant only: what the model thought, if an OpenAI-compatible server
 	// tells. Goes back to it, or the model thinks it all again in every turn.
 	reasoning:    string,
+	// Assistant only: the model stopped thinking because of the limit in
+	// `Request.max_thinking`. There is nothing but reasoning then.
+	cut_off:      bool,
+	origin:       int, // which model wrote it, see package models; 0 if unknown
 }
 
 // Tokens of one model turn. All zero if the server did not report them.
@@ -46,6 +50,7 @@ Tool_Spec :: struct {
 Request :: struct {
 	messages: []Message,
 	tools:    []Tool_Spec,
+	max_thinking: int, // bytes of reasoning before anything else comes; 0: any
 }
 
 Text_Kind :: enum {
@@ -79,6 +84,7 @@ Provider :: struct {
 	data:     rawptr,
 	complete: proc(data: rawptr, request: Request, sink: Sink, allocator := context.allocator) -> (Message, Error),
 	destroy:  proc(data: rawptr),
+	context_tokens: proc(data: rawptr) -> int, // may be nil
 }
 
 role_name :: proc(role: Role) -> string {

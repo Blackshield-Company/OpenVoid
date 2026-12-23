@@ -10,7 +10,9 @@ import "../src/credentials"
 
 write_config :: proc(t: ^testing.T, home, content: string) {
 	dir := join(home, ".config/openvoid")
-	testing.expect_value(t, os.mkdir_all(dir), nil)
+	if !os.exists(dir) {
+		testing.expect_value(t, os.mkdir_all(dir), nil)
+	}
 	put(t, join(dir, "config.json"), content)
 }
 
@@ -77,9 +79,9 @@ config_reads_environment_variables :: proc(t: ^testing.T) {
 	names := [?]string {
 		config.ENV_PROVIDER, config.ENV_BASE_URL, config.ENV_MODEL, config.ENV_API_KEY,
 		config.ENV_ANTHROPIC_BASE_URL, config.ENV_ANTHROPIC_MODEL, config.ENV_ANTHROPIC_API_KEY,
-		config.ENV_CONTEXT_TOKENS, config.ENV_MAX_TURNS,
+		config.ENV_CONTEXT_TOKENS, config.ENV_MAX_TURNS, config.ENV_EFFORT,
 	}
-	values := [?]string{"anthropic", "http://env/v1", "env-model", "env-key", "https://claude", "claude-env", "claude-key", "9000", "7"}
+	values := [?]string{"anthropic", "http://env/v1", "env-model", "env-key", "https://claude", "claude-env", "claude-key", "9000", "7", "low"}
 	for name, i in names {
 		testing.expect_value(t, os.set_env(name, values[i]), nil)
 	}
@@ -89,7 +91,7 @@ config_reads_environment_variables :: proc(t: ^testing.T) {
 	testing.expect_value(
 		t,
 		config.from_environment(context.temp_allocator),
-		config.Overrides{"anthropic", "http://env/v1", "env-model", "env-key", "https://claude", "claude-env", "claude-key", "9000", "7"},
+		config.Overrides{"anthropic", "http://env/v1", "env-model", "env-key", "https://claude", "claude-env", "claude-key", "9000", "7", "low", ""},
 	)
 }
 

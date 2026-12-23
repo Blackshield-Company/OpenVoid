@@ -12,6 +12,7 @@ import "credentials"
 import "hooks"
 import "interrupt"
 import "mcp"
+import "models"
 import "permissions"
 import "provider"
 import "sandbox"
@@ -42,7 +43,7 @@ Usage:
 
 Options:
   --provider <name>  openai (any compatible server, the default) or anthropic
-  --model <name>     model to use (default ` + config.DEFAULT_MODEL + `,
+  --model <name>     model to use, or a name from "models" in the settings (default ` + config.DEFAULT_MODEL + `,
                      or ` + config.DEFAULT_ANTHROPIC_MODEL + ` with anthropic)
   --base-url <url>   API of the openai provider
                      (default ` + config.DEFAULT_BASE_URL + `)
@@ -57,6 +58,7 @@ Options:
   -c, --continue     go on with the latest session in this folder
   --resume <id>      go on with another one, see 'openvoid sessions'
   --plan             start in plan mode: change nothing, run nothing
+  --effort <level>   how hard the model works: low, medium, high, xhigh or max
   --max-turns <n>    model turns per prompt (default 100)
   --context-tokens <n>
                      size of the model's context; long conversations are
@@ -74,7 +76,7 @@ Settings are read from ~/.config/openvoid/config.json, then from the
 environment, then from the options. The variables are OPENVOID_PROVIDER;
 OPENVOID_BASE_URL, OPENVOID_MODEL and OPENVOID_API_KEY for openai; and
 OPENVOID_ANTHROPIC_BASE_URL, OPENVOID_ANTHROPIC_MODEL and ANTHROPIC_API_KEY
-for anthropic. ANTHROPIC_API_KEY overrides the stored key.
+for anthropic; and OPENVOID_EFFORT. ANTHROPIC_API_KEY overrides the stored key.
 The workspace is the current directory.
 `
 
@@ -267,14 +269,9 @@ run :: proc() -> int {
 	}
 	defer session.close(&transcript, startup)
 
-	model: provider.Provider
-	switch cfg.provider {
-	case .OpenAI:
-		model = provider.openai_make(cfg.base_url, cfg.model, cfg.api_key)
-	case .Anthropic:
-		model = provider.anthropic_make(cfg.base_url, cfg.model, cfg.api_key)
-	}
-	defer model.destroy(model.data)
+	available: models.Models
+	models.init(&available, &cfg, startup)
+	defer models.destroy(&available)
 
 	journal: undo.Journal
 	defer undo.destroy(&journal)
@@ -291,13 +288,14 @@ run :: proc() -> int {
 
 	a: agent.Agent
 	options := agent.Options {
-		model    = model,
+		model    = models.as_provider(&available),
 		gate     = &gate,
 		session  = &transcript if session_err == nil else nil,
 		observer = ui_observer(&ui),
 		secrets  = cfg.secrets,
 		max_turns      = cfg.max_turns,
 		context_tokens = cfg.context_tokens,
+		max_thinking   = cfg.max_thinking,
 		instructions   = instructions,
 		hooks          = user_hooks,
 		restored       = restored,
@@ -319,7 +317,7 @@ run :: proc() -> int {
 		}
 		return prompt_once(&a, &ui, prompt)
 	}
-	interactive := Interactive{&a, &ui, &journal, &hub, &library, cfg.model}
+	interactive := Interactive{&a, &ui, &journal, &hub, &library, &available}
 	if !args.plain && can_use_full_screen(&ui) {
 		code := full_screen(&interactive, restored)
 		if session_err == nil && len(a.history) > 1 {

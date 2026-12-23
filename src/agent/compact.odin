@@ -18,6 +18,11 @@ COMPACT_PROMPT :: "The conversation is about to be shortened: everything above w
 	"decisions; what is done, with file paths and names; what you learned about the code that is needed later; what failed and why; " +
 	"the exact state now; and the next steps. Be complete but brief, and do not invent anything."
 
+// Size of the current model's context.
+context_limit :: proc(a: ^Agent) -> int {
+	return a.model.context_tokens(a.model.data) if a.model.context_tokens != nil else a.context_tokens
+}
+
 // About how many tokens the next request has: what the server counted last,
 // and an estimate on the high side for what was added since.
 context_used :: proc(a: ^Agent) -> int {
@@ -34,7 +39,7 @@ context_used :: proc(a: ^Agent) -> int {
 @(private)
 is_nearly_full :: proc(a: ^Agent) -> bool {
 	// A short history cannot be shortened further.
-	return len(a.history) > 3 && context_used(a) > a.context_tokens / 100 * COMPACT_PERCENT
+	return len(a.history) > 3 && context_used(a) > context_limit(a) / 100 * COMPACT_PERCENT
 }
 
 // Replaces the conversation with a summary written by the model. On an error
@@ -50,7 +55,7 @@ compact :: proc(a: ^Agent) -> (err: provider.Error) {
 	messages[len(a.history)] = {role = .User, content = COMPACT_PROMPT}
 
 	reply: provider.Message
-	reply, err = a.model.complete(a.model.data, {messages, a.specs}, {data = a.observer.data, warn = a.observer.warning}, context.temp_allocator)
+	reply, err = a.model.complete(a.model.data, {messages = messages, tools = a.specs}, {data = a.observer.data, warn = a.observer.warning}, context.temp_allocator)
 	if err.kind != .None {
 		err.message = strings.clone(err.message, virtual.arena_allocator(&a.arena))
 		return

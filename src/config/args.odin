@@ -71,7 +71,7 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 		has_inline := strings.contains(arg, "=")
 
 		switch name {
-		case "--provider", "--model", "--base-url", "--anthropic-base-url", "--context-tokens", "--max-turns", "--resume", "--allow", "--deny":
+		case "--provider", "--model", "--base-url", "--anthropic-base-url", "--context-tokens", "--max-turns", "--effort", "--resume", "--allow", "--deny":
 			value := inline_value
 			if !has_inline {
 				i += 1
@@ -88,6 +88,7 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 			case "--base-url":           args.flags.base_url = value
 			case "--context-tokens":     args.flags.context_tokens = value
 			case "--max-turns":          args.flags.max_turns = value
+			case "--effort":             args.flags.effort = value
 			case "--resume":             args.resume = value
 			case "--allow":              append(&allow, value)
 			case "--deny":               append(&deny, value)

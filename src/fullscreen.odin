@@ -13,6 +13,7 @@ import "core:time"
 import "agent"
 import "banner"
 import "interrupt"
+import "models"
 import "permissions"
 import "provider"
 import "tui"
@@ -66,7 +67,7 @@ ANSWER_PAUSE :: 400 * time.Millisecond
 FRAME_TIME   :: 30 * time.Millisecond
 
 @(private = "file")
-COMMANDS := [?]string{"/clear", "/compact", "/edits", "/exit", "/help", "/mcp", "/plan", "/skills", "/status", "/undo"}
+COMMANDS := [?]string{"/clear", "/compact", "/edits", "/exit", "/effort", "/help", "/mcp", "/model", "/plan", "/skills", "/status", "/undo"}
 
 @(private = "file")
 KEYS :: `Enter sends, Alt-Enter or \ and Enter starts a new line
@@ -95,7 +96,7 @@ screen_push :: proc(s: ^Screen, event: Event) {
 
 screen_status :: proc(s: ^Screen) {
 	a := s.session.agent
-	screen_push(s, {kind = .Status, status = {agent.context_used(a), a.context_tokens, a.gate.read_only, a.gate.accept_edits}})
+	screen_push(s, {kind = .Status, text = models.label(models.current(s.session.models)), status = {agent.context_used(a), agent.context_limit(a), a.gate.read_only, a.gate.accept_edits}})
 }
 
 // Called by the worker. Waits for the person.
@@ -164,6 +165,7 @@ Desk :: struct {
 	using screen: ^Screen,
 	view:         tui.View,
 	status:       Status,
+	model:        string, // owned
 	busy:         bool,
 	since:        time.Tick, // busy
 	queue:        [dynamic]string,
@@ -268,6 +270,7 @@ full_screen :: proc(session: ^Interactive, restored: []provider.Message) -> int 
 	}
 	delete(d.queue)
 	delete(d.offer)
+	delete(d.model)
 	tui.decoder_destroy(&decoder)
 	tui.view_destroy(&d.view)
 	posix.close(s.wake[0])
@@ -278,13 +281,14 @@ full_screen :: proc(session: ^Interactive, restored: []provider.Message) -> int 
 @(private = "file")
 welcome :: proc(d: ^Desk, restored: []provider.Message) {
 	a := d.session.agent
-	d.status = {agent.context_used(a), a.context_tokens, a.gate.read_only, a.gate.accept_edits}
+	d.model = strings.clone(models.label(models.current(d.session.models)))
+	d.status = {agent.context_used(a), agent.context_limit(a), a.gate.read_only, a.gate.accept_edits}
 	no_color := os.get_env("NO_COLOR", context.temp_allocator)
 	d.view.color = no_color == ""
 	_, columns := tui.terminal_size()
 	colors := banner.choose_colors(no_color, os.get_env("COLORTERM", context.temp_allocator), os.get_env("TERM", context.temp_allocator))
 	tui.add_banner(&d.view, banner.render(columns - 1, colors, context.temp_allocator))
-	tui.add_text(&d.view, .Info, fmt.tprintf("OpenVoid %s, model %s, workspace %s\n/help lists the commands and keys", VERSION, d.session.model, a.gate.root))
+	tui.add_text(&d.view, .Info, fmt.tprintf("OpenVoid %s, model %s, workspace %s\n/help lists the commands and keys", VERSION, d.model, a.gate.root))
 
 	for message in restored {
 		switch message.role {
@@ -321,7 +325,10 @@ take_events :: proc(d: ^Desk) -> (any: bool) {
 		case .Stream:   tui.stream_text(&d.view, event.block, event.text)
 		case .Tool:     tui.add_tool(&d.view, event.text, event.more)
 		case .Result:   tui.end_tool(&d.view, event.text, event.failed)
-		case .Status:   d.status = event.status
+		case .Status:
+			d.status = event.status
+			delete(d.model)
+			d.model = strings.clone(event.text)
 		case .Clear:    tui.clear_blocks(&d.view)
 		case .Exit:     d.quit = true
 		case .Question:
@@ -538,7 +545,7 @@ show_state :: proc(d: ^Desk) {
 	} else {
 		strings.write_string(&b, "ready")
 	}
-	fmt.sbprintf(&b, "  %s  context %d%%", d.session.model, d.status.used * 100 / max(d.status.limit, 1))
+	fmt.sbprintf(&b, "  %s  context %d%%", d.model, d.status.used * 100 / max(d.status.limit, 1))
 	if d.status.plan {
 		strings.write_string(&b, "  PLAN MODE")
 	} else if d.status.edits {
