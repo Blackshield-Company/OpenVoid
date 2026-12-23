@@ -16,7 +16,7 @@ path_error_message :: proc(err: Path_Error) -> string {
 	case .None:              return ""
 	case .Invalid:           return "path is empty, malformed or cannot be resolved"
 	case .Outside_Workspace: return "permission denied: path is outside the workspace"
-	case .Credentials:       return "permission denied: this file holds credentials"
+	case .Credentials:       return "permission denied: this path holds credentials"
 	}
 	return "invalid path"
 }
@@ -30,7 +30,7 @@ canonical :: proc(path: string, allocator := context.allocator) -> (resolved: st
 // Turns a path from the model into a canonical path inside the workspace.
 // The last components may be missing, so files can be created, but links that
 // lead outside, dangling links and `..` below a missing directory are refused.
-// So is the credentials file, under any name.
+// So are the credentials file and the credential stores, under any name.
 resolve :: proc(gate: ^Gate, path: string, allocator := context.allocator) -> (resolved: string, err: Path_Error) {
 	if path == "" || strings.contains_rune(path, 0) {
 		return "", .Invalid
@@ -44,7 +44,7 @@ resolve :: proc(gate: ^Gate, path: string, allocator := context.allocator) -> (r
 	if !contains(gate, resolved) {
 		return "", .Outside_Workspace
 	}
-	if is_credentials(gate, resolved) {
+	if holds_credentials(gate, resolved) {
 		return "", .Credentials
 	}
 	return strings.clone(resolved, allocator), .None
@@ -89,10 +89,25 @@ settle :: proc(path: string) -> (resolved: string, err: Path_Error) {
 	}
 }
 
-// Compares names, so that the file cannot be created either, and then file
-// identity, which also catches hard links.
-@(private)
-is_credentials :: proc(gate: ^Gate, resolved: string) -> bool {
+// Directories in which programs keep keys.
+credential_stores :: proc(home: string, allocator := context.allocator) -> []string {
+	stores := make([]string, 4, allocator)
+	for name, i in ([]string{".ssh", ".gnupg", ".aws", ".config/openvoid"}) {
+		stores[i] = strings.concatenate({home, "/", name}, allocator)
+	}
+	return stores
+}
+
+// Whether a canonical path is a credential store, is in one, or is the
+// credentials file. Compares names, so that nothing can be created there
+// either, and for the file also its identity, which catches hard links.
+holds_credentials :: proc(gate: ^Gate, resolved: string) -> bool {
+	for store in gate.stores {
+		real, err := settle(store)
+		if within(real if err == .None else store, resolved) {
+			return true
+		}
+	}
 	if gate.credentials == "" {
 		return false
 	}
@@ -106,10 +121,33 @@ is_credentials :: proc(gate: ^Gate, resolved: string) -> bool {
 
 // Whether a canonical path is the workspace or something below it.
 contains :: proc(gate: ^Gate, path: string) -> bool {
-	if path == gate.root || gate.root == "/" {
+	return within(gate.root, path)
+}
+
+// Whether a canonical path is `folder` or something below it.
+within :: proc(folder, path: string) -> bool {
+	if path == folder || folder == "/" {
 		return true
 	}
-	return strings.has_prefix(path, gate.root) && path[len(gate.root)] == '/'
+	return folder != "" && strings.has_prefix(path, folder) && path[len(folder)] == '/'
+}
+
+// Whether a file is named like those that hold environment secrets: .env,
+// .env.local, production.env.
+is_env_file :: proc(path: string) -> bool {
+	name := strings.to_lower(path[strings.last_index_byte(path, '/') + 1:], context.temp_allocator)
+	return strings.has_prefix(name, ".env.") || strings.has_suffix(name, ".env")
+}
+
+// Whether a path is a .git directory or something in one.
+is_in_git_directory :: proc(path: string) -> bool {
+	rest := path
+	for name in strings.split_iterator(&rest, "/") {
+		if strings.equal_fold(name, ".git") {
+			return true
+		}
+	}
+	return false
 }
 
 @(private)

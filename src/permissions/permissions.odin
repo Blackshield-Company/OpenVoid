@@ -5,11 +5,22 @@ package permissions
 // Asks the user a yes/no question.
 Ask_Proc :: #type proc(data: rawptr, question: string) -> bool
 
+// How commands are contained. The zero value is the careful one.
+Isolation :: enum {
+	Unavailable, // no working sandbox: ask before every command
+	Sandboxed,   // through `Gate.wrapper`
+	Disabled,    // --no-sandbox
+}
+
 Gate :: struct {
-	root:        string, // canonical workspace directory, see `canonical`
-	credentials: string, // absolute path of a file no tool may touch, or ""
-	assume_yes:  bool,   // --yes
-	interactive: bool,   // a person can see the question and answer it
+	root:        string,   // canonical workspace directory, see `canonical`
+	home:        string,   // canonical home directory
+	credentials: string,   // absolute path of a file no tool may touch, or ""
+	stores:      []string, // absolute paths no tool may touch, nor anything below
+	isolation:   Isolation,
+	wrapper:     []string, // command prefix that starts the sandbox
+	assume_yes:  bool,     // --yes
+	interactive: bool,     // a person can see the question and answer it
 	ask:         Ask_Proc,
 	ask_data:    rawptr,
 }
@@ -20,8 +31,9 @@ Decision :: enum {
 	No_Terminal,
 }
 
-authorize :: proc(gate: ^Gate, question: string) -> Decision {
-	if gate.assume_yes {
+// With `even_with_yes` the user is asked although --yes was given.
+authorize :: proc(gate: ^Gate, question: string, even_with_yes := false) -> Decision {
+	if gate.assume_yes && !even_with_yes {
 		return .Allowed
 	}
 	if !gate.interactive || gate.ask == nil {

@@ -85,12 +85,20 @@ failure :: proc(allocator: runtime.Allocator, format: string, args: ..any) -> Re
 	return {output = fmt.aprintf(format, ..args, allocator = allocator), failed = true}
 }
 
-// Asks for approval. The result is only meaningful when `allowed` is false.
+// Asks for approval. With a `danger`, a clause that says what is wrong, --yes
+// is not enough. The result is only meaningful when `allowed` is false.
 @(private)
-approve :: proc(gate: ^permissions.Gate, question: string, allocator: runtime.Allocator) -> (refusal: Result, allowed: bool) {
-	decision := permissions.authorize(gate, question)
+approve :: proc(gate: ^permissions.Gate, question: string, allocator: runtime.Allocator, danger := "") -> (refusal: Result, allowed: bool) {
+	question := question
+	if danger != "" {
+		question = fmt.tprintf("Careful: %s.\n%s", danger, question)
+	}
+	decision := permissions.authorize(gate, question, even_with_yes = danger != "")
 	if decision == .Allowed {
 		return {}, true
+	}
+	if decision == .No_Terminal && danger != "" {
+		return failure(allocator, "permission denied: %s. This needs approval even with --yes, and there is no terminal to ask on", danger), false
 	}
 	return {output = strings.clone(permissions.decision_message(decision), allocator), failed = true}, false
 }

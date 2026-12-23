@@ -123,7 +123,7 @@ tools_cap_large_reads :: proc(t: ^testing.T) {
 @(test)
 command_returns_output_and_exit_code :: proc(t: ^testing.T) {
 	root := make_dir(t)
-	gate := permissions.Gate{root = root, assume_yes = true}
+	gate := permissions.Gate{root = root, assume_yes = true, isolation = .Disabled}
 	result := run_tool(&gate, "run_command", `{"command":"pwd; echo problem >&2; exit 3"}`)
 	testing.expect(t, result.failed)
 	testing.expect_value(t, result.output, fmt.tprintf("exit code: 3\n%s\nproblem\n", root))

@@ -16,7 +16,7 @@ MAX_DIR_ENTRIES :: 500
 
 @(private)
 read_file :: proc(gate: ^permissions.Gate, args: json.Object, allocator: runtime.Allocator) -> Result {
-	path, refusal, ok := path_argument(gate, args, allocator)
+	path, given, refusal, ok := path_argument(gate, args, allocator)
 	if !ok {
 		return refusal
 	}
@@ -27,6 +27,12 @@ read_file :: proc(gate: ^permissions.Gate, args: json.Object, allocator: runtime
 	}
 	if info.type != .Regular {
 		return failure(allocator, "not a regular file")
+	}
+	if permissions.is_env_file(path) || permissions.is_env_file(given) {
+		question := fmt.tprintf("Read %s and send it to the model?", textutil.printable_line(path, context.temp_allocator))
+		if denied, allowed := approve(gate, question, allocator, danger = ".env files often hold secrets"); !allowed {
+			return denied
+		}
 	}
 
 	file, open_err := os.open(path)
@@ -56,7 +62,7 @@ read_file :: proc(gate: ^permissions.Gate, args: json.Object, allocator: runtime
 
 @(private)
 list_dir :: proc(gate: ^permissions.Gate, args: json.Object, allocator: runtime.Allocator) -> Result {
-	path, refusal, ok := path_argument(gate, args, allocator)
+	path, _, refusal, ok := path_argument(gate, args, allocator)
 	if !ok {
 		return refusal
 	}
@@ -88,7 +94,7 @@ list_dir :: proc(gate: ^permissions.Gate, args: json.Object, allocator: runtime.
 
 @(private)
 write_file :: proc(gate: ^permissions.Gate, args: json.Object, allocator: runtime.Allocator) -> Result {
-	path, refusal, ok := path_argument(gate, args, allocator)
+	path, given, refusal, ok := path_argument(gate, args, allocator)
 	if !ok {
 		return refusal
 	}
@@ -104,8 +110,12 @@ write_file :: proc(gate: ^permissions.Gate, args: json.Object, allocator: runtim
 	}
 
 	verb := "Replace" if exists else "Create"
-	question := fmt.tprintf("%s %s (%d bytes)?", verb, path, len(content))
-	if denied, allowed := approve(gate, question, allocator); !allowed {
+	question := fmt.tprintf("%s %s (%d bytes)?", verb, textutil.printable_line(path, context.temp_allocator), len(content))
+	danger := ""
+	if permissions.is_in_git_directory(path) || permissions.is_in_git_directory(given) {
+		danger = "files in .git can make git run programs"
+	}
+	if denied, allowed := approve(gate, question, allocator, danger); !allowed {
 		return denied
 	}
 
@@ -130,17 +140,19 @@ write_file :: proc(gate: ^permissions.Gate, args: json.Object, allocator: runtim
 	return {output = fmt.aprintf("wrote %d bytes", len(content), allocator = allocator)}
 }
 
+// `path` is canonical and allowed; `given` is what the model wrote.
 @(private)
-path_argument :: proc(gate: ^permissions.Gate, args: json.Object, allocator: runtime.Allocator) -> (path: string, refusal: Result, ok: bool) {
-	given, has_path := textutil.string_field(args, "path")
+path_argument :: proc(gate: ^permissions.Gate, args: json.Object, allocator: runtime.Allocator) -> (path, given: string, refusal: Result, ok: bool) {
+	has_path: bool
+	given, has_path = textutil.string_field(args, "path")
 	if !has_path {
-		return "", failure(allocator, "missing string argument \"path\""), false
+		return "", "", failure(allocator, "missing string argument \"path\""), false
 	}
 	resolved, err := permissions.resolve(gate, given, context.temp_allocator)
 	if err != .None {
-		return "", failure(allocator, "%s", permissions.path_error_message(err)), false
+		return "", "", failure(allocator, "%s", permissions.path_error_message(err)), false
 	}
-	return resolved, {}, true
+	return resolved, given, {}, true
 }
 
 // core:os names an open file after what the kernel really opened, so this

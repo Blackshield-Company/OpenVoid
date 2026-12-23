@@ -1,6 +1,7 @@
 package tests
 
 import "core:os"
+import "core:strings"
 import "core:testing"
 
 import "../src/permissions"
@@ -76,11 +77,13 @@ resolve_refuses_escapes :: proc(t: ^testing.T) {
 Asker :: struct {
 	answer: bool,
 	count:  int,
+	last:   string, // question, in the temp allocator
 }
 
-ask :: proc(data: rawptr, _: string) -> bool {
+ask :: proc(data: rawptr, question: string) -> bool {
 	asker := (^Asker)(data)
 	asker.count += 1
+	asker.last = strings.clone(question, context.temp_allocator)
 	return asker.answer
 }
 

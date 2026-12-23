@@ -63,7 +63,7 @@ program_keeps_the_anthropic_key_to_itself :: proc(t: ^testing.T) {
 	server_start(t, &server, replies)
 	code, stdout, stderr := run_program(t, home, home,
 		{"ANTHROPIC_API_KEY=" + FAKE_KEY, "OPENVOID_PROVIDER=anthropic", "OPENVOID_BASE_URL=http://127.0.0.1:1/v1"},
-		{"--anthropic-base-url", server.url, "--yes", "run", "go"},
+		{"--anthropic-base-url", server.url, "--trust", "--yes", "run", "go"},
 	)
 	requests := server_stop(&server)
 	session := transcript(t, home)
@@ -73,8 +73,8 @@ program_keeps_the_anthropic_key_to_itself :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(stderr, "retry 1 of 4 in 1.0 s"), stderr)
 	testing.expect(t, strings.contains(stderr, "[tokens] input 123 (100 from cache, 20 written to cache), output 42"), stderr)
 	testing.expect(t, strings.contains(session, `ran\n`), session)
-	testing.expect(t, strings.contains(session, "this file holds credentials"), session)
-	testing.expect(t, strings.contains(session, `[redacted]`), session)
+	testing.expect(t, strings.contains(session, "this path holds credentials"), session)
+	testing.expect(t, strings.contains(session, "credentials.json: No such file"), "the sandbox did not hide the key")
 	testing.expect(t, !strings.contains(session, "ANTHROPIC_API_KEY"), "the command saw the variable")
 
 	if !testing.expect_value(t, len(requests), 3) {
@@ -108,7 +108,7 @@ program_never_gives_the_key_to_the_other_provider :: proc(t: ^testing.T) {
 	})
 	code, stdout, stderr := run_program(t, home, home,
 		{"ANTHROPIC_API_KEY=" + FAKE_KEY},
-		{"--base-url", fmt.tprintf("%s/v1", server.url), "--yes", "run", "go"},
+		{"--base-url", fmt.tprintf("%s/v1", server.url), "--trust", "--no-sandbox", "--yes", "run", "go"},
 	)
 	requests := server_stop(&server)
 	session := transcript(t, home)
@@ -127,7 +127,7 @@ program_never_gives_the_key_to_the_other_provider :: proc(t: ^testing.T) {
 @(test)
 program_auth_commands :: proc(t: ^testing.T) {
 	home := make_dir(t)
-	code, _, stderr := run_program(t, home, home, {}, {"--provider", "anthropic", "run", "go"})
+	code, _, stderr := run_program(t, home, home, {}, {"--provider", "anthropic", "--trust", "run", "go"})
 	testing.expect_value(t, code, 2)
 	testing.expect(t, strings.contains(stderr, "auth login anthropic"), stderr)
 

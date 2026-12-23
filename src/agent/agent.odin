@@ -54,11 +54,16 @@ init :: proc(a: ^Agent, options: Options) -> runtime.Allocator_Error {
 	a.history = make([dynamic]provider.Message, allocator)
 	a.specs = tools.builtin_specs(allocator)
 
+	commands := ""
+	if a.gate.isolation == .Sandboxed {
+		commands = " Commands run in a sandbox: only the workspace and a private, temporary /tmp are writable, " +
+			"and the rest of the home directory is hidden."
+	}
 	system := fmt.tprintf(
 		"You are OpenVoid, a coding assistant in a terminal. The workspace is %s. " +
 		"Use the tools to look at files instead of guessing. Paths are relative to the workspace. " +
-		"If a tool fails, read the error and adapt. Be brief.",
-		a.gate.root,
+		"If a tool fails, read the error and adapt. Be brief.%s",
+		a.gate.root, commands,
 	)
 	append(&a.history, provider.Message{role = .System, content = valid_text(a, system)})
 	return nil

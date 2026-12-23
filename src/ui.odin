@@ -3,9 +3,11 @@ package main
 import "core:fmt"
 import "core:os"
 import "core:strings"
+import "core:sys/linux"
 import "core:sys/posix"
 
 import "agent"
+import "banner"
 import "interrupt"
 import "permissions"
 import "provider"
@@ -18,11 +20,32 @@ UI :: struct {
 	color:    bool,
 	mid_line: bool, // streamed text has not ended its line yet
 	thinking: bool, // the open line is reasoning on stderr
+	strip:    textutil.Strip_State, // of the streamed text
 }
 
 ui_init :: proc(ui: ^UI) {
 	ui.color = os.is_tty(os.stderr)
 	ui.can_ask = os.is_tty(os.stdin) && ui.color
+}
+
+// Only for a person at a terminal: never in a pipe or a file.
+ui_banner :: proc(ui: ^UI) {
+	if !ui.can_ask || !os.is_tty(os.stdout) {
+		return
+	}
+	size: struct {
+		rows, columns, width, height: u16,
+	}
+	columns := 80
+	if linux.ioctl(linux.Fd(os.fd(os.stdout)), linux.TIOCGWINSZ, uintptr(&size)) == 0 && size.columns > 0 {
+		columns = int(size.columns)
+	}
+	colors := banner.choose_colors(
+		os.get_env("NO_COLOR", context.temp_allocator),
+		os.get_env("COLORTERM", context.temp_allocator),
+		os.get_env("TERM", context.temp_allocator),
+	)
+	fmt.print(banner.render(columns, colors, context.temp_allocator))
 }
 
 ui_observer :: proc(ui: ^UI) -> agent.Observer {
@@ -48,7 +71,10 @@ ui_text :: proc(data: rawptr, kind: provider.Text_Kind, text: string) {
 	}
 	ui.thinking = thinking
 
-	safe := textutil.printable(text, context.temp_allocator)
+	safe := textutil.strip_controls(&ui.strip, text, context.temp_allocator)
+	if safe == "" {
+		return
+	}
 	if thinking {
 		ui_dim(ui, safe)
 	} else {
@@ -66,7 +92,9 @@ ui_tool_call :: proc(data: rawptr, call: provider.Tool_Call) {
 ui_tool_result :: proc(data: rawptr, result: tools.Result) {
 	ui := (^UI)(data)
 	if result.failed {
-		ui_dim(ui, fmt.tprintf("  failed: %s\n", one_line(result.output)))
+		state: textutil.Strip_State
+		output := textutil.strip_controls(&state, result.output, context.temp_allocator)
+		ui_dim(ui, fmt.tprintf("  failed: %s\n", one_line(output)))
 	} else {
 		ui_dim(ui, fmt.tprintf("  ok, %d bytes\n", len(result.output)))
 	}
@@ -100,6 +128,7 @@ ui_end_line :: proc(ui: ^UI) {
 		}
 	}
 	ui.mid_line = false
+	ui.strip = .Text
 }
 
 ui_ask :: proc(data: rawptr, question: string) -> bool {

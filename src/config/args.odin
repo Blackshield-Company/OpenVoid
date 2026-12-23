@@ -10,6 +10,8 @@ Command :: enum {
 	Version,
 	Login,
 	Logout,
+	Trust_List,
+	Trust_Remove,
 }
 
 Args :: struct {
@@ -17,6 +19,10 @@ Args :: struct {
 	prompt:     string,
 	flags:      Overrides,
 	assume_yes: bool,
+	trust:      bool,   // --trust: this session only
+	no_sandbox: bool,
+	no_network: bool,   // for commands
+	folder:     string, // of `trust remove`
 }
 
 // Parses arguments, without the program name. `problem` is empty on success.
@@ -32,6 +38,8 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 				args.command = .Run
 			case args.command == .Repl && arg == "auth" && !only_positional:
 				return parse_auth(argv[i + 1:])
+			case args.command == .Repl && arg == "trust" && !only_positional:
+				return parse_trust(argv[i + 1:])
 			case args.command == .Run && !have_prompt:
 				args.prompt = arg
 				have_prompt = true
@@ -76,6 +84,12 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 			return {command = .Version}, ""
 		case "--yes", "-y":
 			args.assume_yes = true
+		case "--trust":
+			args.trust = true
+		case "--no-sandbox":
+			args.no_sandbox = true
+		case "--no-network":
+			args.no_network = true
 		case:
 			// Without the value, which might be a key.
 			return {}, fmt.aprintf("unknown option %q", name, allocator = allocator)
@@ -84,6 +98,9 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 
 	if args.command == .Run && strings.trim_space(args.prompt) == "" {
 		return {}, "run needs a prompt"
+	}
+	if args.no_sandbox && args.no_network {
+		return {}, "--no-network needs the sandbox; it cannot be used with --no-sandbox"
 	}
 	return
 }
@@ -104,4 +121,21 @@ parse_auth :: proc(words: []string) -> (args: Args, problem: string) {
 		}
 	}
 	return {}, "use 'openvoid auth login anthropic' or 'openvoid auth logout anthropic'; the key is asked for, never an argument"
+}
+
+// The words after "trust".
+@(private)
+parse_trust :: proc(words: []string) -> (args: Args, problem: string) {
+	for word in words {
+		if word == "--help" || word == "-h" {
+			return {command = .Help}, ""
+		}
+	}
+	switch {
+	case len(words) == 1 && words[0] == "list":
+		return {command = .Trust_List}, ""
+	case len(words) == 2 && words[0] == "remove" && words[1] != "":
+		return {command = .Trust_Remove, folder = words[1]}, ""
+	}
+	return {}, "use 'openvoid trust list' or 'openvoid trust remove <path>'"
 }

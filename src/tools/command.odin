@@ -11,6 +11,7 @@ import "core:time"
 import "../config"
 import "../interrupt"
 import "../permissions"
+import "../sandbox"
 import "../textutil"
 
 MAX_COMMAND_OUTPUT :: 32 * 1024
@@ -26,16 +27,50 @@ run_command :: proc(gate: ^permissions.Gate, args: json.Object, allocator: runti
 	if strings.contains_rune(command, 0) {
 		return failure(allocator, "command contains a NUL byte")
 	}
-	if denied, allowed := approve(gate, fmt.tprintf("Run this command?\n%s", command), allocator); !allowed {
+	danger := permissions.destructive_reason(command, gate.root, gate.home)
+	place := ""
+	switch gate.isolation {
+	case .Sandboxed:
+	case .Disabled:
+		place = " without a sandbox"
+	case .Unavailable:
+		place = " without a sandbox"
+		if danger == "" {
+			danger = "there is no working sandbox, so this can reach all your files"
+		}
+	}
+	question := fmt.tprintf("Run this command%s?\n%s", place, command)
+	if denied, allowed := approve(gate, question, allocator, danger); !allowed {
 		return denied
 	}
-	return shell(gate.root, command, COMMAND_TIMEOUT, allocator)
+	return shell(gate.root, command, COMMAND_TIMEOUT, allocator, gate.isolation, gate.wrapper)
 }
 
 // Runs `command` in its own session, so that it cannot read from the terminal
 // and the whole process group can be killed on timeout, on Ctrl-C, and when
-// the shell exits but leaves background processes.
-shell :: proc(dir, command: string, timeout: time.Duration, allocator := context.allocator) -> Result {
+// the shell exits but leaves background processes. `wrapper` starts the
+// sandbox and is only used with `.Sandboxed`.
+shell :: proc(
+	dir, command: string,
+	timeout: time.Duration,
+	allocator := context.allocator,
+	isolation := permissions.Isolation.Disabled,
+	wrapper: []string = nil,
+) -> Result {
+	setsid, found := sandbox.find_program("setsid", context.temp_allocator)
+	if !found {
+		return failure(allocator, "cannot start the command: setsid is not installed")
+	}
+	arguments := make([dynamic]string, context.temp_allocator)
+	append(&arguments, setsid)
+	if isolation == .Sandboxed {
+		if len(wrapper) == 0 {
+			return failure(allocator, "cannot start the command: the sandbox is not set up")
+		}
+		append(&arguments, ..wrapper)
+	}
+	append(&arguments, "/bin/sh", "-c", command)
+
 	reader, writer, pipe_err := os.pipe()
 	if pipe_err != nil {
 		return failure(allocator, "cannot create a pipe: %s", os.error_string(pipe_err))
@@ -44,8 +79,8 @@ shell :: proc(dir, command: string, timeout: time.Duration, allocator := context
 
 	process, start_err := os.process_start({
 		working_dir = dir,
-		command     = {"setsid", "/bin/sh", "-c", command},
-		env         = child_environment(context.temp_allocator),
+		command     = arguments[:],
+		env         = child_environment(isolation, context.temp_allocator),
 		stdout      = writer,
 		stderr      = writer,
 	})
@@ -122,16 +157,23 @@ kill_group :: proc(process: os.Process) {
 	posix.killpg(posix.pid_t(process.pid), .SIGKILL)
 }
 
-// The environment without the API keys, which commands have no use for.
+// The environment without the API keys, which commands have no use for. Unless
+// the user turned the sandbox off, everything that looks secret goes as well.
 @(private)
-child_environment :: proc(allocator: runtime.Allocator) -> []string {
+child_environment :: proc(isolation: permissions.Isolation, allocator: runtime.Allocator) -> []string {
 	inherited, _ := os.environ(allocator)
 	kept := make([dynamic]string, 0, len(inherited), allocator)
 	for entry in inherited {
-		name, _, _ := strings.partition(entry, "=")
+		name, _, value := strings.partition(entry, "=")
 		switch name {
 		case "", config.ENV_API_KEY, config.ENV_ANTHROPIC_API_KEY:
 		case:
+			if isolation != .Disabled && sandbox.is_secret_variable(name, value) {
+				continue
+			}
+			if isolation == .Sandboxed && sandbox.is_stale_variable(name) {
+				continue
+			}
 			append(&kept, entry)
 		}
 	}

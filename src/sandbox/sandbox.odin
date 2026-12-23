@@ -1,0 +1,189 @@
+// Runs commands in a bubblewrap sandbox. The system is read-only, the
+// workspace is writable, and /tmp, /run and the home directory are replaced
+// with empty ones. SECURITY.md says what this does and does not stop.
+package sandbox
+
+import "base:intrinsics"
+import "core:os"
+import "core:slice"
+import "core:strconv"
+import "core:strings"
+import "core:sys/linux"
+import "core:sys/posix"
+
+import "../permissions"
+
+Options :: struct {
+	root:    string,   // canonical workspace, stays writable
+	home:    string,   // canonical home directory
+	stores:  []string, // credential stores, hidden even inside the workspace
+	network: bool,
+}
+
+// Only these directories are searched: PATH may contain a relative entry,
+// which would run a program from the workspace, outside the sandbox.
+@(rodata, private)
+SYSTEM_DIRECTORIES := [?]string{"/usr/bin", "/bin", "/usr/local/bin", "/run/current-system/sw/bin"}
+
+find_program :: proc(name: string, allocator := context.allocator) -> (path: string, ok: bool) {
+	for directory in SYSTEM_DIRECTORIES {
+		candidate := strings.concatenate({directory, "/", name}, context.temp_allocator)
+		if os.is_file(candidate) {
+			return strings.clone(candidate, allocator), true
+		}
+	}
+	return "", false
+}
+
+// Keeps files that the parent process left open away from commands. An open
+// directory is a way around every mount. Call this before opening anything.
+seal_inherited_files :: proc() -> bool {
+	entries, err := os.read_all_directory_by_path("/proc/self/fd", context.temp_allocator)
+	if err != nil {
+		return false
+	}
+	for entry in entries {
+		fd, ok := strconv.parse_int(entry.name, 10)
+		if ok && fd > 2 {
+			posix.fcntl(posix.FD(fd), .SETFD, posix.FD_CLOEXEC) // fails for the closed listing
+		}
+	}
+	return true
+}
+
+// Cuts this process and the commands it starts off from abstract Unix sockets
+// of other programs. Those have no file that a mount could hide, and the X
+// server listens on one. Needs Linux 6.12; returns false without it. It cannot
+// be undone, and it also stops setuid programs from gaining rights.
+isolate_abstract_sockets :: proc() -> bool {
+	Ruleset :: struct {
+		access_fs, access_net, scoped: u64,
+	}
+	SCOPE_ABSTRACT_UNIX_SOCKET :: 1
+	PR_SET_NO_NEW_PRIVS :: 38
+
+	ruleset := Ruleset{scoped = SCOPE_ABSTRACT_UNIX_SOCKET}
+	fd := int(intrinsics.syscall(linux.SYS_landlock_create_ruleset, uintptr(&ruleset), size_of(ruleset), 0))
+	if fd < 0 {
+		return false
+	}
+	defer linux.close(linux.Fd(fd))
+	if linux.prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != .NONE {
+		return false
+	}
+	return int(intrinsics.syscall(linux.SYS_landlock_restrict_self, uintptr(fd), 0)) == 0
+}
+
+// Builds the command prefix that runs a program in the sandbox, and tries it.
+// Returns false when bubblewrap is missing or does not work here.
+make_wrapper :: proc(options: Options, allocator := context.allocator) -> (wrapper: []string, ok: bool) {
+	bwrap := find_program("bwrap", allocator) or_return
+	wrapper = arguments(bwrap, options, allocator)
+
+	trial := slice.concatenate([][]string{wrapper, {"/bin/sh", "-c", ":"}}, context.temp_allocator)
+	state, _, _, err := os.process_exec({command = trial}, context.temp_allocator)
+	return wrapper, err == nil && state.success
+}
+
+@(private)
+Mount :: struct {
+	target:    string,
+	arguments: []string,
+}
+
+@(private)
+arguments :: proc(bwrap: string, options: Options, allocator := context.allocator) -> []string {
+	root, home := options.root, options.home
+	mounts := make([dynamic]Mount, context.temp_allocator)
+	add :: proc(mounts: ^[dynamic]Mount, target: string, arguments: ..string) {
+		append(mounts, Mount{target, slice.clone(arguments, context.temp_allocator)})
+	}
+
+	add(&mounts, "/", "--ro-bind", "/", "/")
+	add(&mounts, "/dev", "--dev", "/dev")
+	add(&mounts, "/proc", "--proc", "/proc")
+	// Sockets in /run lead out of the sandbox: the session bus can start
+	// programs, and the Docker socket gives root.
+	add(&mounts, "/run", "--tmpfs", "/run")
+	for needed in ([]string{"/etc/resolv.conf", "/run/current-system"}) {
+		real, exists := permissions.canonical(needed, context.temp_allocator)
+		if exists && permissions.within("/run", real) {
+			add(&mounts, real, "--ro-bind", real, real)
+		} else if exists && permissions.within("/run", needed) {
+			add(&mounts, needed, "--ro-bind", needed, needed)
+		}
+	}
+	if tmp, exists := permissions.canonical("/tmp", context.temp_allocator); exists {
+		add(&mounts, tmp, "--tmpfs", tmp)
+	}
+	// A workspace that contains the home directory exposes it: that is what
+	// the user was warned about.
+	if !permissions.within(root, home) && os.is_directory(home) {
+		add(&mounts, home, "--tmpfs", home)
+	}
+	add(&mounts, root, "--bind", root, root)
+
+	for store in options.stores {
+		real, exists := permissions.canonical(store, context.temp_allocator)
+		if !exists || permissions.within(real, root) {
+			continue
+		}
+		hidden_with_home := permissions.within(home, real) && !permissions.within(root, real)
+		switch {
+		case hidden_with_home:
+		case os.is_directory(real): add(&mounts, real, "--tmpfs", real, "--remount-ro", real)
+		case:                       add(&mounts, real, "--ro-bind", "/dev/null", real)
+		}
+	}
+
+	// A mount hides earlier ones below it, so parents go first. For equal
+	// targets the later one counts: the workspace over an empty directory.
+	slice.stable_sort_by(mounts[:], proc(a, b: Mount) -> bool { return len(a.target) < len(b.target) })
+
+	result := make([dynamic]string, allocator)
+	append(&result,
+		bwrap,
+		"--unshare-user", "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--unshare-cgroup-try",
+		"--disable-userns", "--cap-drop", "ALL", "--die-with-parent",
+	)
+	if !options.network {
+		append(&result, "--unshare-net")
+	}
+	for mount in mounts {
+		for argument in mount.arguments {
+			append(&result, strings.clone(argument, allocator))
+		}
+	}
+	append(&result, "--chdir", strings.clone(root, allocator), "--")
+	return result[:]
+}
+
+// Whether a variable probably holds a secret, or leads to an agent that does.
+is_secret_variable :: proc(name, value: string) -> bool {
+	upper := strings.to_upper(name, context.temp_allocator)
+	for part in ([]string{"KEY", "TOKEN", "SECRET", "PASSW", "PASSPHRASE", "CREDENTIAL", "AUTH", "COOKIE"}) {
+		if strings.contains(upper, part) {
+			return true
+		}
+	}
+	// A URL with a password: scheme://user:password@host
+	_, scheme, rest := strings.partition(value, "://")
+	if scheme == "" {
+		return false
+	}
+	authority := rest
+	if end := strings.index_any(rest, "/?#"); end >= 0 {
+		authority = rest[:end]
+	}
+	at := strings.last_index_byte(authority, '@')
+	return at > 0 && strings.contains(authority[:at], ":")
+}
+
+// Whether a variable points at something that does not exist in the sandbox.
+is_stale_variable :: proc(name: string) -> bool {
+	switch name {
+	case "TMPDIR", "TMP", "TEMP", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "DISPLAY", "WAYLAND_DISPLAY":
+		return true
+	}
+	return false
+}

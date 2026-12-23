@@ -10,7 +10,9 @@ Status: an early version, a small working skeleton. See [Status](#status).
 ## Build
 
 You need Linux, Odin (developed with `dev-2026-10`), libcurl 7.85 or newer with
-its development files, zlib, and `setsid` from util-linux.
+its development files, zlib, and `setsid` from util-linux. To sandbox commands
+you also need [bubblewrap](https://github.com/containers/bubblewrap), and the
+tests need it as well as Python 3.
 
 ```sh
 ./build.sh build        # writes build/openvoid
@@ -31,13 +33,31 @@ openvoid run "what does build.sh do?" # one prompt, then exit
 | `--model <name>` | model to use |
 | `--base-url <url>` | API base URL of `openai`, including `/v1` |
 | `--anthropic-base-url <url>` | API base URL of `anthropic`, without `/v1` |
-| `-y`, `--yes` | allow file writes and commands without asking |
+| `-y`, `--yes` | allow file writes and commands without asking, with [exceptions](#tools-and-permissions) |
+| `--trust` | trust this folder for this session, without asking |
+| `--no-network` | cut commands off from the network |
+| `--no-sandbox` | run commands with your full rights |
 | `-h`, `--help` | show help |
 | `--version` | show the version |
 
 Ctrl-C stops the current reply or command. The answer goes to stdout and
 everything else to stderr. Exit codes: 0 success, 1 failure, 2 bad arguments or
 settings, 130 interrupted.
+
+## Trust
+
+The first time you start OpenVoid in a folder, it asks whether you trust it.
+Until you say yes, it reads nothing there and contacts no model. The answer
+covers all subfolders and is remembered, except for very broad folders such as
+your home directory and `/tmp`.
+
+```sh
+openvoid trust list
+openvoid trust remove <path>
+```
+
+Without a terminal, OpenVoid refuses to run in a folder you do not trust, unless
+you pass `--trust`. `--yes` does not trust a folder.
 
 ## Claude
 
@@ -97,15 +117,22 @@ and are removed from the environment of commands.
 | `run_command` | yes | first 32 KiB of output, 120 seconds |
 
 The workspace is the directory you start in. File tools refuse any path that
-leaves it, also through `..` or symlinks. They also refuse the file with the
-Anthropic key, even inside the workspace. Without a terminal to ask on, writes
-and commands are refused unless you pass `--yes`.
+leaves it, also through `..` or symlinks. They also refuse `~/.ssh`, `~/.gnupg`,
+`~/.aws` and `~/.config/openvoid`, even inside the workspace. Without a terminal
+to ask on, writes and commands are refused unless you pass `--yes`.
 
-**`run_command` is not sandboxed.** An approved command runs with your full
-rights and can reach files outside the workspace, so with `--yes` the model can
-too. That includes the stored key: redaction hides the key itself, but not an
-encoded copy, and a command could send it elsewhere. The model can read every file in the workspace without asking, and what it
-reads is sent to the configured API.
+Commands run in a sandbox: they can change only the workspace and a private
+`/tmp`, and cannot see the rest of your home directory. The network stays on
+unless you pass `--no-network`. If bubblewrap does not work, OpenVoid says so and
+asks before every command.
+
+Some things need your approval even with `--yes`: commands that look clearly
+destructive, such as `sudo` or `git push --force`, reading `.env` files, and
+writing in `.git` with `write_file`.
+
+None of this makes a hostile model safe. It can read every other file in the
+workspace without asking, and what it reads is sent to the configured API.
+[SECURITY.md](SECURITY.md) says what each layer does and does not stop.
 
 ## Transcripts
 

@@ -6,6 +6,7 @@ Rule: "as good as OpenCode" is a measured claim. Same model, same tasks, both ha
 
 1. Skeleton (m1.md): CLI, streaming OpenAI-compatible provider, tool loop, permission gate, sessions.
 1b. Claude API key support (m2.md): Anthropic provider, `openvoid auth login`, prompt caching. Goes before the coding core.
+1c. Folder trust, command sandbox, destructive command check, banner (m3.md): see SECURITY.md.
 2. Coding core: reliable edit/patch tool, grep and glob, parallel tool calls, context compaction, AGENTS.md loading.
 3. Benchmark: a fixed set of real coding tasks with test-based scoring, run against OpenCode. Re-run after every milestone.
 4. MCP client.

@@ -85,9 +85,10 @@ redact :: proc(s: string, secrets: []string, allocator := context.allocator) -> 
 	return result
 }
 
-// Makes text from the model or a tool safe to show: control characters and
-// bidirectional overrides become visible escapes, so output cannot drive the
-// terminal or disguise a command in a permission prompt.
+// Makes text safe to show without hiding any of it: control characters and
+// bidirectional overrides become visible escapes. For permission questions,
+// where the user must see exactly what will happen. For other text from the
+// model or a tool there is `strip_controls`.
 printable :: proc(s: string, allocator := context.allocator) -> string {
 	b := strings.builder_make(allocator)
 	for r in s {
@@ -96,6 +97,99 @@ printable :: proc(s: string, allocator := context.allocator) -> string {
 			strings.write_rune(&b, r)
 		case 0 ..< 0x20, 0x7f ..< 0xa0:
 			fmt.sbprintf(&b, "\\x%02x", int(r))
+		case 0x200e, 0x200f, 0x202a ..= 0x202e, 0x2066 ..= 0x2069:
+			fmt.sbprintf(&b, "\\u%04x", int(r))
+		case:
+			strings.write_rune(&b, r)
+		}
+	}
+	return strings.to_string(b)
+}
+
+// Like `printable`, for a name that belongs on one line. A line break in a
+// file name could otherwise fake a part of the question.
+printable_line :: proc(s: string, allocator := context.allocator) -> string {
+	safe := printable(s, context.temp_allocator)
+	line, was_allocation := strings.replace_all(safe, "\n", "\\x0a", allocator)
+	return line if was_allocation else strings.clone(line, allocator)
+}
+
+// Where `strip_controls` is in a control sequence. Text arrives in pieces, and
+// a sequence can start in one and end in another.
+Strip_State :: enum {
+	Text,
+	Escape,        // after ESC
+	Sequence,      // CSI: parameters, then a final letter
+	String,        // OSC, DCS and similar: anything up to a terminator
+	String_Escape, // after ESC in a string
+}
+
+// Removes terminal control sequences and control characters, so that text
+// cannot drive the terminal. Line breaks and tabs stay. Bidirectional
+// overrides become visible escapes. A line break ends an unfinished sequence,
+// so one cannot swallow all text that follows.
+strip_controls :: proc(state: ^Strip_State, s: string, allocator := context.allocator) -> string {
+	b := strings.builder_make(allocator)
+	for r in s {
+		if r == '\n' {
+			state^ = .Text
+		}
+		if state^ == .String_Escape {
+			if r == '\\' {
+				state^ = .Text
+				continue
+			}
+			state^ = .Escape // the string was cut off by another sequence
+		}
+
+		switch state^ {
+		case .Escape:
+			switch r {
+			case '[':
+				state^ = .Sequence
+				continue
+			case ']', 'P', 'X', '^', '_':
+				state^ = .String
+				continue
+			case ' ' ..= '/', 0x1b:
+				continue
+			case '0' ..= '~':
+				state^ = .Text
+				continue
+			}
+			state^ = .Text
+		case .Sequence:
+			switch r {
+			case ' ' ..= '?':
+				continue
+			case '@' ..= '~':
+				state^ = .Text
+				continue
+			case 0 ..< 0x1b, 0x1c ..< 0x20, 0x7f:
+				continue // terminals act on these and go on with the sequence
+			}
+			state^ = .Text
+		case .String:
+			switch r {
+			case 0x07, 0x9c:
+				state^ = .Text
+			case 0x1b:
+				state^ = .String_Escape
+			}
+			continue
+		case .Text, .String_Escape:
+		}
+
+		switch r {
+		case '\n', '\t':
+			strings.write_rune(&b, r)
+		case 0x1b:
+			state^ = .Escape
+		case 0x9b:
+			state^ = .Sequence
+		case 0x90, 0x98, 0x9d ..= 0x9f:
+			state^ = .String
+		case 0 ..< 0x20, 0x7f ..< 0xa0:
 		case 0x200e, 0x200f, 0x202a ..= 0x202e, 0x2066 ..= 0x2069:
 			fmt.sbprintf(&b, "\\u%04x", int(r))
 		case:

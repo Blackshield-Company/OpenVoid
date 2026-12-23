@@ -69,6 +69,10 @@ from_environment :: proc(allocator := context.allocator) -> Overrides {
 	}
 }
 
+// Only the user's own file, environment and options count. Nothing in a
+// workspace may set the provider, a URL, a key, --yes, the sandbox or trust:
+// whoever wrote the project would then decide where prompts and keys go.
+//
 // Resolves settings: defaults < config file < environment < flags. `model` in
 // `flags` is for the chosen provider, whichever that is.
 // `problem` is empty on success. Results may alias the inputs, so use an
