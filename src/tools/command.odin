@@ -5,6 +5,7 @@ import "core:encoding/json"
 import "core:fmt"
 import "core:os"
 import "core:strings"
+import "core:sys/linux"
 import "core:sys/posix"
 import "core:time"
 
@@ -63,13 +64,14 @@ run_command :: proc(gate: ^permissions.Gate, args: json.Object, allocator: runti
 // Runs `command` in its own session, so that it cannot read from the terminal
 // and the whole process group can be killed on timeout, on Ctrl-C, and when
 // the shell exits but leaves background processes. `wrapper` starts the
-// sandbox and is only used with `.Sandboxed`.
+// sandbox and is only used with `.Sandboxed`. The command reads `input`.
 shell :: proc(
 	dir, command: string,
 	timeout: time.Duration,
 	allocator := context.allocator,
 	isolation := permissions.Isolation.Disabled,
 	wrapper: []string = nil,
+	input := "",
 ) -> Result {
 	setsid, found := sandbox.find_program("setsid", context.temp_allocator)
 	if !found {
@@ -91,7 +93,19 @@ shell :: proc(
 	}
 	defer os.close(reader)
 
+	stdin: ^os.File
+	defer if stdin != nil {
+		os.close(stdin)
+	}
+	if input != "" {
+		problem: string
+		if stdin, problem = file_in_memory(input); problem != "" {
+			os.close(writer)
+			return failure(allocator, "cannot start the command: %s", problem)
+		}
+	}
 	process, start_err := os.process_start({
+		stdin       = stdin,
 		working_dir = dir,
 		command     = arguments[:],
 		env         = child_environment(isolation, context.temp_allocator),
@@ -150,6 +164,23 @@ shell :: proc(
 	}
 	strings.write_bytes(&b, tail)
 	return {output = strings.to_string(b), failed = cancelled || timed_out || !state.success}
+}
+
+// Unlike a pipe, this never waits for the reader.
+@(private)
+file_in_memory :: proc(content: string) -> (file: ^os.File, problem: string) {
+	fd, err := linux.memfd_create("input", {.CLOEXEC})
+	if err != .NONE {
+		return nil, "cannot create its input"
+	}
+	file = os.new_file(uintptr(fd), "input")
+	_, write_err := os.write_string(file, content)
+	_, seek_err := os.seek(file, 0, .Start)
+	if write_err != nil || seek_err != nil {
+		os.close(file)
+		return nil, "cannot write its input"
+	}
+	return file, ""
 }
 
 // Reads one block if one is ready. Forgets the middle of a long output, so a

@@ -9,6 +9,7 @@ import "core:os"
 import "core:slice"
 import "core:strings"
 
+import "../hooks"
 import "../interrupt"
 import "../permissions"
 import "../provider"
@@ -19,6 +20,8 @@ import "../tools"
 DEFAULT_MAX_TURNS :: 100
 // The same call this many times in a row is a loop.
 MAX_REPEATS :: 3
+// So often the hooks for `finish` may send the model back to work per prompt.
+MAX_COMPLAINTS :: 3
 
 // Tells the user interface what happens. All procedures get `data`.
 Observer :: struct {
@@ -40,6 +43,7 @@ Options :: struct {
 	max_turns: int,      // 0: DEFAULT_MAX_TURNS
 	context_tokens: int, // size of the model's context; 0: DEFAULT_CONTEXT_TOKENS
 	external:       []tools.External, // must outlive the agent
+	hooks:          []hooks.Hook, // must outlive the agent
 	instructions:   string, // added to the system prompt, see `load_instructions`
 	helper:         bool, // has the reading tools only, see `explore`
 	restored:       []provider.Message, // an earlier conversation to go on with
@@ -56,6 +60,7 @@ Agent :: struct {
 	counted_tokens: int,
 	last_call:      string, // name and arguments
 	repeats:        int,
+	worked:         bool,   // this prompt used a tool that can do more than read
 	news:           string, // goes in front of the next prompt
 }
 
@@ -124,7 +129,7 @@ tell :: proc(a: ^Agent, news: string) {
 
 // Handles one user prompt. The error message lives as long as the agent.
 run :: proc(a: ^Agent, prompt: string) -> provider.Error {
-	a.last_call, a.repeats = "", 0
+	a.last_call, a.repeats, a.worked = "", 0, false
 	if err := make_room(a); err.kind != .None {
 		return err
 	}
@@ -136,6 +141,7 @@ run :: proc(a: ^Agent, prompt: string) -> provider.Error {
 	}
 	add(a, {role = .User, content = valid_text(a, text)})
 
+	complaints := 0
 	for turn in 0 ..< a.max_turns {
 		if turn > 0 {
 			if err := make_room(a); err.kind != .None {
@@ -154,7 +160,24 @@ run :: proc(a: ^Agent, prompt: string) -> provider.Error {
 		}
 		a.news = ""
 		if done {
-			return {}
+			if planning || a.helper || !a.worked {
+				return {}
+			}
+			complaint := textutil.redact(hooks.finish(a.hooks, a.gate), a.secrets, context.temp_allocator)
+			if interrupt.requested() {
+				return {.Interrupted, "interrupted"}
+			}
+			if complaint == "" {
+				return {}
+			}
+			complaints += 1
+			if complaints > MAX_COMPLAINTS {
+				return {.Failed, strings.concatenate({"a hook still complains. ", valid_text(a, complaint)}, virtual.arena_allocator(&a.arena))}
+			}
+			if a.observer.notice != nil {
+				a.observer.notice(a.observer.data, "a hook sends the model back to work")
+			}
+			add(a, {role = .User, content = valid_text(a, complaint)})
 		}
 	}
 	return {.Failed, fmt.aprintf("stopped after %d model turns without a final answer", a.max_turns, allocator = virtual.arena_allocator(&a.arena))}
@@ -227,10 +250,16 @@ step :: proc(a: ^Agent) -> (done: bool, err: provider.Error) {
 			}
 			if is_loop(a, call) {
 				result.output = "you made exactly this call several times in a row, and the result will not change; do something else"
+			} else if refusal, refused := hooks.before_tool(a.hooks, a.gate, call); refused {
+				result.output = refusal
 			} else if source := external_source(a, call.name); source != nil {
 				result = source.call(source.data, call.name, call.arguments, context.temp_allocator)
 			} else {
 				result = tools.execute(a.gate, call.name, call.arguments, context.temp_allocator)
+			}
+			a.worked ||= !slice.contains(READING_TOOLS[:], call.name) && call.name != "skill" && call.name != "explore"
+			if !result.failed {
+				result.output = hooks.after_tool(a.hooks, a.gate, call, result.output)
 			}
 			result.output = textutil.redact(result.output, a.secrets, context.temp_allocator)
 			if a.observer.tool_result != nil {

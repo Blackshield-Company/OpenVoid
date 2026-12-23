@@ -19,6 +19,7 @@
 - `src/tools`: built-in tools
 - `src/search`: glob patterns, `.gitignore` rules and the directory walker
 - `src/mcp`: the client for MCP servers; `tests/mcp_server.py` is a fake one
+- `src/hooks`: the user's commands around tools and at the end
 - `src/skills`: finds and loads skills
 - `src/undo`: the journal behind `/undo`
 - `src/permissions`: workspace paths, approval, and the destructive command check
@@ -42,8 +43,8 @@
 - Tools from elsewhere (`tools.External`) are not covered by `tools.execute`. They
   must ask the gate themselves.
 - Read nothing in the workspace and contact no server before `confirm_trust`. No
-  project file may set the server, a key, `--yes`, the sandbox, trust or an MCP
-  server.
+  project file may set the server, a key, `--yes`, the sandbox, trust, an MCP
+  server or a hook.
 - When you change what a layer protects, change SECURITY.md and its test too. Break
   the protection once to see the test fail.
 - Claim "faster" or "as good as" only with numbers from `bench/run.py`.

@@ -123,6 +123,10 @@ OpenVoid looks in `~/.config/openvoid/skills`, and in `.agents/skills` and
 sees the descriptions and loads a skill when it needs it. `/name` loads one
 yourself, with an optional task after it.
 
+[Hooks](docs/hooks.md) run your own commands before or after a tool, or when the
+model says that it is done. They can format files, forbid calls, or send the
+model back to work while tests fail.
+
 ## Long conversations
 
 When a conversation fills 80% of the model's context, OpenVoid replaces it with a
@@ -208,7 +212,7 @@ Missing or limited:
   limited to 64,000 tokens; a longer one ends in an error.
 - Tool calls run one after another. MCP servers must be local programs.
 - The prompt has basic terminal line editing only, and no history.
-- No hooks and no full-screen interface yet.
+- No full-screen interface yet.
 - Linux only.
 
 [docs/ROADMAP.md](docs/ROADMAP.md) says what comes next, and

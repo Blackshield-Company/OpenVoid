@@ -40,7 +40,7 @@ folder; `--trust` does, for one session.
 
 No file in a project can change the API server, the key, `--yes`, the sandbox or
 trust. OpenVoid reads its settings only from your home directory, the
-environment and the options. The same goes for MCP servers.
+environment and the options. The same goes for MCP servers and hooks.
 
 ### File tools
 
@@ -122,6 +122,16 @@ are shown as visible codes instead, so that you see what you approve.
 API keys are replaced with `[redacted]` in tool results, server errors and
 transcripts. That does not catch an encoded key. Transcripts are not encrypted
 and contain everything else the model saw.
+
+### Hooks
+
+Hooks run without a question, so only you can add them. They run in the command
+sandbox unless you set `"sandbox": false`. Remember that a hook such as
+`npm run lint` runs code from the project.
+
+A hook for `before_tool` can forbid a call, and forbids it as well when the hook
+itself fails or takes too long. It compares what the model asks for, so it is a
+help and not a boundary.
 
 ## Advice
 

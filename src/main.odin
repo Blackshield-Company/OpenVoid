@@ -9,6 +9,7 @@ import "core:strings"
 import "agent"
 import "config"
 import "credentials"
+import "hooks"
 import "interrupt"
 import "mcp"
 import "permissions"
@@ -173,6 +174,11 @@ run :: proc() -> int {
 		fmt.eprintfln("openvoid: %s", textutil.printable(servers_problem, startup))
 		return EXIT_USAGE
 	}
+	user_hooks, hooks_problem := hooks.load_config(home, startup)
+	if hooks_problem != "" {
+		fmt.eprintfln("openvoid: %s", textutil.printable(hooks_problem, startup))
+		return EXIT_USAGE
+	}
 	cfg.secrets = slice.concatenate([][]string{cfg.secrets, server_secrets}, startup)
 	if !sandbox.seal_inherited_files() {
 		fmt.eprintln("openvoid: cannot list the open files in /proc/self/fd")
@@ -275,6 +281,7 @@ run :: proc() -> int {
 		max_turns      = cfg.max_turns,
 		context_tokens = cfg.context_tokens,
 		instructions   = instructions,
+		hooks          = user_hooks,
 		restored       = restored,
 	}
 	external := []tools.External{agent.explorer(&options), skills.external(&library), {&hub, mcp.specs(&hub, startup), mcp.call}}
