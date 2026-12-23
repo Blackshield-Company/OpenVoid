@@ -24,8 +24,9 @@ Skill :: struct {
 }
 
 Library :: struct {
-	skills:  []Skill, // sorted by name
-	secrets: []string,
+	skills:   []Skill, // sorted by name
+	commands: []Command,
+	secrets:  []string,
 }
 
 @(private)
@@ -62,6 +63,7 @@ load :: proc(gate: ^permissions.Gate, home: string, allocator := context.allocat
 	}
 	slice.sort_by(found[:], proc(a, b: Skill) -> bool { return a.name < b.name })
 	library.skills = found[:]
+	library.commands = load_commands(gate, home, allocator)
 	return
 }
 
@@ -91,7 +93,8 @@ external :: proc(library: ^Library) -> tools.External {
 	return {library, SPECS[:] if len(library.skills) > 0 else nil, call}
 }
 
-// The prompt for "/name rest", or `ok` false if there is no such skill.
+// The prompt for "/name rest", or `ok` false if there is no such skill or
+// command.
 expand :: proc(library: ^Library, line: string, allocator := context.allocator) -> (prompt: string, ok: bool) {
 	if !strings.has_prefix(line, "/") {
 		return
@@ -101,7 +104,7 @@ expand :: proc(library: ^Library, line: string, allocator := context.allocator) 
 	rest := "" if end < 0 else strings.trim_space(line[end:])
 	skill := find(library, name)
 	if skill == nil {
-		return
+		return expand_command(library, name, rest, allocator)
 	}
 	text, problem := read(skill, "SKILL.md")
 	if problem != "" {
@@ -182,11 +185,7 @@ add :: proc(found: ^[dynamic]Skill, name, directory: string, allocator: runtime.
 	if problem != "" {
 		return
 	}
-	description := describe(text)
-	if len(description) > MAX_DESCRIPTION {
-		description = strings.to_valid_utf8(description[:MAX_DESCRIPTION], "", context.temp_allocator)
-	}
-	append(found, Skill{strings.clone(name, allocator), strings.clone(description, allocator), strings.clone(directory, allocator)})
+	append(found, Skill{strings.clone(name, allocator), strings.clone(short(describe(text)), allocator), strings.clone(directory, allocator)})
 }
 
 // The description from the header between two "---" lines. Knows as much YAML

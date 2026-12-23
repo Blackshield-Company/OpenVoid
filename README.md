@@ -60,7 +60,7 @@ With `run`, the answer goes to stdout and everything else to stderr. Exit codes:
 | Alt-Enter, or `\` and Enter | new line |
 | Esc, Ctrl-C | stop the reply or command; prompts that waited come back for editing |
 | Shift-Tab | switch plan mode on or off |
-| Tab | complete a command or skill |
+| Tab | complete a command, a skill or an `@path` |
 | Ctrl-O | show everything: thoughts, whole results and changes |
 | Page Up, Page Down, wheel | scroll; hold Shift to select text with the mouse |
 | Up, Down | move between lines, then through earlier prompts |
@@ -80,8 +80,17 @@ only Ctrl-C and a `\` at the end of a line work.
 | `/undo` | restore the files that the last prompt changed; not what commands did |
 | `/compact` | replace the conversation with a summary |
 | `/clear` | start a new conversation |
-| `/skills`, `/mcp` | list skills, or MCP servers and their tools |
+| `/skills`, `/mcp` | list skills and your own commands, or MCP servers and their tools |
 | `/status`, `/help`, `/exit` | |
+
+`@src/main.odin` in a prompt adds that file or folder. `!git log -3` runs a
+command yourself, contained like those of the model, and the model sees the output
+with your next prompt.
+
+A Markdown file is a command of your own: `~/.config/openvoid/commands/fix.md`
+becomes `/fix`. Projects can have some in `.agents/commands`, `.claude/commands` or
+`.opencode/commands`. `$ARGUMENTS` and `$1` to `$9` stand for what you type after
+the name. Shell commands inside such a file are not run.
 
 ## Trust
 

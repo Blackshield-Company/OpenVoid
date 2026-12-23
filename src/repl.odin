@@ -2,6 +2,7 @@ package main
 
 import "core:fmt"
 import "core:strings"
+import "core:time"
 
 import "agent"
 import "interrupt"
@@ -9,6 +10,7 @@ import "mcp"
 import "permissions"
 import "skills"
 import "textutil"
+import "tools"
 import "undo"
 
 REPL_HELP :: `/help     this list
@@ -17,10 +19,14 @@ REPL_HELP :: `/help     this list
 /compact  replace the conversation with a summary, to free context
 /clear    forget the conversation
 /status   model, context, workspace and protections
-/skills   skills; /name uses one
+/skills   skills and your own commands; /name uses one
 /mcp      MCP servers and their tools
 /exit     quit (also Ctrl-D)
+!command  run a command yourself; the model sees its output with your next prompt
+@path     add a file or folder to the prompt
 Ctrl-C stops a reply. End a line with \ to go on in the next one.`
+
+OWN_COMMAND_TIME :: 10 * time.Minute
 
 // What the commands of an interactive session work on.
 Interactive :: struct {
@@ -81,6 +87,9 @@ repl :: proc(s: ^Interactive) -> int {
 run_line :: proc(s: ^Interactive, line: string) -> (action: Line_Action, said, prompt: string) {
 	b := strings.builder_make(context.temp_allocator)
 	a := s.agent
+	if len(line) > 1 && line[0] == '!' {
+		return .Done, run_own_command(s, strings.trim_space(line[1:])), ""
+	}
 	switch line {
 	case "/exit", "/quit":
 		return .Exit, "", ""
@@ -110,15 +119,27 @@ run_line :: proc(s: ^Interactive, line: string) -> (action: Line_Action, said, p
 	case:
 		expanded, is_skill := skills.expand(s.library, line, context.temp_allocator)
 		if is_skill {
-			return .Prompt, "", expanded
+			return .Prompt, "", agent.attach(a.gate, expanded, context.temp_allocator)
 		}
 		// A path such as /etc/hosts is no command.
 		if line[0] != '/' || strings.contains_any(line[1:], "/ \n") {
-			return .Prompt, "", line
+			return .Prompt, "", agent.attach(a.gate, line, context.temp_allocator)
 		}
 		fmt.sbprintf(&b, "Unknown command %s; /help lists them.", textutil.printable_line(line, context.temp_allocator))
 	}
 	return .Done, strings.trim_right(strings.to_string(b), "\n"), ""
+}
+
+// Runs what the user typed after "!". It needs no approval, but it is contained
+// like the commands of the model.
+@(private = "file")
+run_own_command :: proc(s: ^Interactive, command: string) -> string {
+	gate := s.agent.gate
+	result := tools.shell(gate.root, command, OWN_COMMAND_TIME, context.temp_allocator, gate.isolation, gate.wrapper)
+	output := textutil.redact(result.output, s.agent.secrets, context.temp_allocator)
+	agent.tell(s.agent, fmt.tprintf("(The user ran this command: %s\n%s)", command, output))
+	state: textutil.Strip_State
+	return textutil.strip_controls(&state, output, context.temp_allocator)
 }
 
 // One prompt, which may go over several lines.
@@ -165,7 +186,13 @@ show_undo :: proc(out: ^strings.Builder, a: ^agent.Agent, journal: ^undo.Journal
 @(private = "file")
 show_skills :: proc(out: ^strings.Builder, library: ^skills.Library) {
 	if len(library.skills) == 0 {
-		strings.write_string(out, "No skills. They are folders with a SKILL.md in ~/.config/openvoid/skills or .agents/skills.")
+		strings.write_string(out, "No skills. They are folders with a SKILL.md in ~/.config/openvoid/skills or .agents/skills.\n")
+	}
+	if len(library.commands) == 0 {
+		strings.write_string(out, "No commands of your own. They are .md files in ~/.config/openvoid/commands or .agents/commands.\n")
+	}
+	for command in library.commands {
+		fmt.sbprintfln(out, "/%s  %s", command.name, textutil.printable_line(command.description, context.temp_allocator))
 	}
 	for skill in library.skills {
 		fmt.sbprintfln(out, "/%s  %s", skill.name, textutil.printable_line(skill.description, context.temp_allocator))

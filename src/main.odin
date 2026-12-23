@@ -297,6 +297,9 @@ run :: proc() -> int {
 		if expanded, is_skill := skills.expand(&library, prompt, startup); is_skill {
 			prompt = expanded
 		}
+		if args.prompt != "-" { // piped text is data
+			prompt = agent.attach(&gate, prompt, startup)
+		}
 		return prompt_once(&a, &ui, prompt)
 	}
 	interactive := Interactive{&a, &ui, &journal, &hub, &library, cfg.model}

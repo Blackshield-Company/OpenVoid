@@ -12,6 +12,35 @@ Rule: "as good as OpenCode" is a measured claim. Same model, same tasks, both ha
 4. MCP client.
 5. Subagents, skills, plan mode, session resume, hooks.
 6. Full TUI: done, except coloring of source code.
-Later: the rest of the feature survey (research from public sources).
+
+## What is left until the CLI is finished
+
+Compared on 2026-12-23 with the public docs of OpenCode, Claude Code, Claw Code,
+OpenClaw and Hermes Agent. In this order:
+
+1. Typing: own `/commands` from files, `!command`, `@file` with completion. Done.
+2. Permission rules: allow, ask and deny by tool and pattern; "always" as an
+   answer; a mode that accepts edits but asks for commands.
+3. Models: `/model`, named models in the settings, fallback when a server fails,
+   effort, and a limit for replies that think without end.
+4. Tools: a task list the user can see, questions with choices, reading web pages.
+5. Sessions: `/resume` with a list, names, forks, going back to an earlier prompt,
+   export, `/usage`.
+6. Automation: JSON and streamed JSON output of `run`, rules as options.
+7. Agents: own agents from files, several at once, commands in the background.
+8. Memory: `/init`, notes that OpenVoid keeps for a project.
+9. Images in prompts and from `read_file`.
+10. Code intelligence: errors from language servers after an edit.
+11. Interface: themes, key bindings, own status line, external editor, history
+    search, diff view, colored source code, notifications.
+12. MCP over HTTP, MCP prompts, bundles of skills, commands, agents and hooks.
+13. A local server and the Agent Client Protocol: editors, and later the desktop
+    and mobile apps, connect to it.
+14. Worktrees, repeated prompts, `openvoid doctor`, shell completion.
+
+Then: the desktop app and the mobile app.
+
+Not planned for the CLI: chat channels, a messaging gateway, voice, and image
+generation. They belong to an assistant that is always on.
 
 Speed targets to measure: startup time, idle memory, tool execution overhead. Model latency is outside the harness's control.

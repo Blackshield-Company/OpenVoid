@@ -76,7 +76,7 @@ COMMANDS := [?]string{"/clear", "/compact", "/exit", "/help", "/mcp", "/plan", "
 @(private = "file")
 KEYS :: `Enter sends, Alt-Enter or \ and Enter starts a new line
 Esc or Ctrl-C stops the reply, Ctrl-D quits
-Shift-Tab switches plan mode, Tab completes a command
+Shift-Tab switches plan mode, Tab completes a command or an @path
 Ctrl-O shows everything: thoughts, whole results and changes
 Page Up, Page Down and the wheel scroll; hold Shift to select text
 Up and Down go through earlier prompts`
@@ -292,8 +292,9 @@ welcome :: proc(d: ^Desk, restored: []provider.Message) {
 		switch message.role {
 		case .System:
 		case .User:
-			tui.add_text(&d.view, .User, message.content)
-			tui.editor_remember(&d.view.editor, message.content)
+			typed := agent.typed_part(message.content)
+			tui.add_text(&d.view, .User, typed)
+			tui.editor_remember(&d.view.editor, typed)
 		case .Assistant:
 			if strings.trim_space(message.content) != "" {
 				tui.add_text(&d.view, .Answer, message.content)
@@ -479,6 +480,14 @@ handle_key :: proc(d: ^Desk, key: tui.Key) {
 complete :: proc(d: ^Desk) {
 	text := strings.clone(tui.editor_text(&d.view.editor), context.temp_allocator)
 	if !strings.has_prefix(text, "/") || strings.contains_any(text, " \n") {
+		// The gate's folders never change, so this thread may read them.
+		if d.view.editor.cursor == len(text) {
+			completed, matches := agent.complete_path(d.session.agent.gate, text, context.temp_allocator)
+			tui.editor_set(&d.view.editor, completed)
+			if matches > 1 {
+				d.note = "several match"
+			}
+		}
 		return
 	}
 	found, count := "", 0
@@ -493,6 +502,9 @@ complete :: proc(d: ^Desk) {
 	}
 	for skill in d.session.library.skills { // never changes
 		consider(text, fmt.tprintf("/%s", skill.name), &found, &count)
+	}
+	for command in d.session.library.commands {
+		consider(text, fmt.tprintf("/%s", command.name), &found, &count)
 	}
 	if count > 0 {
 		tui.editor_set(&d.view.editor, found)
