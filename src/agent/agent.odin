@@ -38,7 +38,7 @@ Options :: struct {
 	secrets:   []string, // redacted from tool results; not owned
 	max_turns: int,      // 0: DEFAULT_MAX_TURNS
 	context_tokens: int, // size of the model's context; 0: DEFAULT_CONTEXT_TOKENS
-	external:       tools.External,
+	external:       []tools.External, // must outlive the agent
 	instructions:   string, // added to the system prompt, see `load_instructions`
 	restored:       []provider.Message, // an earlier conversation to go on with
 }
@@ -80,9 +80,13 @@ init :: proc(a: ^Agent, options: Options) -> runtime.Allocator_Error {
 	allocator := virtual.arena_allocator(&a.arena)
 	a.history = make([dynamic]provider.Message, allocator)
 	builtin := tools.builtin_specs(context.temp_allocator)
-	a.specs = make([]provider.Tool_Spec, len(builtin) + len(a.external.specs))
-	copy(a.specs, builtin)
-	copy(a.specs[len(builtin):], a.external.specs)
+	specs := make([dynamic]provider.Tool_Spec)
+	append(&specs, ..builtin)
+	for source in a.external {
+		append(&specs, ..source.specs)
+	}
+	shrink(&specs)
+	a.specs = specs[:]
 
 	commands := ""
 	if a.gate.isolation == .Sandboxed {
@@ -216,8 +220,8 @@ step :: proc(a: ^Agent) -> (done: bool, err: provider.Error) {
 			}
 			if is_loop(a, call) {
 				result.output = "you made exactly this call several times in a row, and the result will not change; do something else"
-			} else if is_external(a, call.name) {
-				result = a.external.call(a.external.data, call.name, call.arguments, context.temp_allocator)
+			} else if source := external_source(a, call.name); source != nil {
+				result = source.call(source.data, call.name, call.arguments, context.temp_allocator)
 			} else {
 				result = tools.execute(a.gate, call.name, call.arguments, context.temp_allocator)
 			}
@@ -257,13 +261,15 @@ check_session :: proc(a: ^Agent, err: os.Error) {
 }
 
 @(private)
-is_external :: proc(a: ^Agent, name: string) -> bool {
-	for spec in a.external.specs {
-		if spec.name == name {
-			return true
+external_source :: proc(a: ^Agent, name: string) -> ^tools.External {
+	for &source in a.external {
+		for spec in source.specs {
+			if spec.name == name {
+				return &source
+			}
 		}
 	}
-	return false
+	return nil
 }
 
 @(private)

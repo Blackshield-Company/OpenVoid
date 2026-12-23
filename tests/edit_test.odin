@@ -1,5 +1,6 @@
 package tests
 
+import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:testing"
@@ -70,7 +71,7 @@ edit_file_asks_with_the_change_and_keeps_the_mode :: proc(t: ^testing.T) {
 	testing.expect_value(t, changes.count, 0)
 
 	asker.answer = true
-	testing.expect_value(t, run_tool(&gate, "edit_file", EDIT).output, "replaced lines 1-1")
+	testing.expect_value(t, run_tool(&gate, "edit_file", EDIT).output, "replaced lines 1-1. The file now has:\n1: echo new\n")
 	testing.expect_value(t, get(join(root, "run.sh")), "echo new\n")
 	testing.expect_value(t, mode_of(t, join(root, "run.sh")), os.perm(0o750))
 	testing.expect(t, changes.count == 1 && changes.last.existed && changes.last.before == "echo old\n" && changes.last.after == "echo new\n")
@@ -103,6 +104,20 @@ edit_file_asks_with_the_change_and_keeps_the_mode :: proc(t: ^testing.T) {
 		testing.expect(t, result.failed && strings.contains(result.output, "plan mode"), result.output)
 	}
 	testing.expect(t, !os.exists(join(root, "n")))
+}
+
+@(test)
+edit_file_shows_the_result :: proc(t: ^testing.T) {
+	root := make_dir(t)
+	gate := permissions.Gate{root = root, assume_yes = true}
+	put(t, join(root, "f"), "1\n2\n3\n4\n5\n6\n7\n8\n9\n")
+	result := run_tool(&gate, "edit_file", `{"path":"f","old_text":"5\n","new_text":""}`)
+	testing.expect_value(t, result.output, "replaced lines 5-5. The file now has:\n2: 2\n3: 3\n4: 4\n5: 6\n6: 7\n7: 8\n8: 9\n")
+
+	long := strings.repeat("line\\n", 1000, context.temp_allocator)
+	result = run_tool(&gate, "edit_file", fmt.tprintf(`{{"path":"f","old_text":"4\n","new_text":"%s%s\n"}}`, long, strings.repeat("x", 5000, context.temp_allocator)))
+	testing.expect(t, strings.contains(result.output, "\n15: line\n...\n993: line\n"), result.output)
+	testing.expect(t, len(result.output) < 1000 && strings.has_suffix(result.output, "x...\n1005: 6\n1006: 7\n1007: 8\n"), result.output)
 }
 
 @(test)

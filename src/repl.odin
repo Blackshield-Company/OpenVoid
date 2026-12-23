@@ -7,6 +7,7 @@ import "agent"
 import "interrupt"
 import "mcp"
 import "permissions"
+import "skills"
 import "textutil"
 import "undo"
 
@@ -16,12 +17,13 @@ REPL_HELP :: `/help     this list
 /compact  replace the conversation with a summary, to free context
 /clear    forget the conversation
 /status   model, context, workspace and protections
+/skills   skills; /name uses one
 /mcp      MCP servers and their tools
 /exit     quit (also Ctrl-D)
 Ctrl-C stops a reply. End a line with \ to go on in the next one.`
 
 // Reads prompts until /exit or end of input. Errors do not end the session.
-repl :: proc(a: ^agent.Agent, ui: ^UI, journal: ^undo.Journal, hub: ^mcp.Hub, model: string) -> int {
+repl :: proc(a: ^agent.Agent, ui: ^UI, journal: ^undo.Journal, hub: ^mcp.Hub, library: ^skills.Library, model: string) -> int {
 	ui_banner(ui)
 	if ui.can_ask {
 		fmt.eprintfln("OpenVoid %s, model %s, workspace %s\n/help lists the commands, /exit quits.", VERSION, model, textutil.printable_line(a.gate.root, context.temp_allocator))
@@ -48,6 +50,8 @@ repl :: proc(a: ^agent.Agent, ui: ^UI, journal: ^undo.Journal, hub: ^mcp.Hub, mo
 		case "/plan":
 			a.gate.read_only = !a.gate.read_only
 			fmt.eprintln("Plan mode is on: no file is changed and no command runs." if a.gate.read_only else "Plan mode is off.")
+		case "/skills":
+			show_skills(library)
 		case "/mcp":
 			show_servers(hub)
 		case "/undo":
@@ -66,8 +70,10 @@ repl :: proc(a: ^agent.Agent, ui: ^UI, journal: ^undo.Journal, hub: ^mcp.Hub, mo
 		case "/status":
 			show_status(a, model)
 		case:
-			// A path such as /etc/hosts is no command.
-			if line[0] == '/' && !strings.contains_any(line[1:], "/ \n") {
+			if prompt, is_skill := skills.expand(library, line, context.temp_allocator); is_skill {
+				line = prompt
+			} else if line[0] == '/' && !strings.contains_any(line[1:], "/ \n") {
+				// A path such as /etc/hosts is no command.
 				fmt.eprintfln("Unknown command %s; /help lists them.", textutil.printable_line(line, context.temp_allocator))
 				continue
 			}
@@ -116,6 +122,16 @@ show_undo :: proc(a: ^agent.Agent, journal: ^undo.Journal) {
 	if strings.builder_len(b) > 0 {
 		// Otherwise the model goes on as if its edits were still there.
 		agent.tell(a, fmt.tprintf("(The user took back your last edits. These files are as they were before:%s)", strings.to_string(b)))
+	}
+}
+
+@(private = "file")
+show_skills :: proc(library: ^skills.Library) {
+	if len(library.skills) == 0 {
+		fmt.eprintln("No skills. They are folders with a SKILL.md in ~/.config/openvoid/skills or .agents/skills.")
+	}
+	for skill in library.skills {
+		fmt.eprintfln("/%s  %s", skill.name, textutil.printable_line(skill.description, context.temp_allocator))
 	}
 }
 

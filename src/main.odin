@@ -15,7 +15,9 @@ import "permissions"
 import "provider"
 import "sandbox"
 import "session"
+import "skills"
 import "textutil"
+import "tools"
 import "trust"
 import "undo"
 
@@ -255,12 +257,16 @@ run :: proc() -> int {
 	gate.changed, gate.changed_data = undo.record, &journal
 
 	instructions, sources := agent.load_instructions(&gate, real_home, startup)
+	library := skills.load(&gate, real_home, startup)
+	library.secrets = cfg.secrets
+	instructions = strings.concatenate({instructions, skills.summary(&library, startup)}, startup)
 	instructions = textutil.redact(instructions, cfg.secrets, startup)
 	for source in sources {
 		ui_notice(&ui, fmt.tprintf("instructions from %s", source))
 	}
 
 	a: agent.Agent
+	external := []tools.External{{&hub, mcp.specs(&hub, startup), mcp.call}, skills.external(&library)}
 	if agent.init(&a, {
 		model    = model,
 		gate     = &gate,
@@ -271,7 +277,7 @@ run :: proc() -> int {
 		context_tokens = cfg.context_tokens,
 		instructions   = instructions,
 		restored       = restored,
-		external       = {&hub, mcp.specs(&hub, startup), mcp.call},
+		external       = external,
 	}) != nil {
 		fmt.eprintln("openvoid: out of memory")
 		return EXIT_FAILURE
@@ -279,9 +285,12 @@ run :: proc() -> int {
 	defer agent.destroy(&a)
 
 	if args.command == .Run {
+		if expanded, is_skill := skills.expand(&library, prompt, startup); is_skill {
+			prompt = expanded
+		}
 		return prompt_once(&a, &ui, prompt)
 	}
-	return repl(&a, &ui, &journal, &hub, cfg.model)
+	return repl(&a, &ui, &journal, &hub, &library, cfg.model)
 }
 
 // Asks whether to trust the folder, unless that is already settled.

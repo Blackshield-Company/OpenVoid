@@ -69,7 +69,39 @@ edit_file :: proc(gate: ^permissions.Gate, args: json.Object, allocator: runtime
 	if edit.loose {
 		strings.write_string(&b, " (old_text matched except for white space; the indentation of new_text was adapted to the file)")
 	}
+	if edit.count == 1 {
+		strings.write_string(&b, ". The file now has:\n")
+		write_region(&b, edit.after, edit.line, strings.count(strings.trim_suffix(edit.new, "\n"), "\n") + 1)
+	}
 	return {output = strings.to_string(b)}
+}
+
+// Shows the changed lines and three around them, so that the model need not
+// read the file again to check. Of a long change only both ends are shown.
+@(private = "file")
+write_region :: proc(b: ^strings.Builder, text: string, line, count: int) {
+	AROUND :: 3
+	SHOWN  :: 12 // of the changed lines, at each end
+	WIDTH  :: 300
+	rest, number, skipped := text, 0, false
+	for each in strings.split_lines_iterator(&rest) {
+		number += 1
+		if number < line - AROUND {
+			continue
+		}
+		if number >= line + count + AROUND {
+			break
+		}
+		if number >= line + SHOWN && number < line + count - SHOWN {
+			if !skipped {
+				strings.write_string(b, "...\n")
+			}
+			skipped = true
+			continue
+		}
+		shown := each[:min(len(each), WIDTH)]
+		fmt.sbprintf(b, "%d: %s%s\n", number, strings.to_valid_utf8(shown, "", context.temp_allocator), "..." if len(shown) < len(each) else "")
+	}
 }
 
 Edit :: struct {
