@@ -252,8 +252,10 @@ OpenVoid's own settings, `.env` files and key folders such as `~/.ssh`. Commands
 run without the sandbox, web pages may be on your own network, and nothing asks first. Paths may start with `~/`.
 
 What stays: your own [rules](docs/permissions.md), plan mode, trusting a new folder
-once, and a question before a command that would wipe a disk or your home
-directory. `--no-full-access` turns it off for one session.
+once, and a question before a command that would plainly wipe a disk or your whole
+home directory. Deleting a folder in it, such as `~/Projects`, does not ask.
+`--no-full-access` turns it off for one session. The full-screen view shows
+`FULL ACCESS` while it is on. `config.json` must be private: `chmod 600`.
 
 ### What this does not stop
 

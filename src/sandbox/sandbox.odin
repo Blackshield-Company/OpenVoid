@@ -129,6 +129,13 @@ arguments :: proc(bwrap: string, options: Options, allocator := context.allocato
 			continue
 		}
 		hidden_with_home := permissions.within(home, real) && !permissions.within(root, real)
+		// A mount cannot be renamed, but the directories above it can: that would
+		// bring the store back under a new name. So they become mounts too.
+		if permissions.within(root, real) {
+			for parent := os.dir(real); parent != root && permissions.within(root, parent); parent = os.dir(parent) {
+				add(&mounts, parent, "--bind", parent, parent)
+			}
+		}
 		switch {
 		case hidden_with_home:
 		case os.is_directory(real): add(&mounts, real, "--tmpfs", real, "--remount-ro", real)

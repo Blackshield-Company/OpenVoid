@@ -352,6 +352,9 @@ load_file :: proc(path: string, allocator := context.allocator) -> (settings: Ov
 			if settings.full_access, is_boolean = value.(json.Boolean); !is_boolean {
 				return {}, {}, fmt.aprintf("%s: %q must be true or false", path, key, allocator = allocator)
 			}
+			if info, stat_err := os.stat(path, context.temp_allocator); settings.full_access && (stat_err != nil || info.mode & os.perm(0o022) != {}) {
+				return {}, {}, fmt.aprintf("%s turns on full access, but other users can change it; check it, then run: chmod 600 %s", path, path, allocator = allocator)
+			}
 			continue
 		}
 		target: ^string

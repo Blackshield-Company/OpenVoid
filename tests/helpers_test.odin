@@ -162,6 +162,12 @@ background_commands :: proc(t: ^testing.T) {
 	testing.expect(t, time.tick_since(start) < 2 * time.Second)
 	testing.expect(t, !os.exists(fmt.tprintf("/proc/%d", pid)))
 
+	// Also when they have only just been started.
+	for _ in 0 ..< 20 {
+		run(source, "start_command", `{"command":"sleep 1000"}`)
+		tools.jobs_destroy(&jobs)
+	}
+
 	// The same rules as for other commands.
 	gate.read_only = true
 	testing.expect(t, strings.contains(run(source, "start_command", `{"command":"touch x"}`), "plan mode"))

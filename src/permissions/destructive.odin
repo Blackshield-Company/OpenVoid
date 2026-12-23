@@ -47,6 +47,11 @@ scan :: proc(command, root, home: string, depth: int, only_wipes: bool) -> strin
 			directory = expand(words[1] if len(words) > 1 else "~", directory, home)
 			continue
 		}
+		for word, i in words {
+			if strings.has_prefix(word, ">") && (is_disk(strings.trim_left(word, ">|")) || i + 1 < len(words) && is_disk(words[i + 1])) {
+				return "it writes directly to a disk"
+			}
+		}
 		for start in 0 ..< len(words) {
 			if !may_start_command(words, start) {
 				continue
@@ -92,6 +97,13 @@ check :: proc(name: string, words: []string, directory, root, home: string, dept
 		for word in arguments {
 			if strings.has_prefix(word, "of=/dev/") && !is_harmless_device(word[len("of="):]) {
 				return "it writes directly to a device"
+			}
+		}
+
+	case "wipefs", "blkdiscard", "shred", "sgdisk", "tee":
+		for word in arguments {
+			if is_disk(word) {
+				return "it writes directly to a disk"
 			}
 		}
 
@@ -196,6 +208,20 @@ expand :: proc(word, directory, home: string) -> string {
 	}
 	cleaned, _ := os.clean_path(path, context.temp_allocator)
 	return cleaned
+}
+
+@(private = "file")
+is_disk :: proc(path: string) -> bool {
+	name := strings.trim_prefix(path, "/dev/")
+	if len(name) == len(path) {
+		return false
+	}
+	for start in ([]string{"sd", "hd", "vd", "nvme", "mmcblk", "md", "dm-", "mapper/", "disk/"}) {
+		if strings.has_prefix(name, start) {
+			return true
+		}
+	}
+	return false
 }
 
 @(private = "file")

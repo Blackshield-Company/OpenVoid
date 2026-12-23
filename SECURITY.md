@@ -124,7 +124,9 @@ What a sandboxed command can still do:
 - **Exploit a bug in the kernel.** This is a sandbox, not a virtual machine.
 
 If the workspace is your home directory or a folder above it, the sandbox hides
-only the credential stores.
+only the credential stores. Commands can then still change files that other
+programs run, such as `~/.bashrc`, and so get out of the sandbox later. Start
+OpenVoid in a project instead.
 
 Without a working bubblewrap, OpenVoid says so and asks before every command,
 also with `--yes`. With `--no-sandbox`, commands have your full rights, and only
@@ -134,14 +136,22 @@ OpenVoid's own API keys are removed from their environment.
 
 `full_access` in `config.json` and `--full-access` turn off the file tool rules,
 the approvals, the command sandbox and most of the destructive command check. A
-project cannot turn it on. Then the model, and whoever gets text in front of it
-through a web page, a file or an MCP server, can do whatever your account can:
-read your keys and send them away, change your shell's startup files, or add MCP
-servers and hooks for the next start. It can also change its own rules.
+project cannot turn it on, and neither can the model: no tool may write OpenVoid's
+settings, and the sandbox hides them. This does not hold with `--no-sandbox`, nor
+for hooks and MCP servers, which run outside the sandbox. OpenVoid refuses
+`full_access` in a `config.json` that others can write. Then the model, and
+whoever gets text in front of it through a web page, a file or an MCP server, can
+do whatever your account can: read your keys and send them away, change your
+shell's startup files, or add MCP servers and hooks for the next start. It can
+also change its own rules.
 
-Folder trust, plan mode and your rules still hold for its tools, and a command that
-plainly wipes a disk or your home directory still asks. OpenVoid still redacts its
-own API keys from what the model sees. Use it on a computer you have backups of.
+Folder trust, plan mode and your rules still hold for its tools, and a command
+that plainly wipes a disk or your whole home directory still asks. That check only
+reads the text of the command: `rm -rf ~/Projects`, `chmod -R` or a script that
+deletes things run without a question. Links in a project that lead out of it are
+still not followed when OpenVoid reads instructions and skills at the start.
+OpenVoid still redacts its own API keys from what the model sees. Use it on a
+computer you have backups of.
 
 ### Rules
 

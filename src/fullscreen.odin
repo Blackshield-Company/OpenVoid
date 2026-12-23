@@ -63,6 +63,7 @@ Event :: struct {
 Status :: struct {
 	used, limit: int,
 	plan, edits: bool,
+	full:        bool, // full access
 }
 
 // A key within this time after a question was still meant for the text before.
@@ -99,7 +100,7 @@ screen_push :: proc(s: ^Screen, event: Event) {
 
 screen_status :: proc(s: ^Screen) {
 	a := s.session.agent
-	screen_push(s, {kind = .Status, text = models.label(models.current(s.session.models)), status = {agent.context_used(a), agent.context_limit(a), a.gate.read_only, a.gate.accept_edits}})
+	screen_push(s, {kind = .Status, text = models.label(models.current(s.session.models)), status = {agent.context_used(a), agent.context_limit(a), a.gate.read_only, a.gate.accept_edits, a.gate.full_access}})
 }
 
 // Called by the worker. Waits for the person.
@@ -333,7 +334,7 @@ full_screen :: proc(session: ^Interactive, restored: []provider.Message) -> int 
 welcome :: proc(d: ^Desk, restored: []provider.Message) {
 	a := d.session.agent
 	d.model = strings.clone(models.label(models.current(d.session.models)))
-	d.status = {agent.context_used(a), agent.context_limit(a), a.gate.read_only, a.gate.accept_edits}
+	d.status = {agent.context_used(a), agent.context_limit(a), a.gate.read_only, a.gate.accept_edits, a.gate.full_access}
 	no_color := os.get_env("NO_COLOR", context.temp_allocator)
 	d.view.color = no_color == ""
 	_, columns := tui.terminal_size()
@@ -605,6 +606,8 @@ show_state :: proc(d: ^Desk) {
 	fmt.sbprintf(&b, "  %s  context %d%%", d.model, d.status.used * 100 / max(d.status.limit, 1))
 	if d.status.plan {
 		strings.write_string(&b, "  PLAN MODE")
+	} else if d.status.full {
+		strings.write_string(&b, "  FULL ACCESS")
 	} else if d.status.edits {
 		strings.write_string(&b, "  ACCEPTS EDITS")
 	}

@@ -166,6 +166,12 @@ sandbox_hides_credential_stores_in_the_workspace :: proc(t: ^testing.T) {
 	testing.expect_value(t, get(join(box.home, ".ssh/id")), "PRIVATE")
 	testing.expect_value(t, get(join(box.home, "dotfiles/aws/credentials")), "PRIVATE")
 	testing.expect(t, !os.exists(join(box.home, ".ssh/planted")))
+
+	// Nor under a new name.
+	in_box(&box, "mv dotfiles moved; mv .ssh moved-ssh; true")
+	result = in_box(&box, "cat moved/aws/credentials moved-ssh/id; true")
+	testing.expect(t, !strings.contains(result.output, "PRIVATE"), result.output)
+	testing.expect_value(t, get(join(box.home, "dotfiles/aws/credentials")), "PRIVATE")
 }
 
 @(test)

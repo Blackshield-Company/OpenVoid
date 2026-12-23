@@ -189,7 +189,7 @@ follow_job :: proc(data: rawptr) {
 	open := true
 	for !state.exited {
 		if intrinsics.atomic_load(&job.stop) {
-			kill_group(job.process)
+			kill_running(job.process)
 			state, _ = os.process_wait(job.process)
 			break
 		}

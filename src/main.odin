@@ -245,6 +245,11 @@ run :: proc() -> int {
 	if args.no_sandbox || gate.full_access {
 		gate.isolation = .Disabled
 	} else {
+		if permissions.within(root, real_home) {
+			// The sandbox can only hide what exists, and a command could create
+			// the rest: settings of its own for the next start.
+			os.mkdir_all(fmt.tprintf("%s/.config/openvoid", real_home), os.perm(0o700))
+		}
 		// First, so that the trial run of the sandbox includes it.
 		sockets_isolated := sandbox.isolate_abstract_sockets()
 		sandboxed: bool
@@ -311,8 +316,14 @@ run :: proc() -> int {
 	defer undo.destroy(&journal)
 	gate.changed, gate.changed_data = undo.record, &journal
 
-	instructions, sources := agent.load_instructions(&gate, real_home, startup)
-	library := skills.load(&gate, real_home, startup)
+	// Full access is for the model. A link in the project must not decide what is
+	// sent before anyone has typed a word.
+	project_gate := gate
+	project_gate.full_access = false
+	project_gate.credentials = credentials.path(home, startup)
+	project_gate.stores = permissions.credential_stores(real_home, startup)
+	instructions, sources := agent.load_instructions(&project_gate, real_home, startup)
+	library := skills.load(&project_gate, real_home, startup)
 	library.secrets = cfg.secrets
 	book: notes.Book
 	notes.init(&book, &gate, real_home, cfg.secrets, startup)

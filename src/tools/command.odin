@@ -106,7 +106,7 @@ shell :: proc(
 		timed_out = timed_out || time.tick_since(start) > timeout
 		cancelled = cancelled || interrupt.requested()
 		if !state.exited && (timed_out || cancelled) {
-			kill_group(process)
+			kill_running(process)
 			state, _ = os.process_wait(process)
 			break
 		}
@@ -232,6 +232,15 @@ drain :: proc(reader: ^os.File, output: ^Output) -> (read_any: bool) {
 @(private)
 kill_group :: proc(process: os.Process) {
 	posix.killpg(posix.pid_t(process.pid), .SIGKILL)
+}
+
+// For a child that has not been waited for. In the moment before setsid runs,
+// there is no group yet, and only the child itself can be hit.
+@(private)
+kill_running :: proc(process: os.Process) {
+	if posix.killpg(posix.pid_t(process.pid), .SIGKILL) != .OK {
+		posix.kill(posix.pid_t(process.pid), .SIGKILL)
+	}
 }
 
 // The environment without the API keys, which commands have no use for. Unless
