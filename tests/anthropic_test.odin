@@ -334,7 +334,7 @@ anthropic_wait_ends_on_ctrl_c :: proc(t: ^testing.T) {
 @(test)
 anthropic_key_is_not_in_errors_or_redirects :: proc(t: ^testing.T) {
 	body := fmt.tprintf(`{{"error":{{"type":"authentication_error","message":"bad key %s"}}}}`, FAKE_KEY)
-	for reply in ([]string{error_reply(401, body), error_reply(502, FAKE_KEY)}) {
+	for reply in ([]string{error_reply(401, body), error_reply(400, FAKE_KEY)}) {
 		_, err, _ := ask_claude(t, {reply})
 		testing.expect(t, strings.contains(err.message, "[redacted]"), err.message)
 		testing.expect(t, !strings.contains(err.message, FAKE_KEY))

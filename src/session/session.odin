@@ -37,7 +37,7 @@ Message_Record :: struct {
 }
 
 open :: proc(home: string, secrets: []string, allocator := context.allocator) -> (s: Session, err: os.Error) {
-	dir := fmt.tprintf("%s/.local/share/openvoid/sessions", home)
+	dir := directory(home)
 	if dir_err := os.mkdir_all(dir, os.perm(0o700)); dir_err != nil && dir_err != .Exist {
 		return {}, dir_err
 	}
@@ -94,6 +94,18 @@ write_message :: proc(s: ^Session, message: provider.Message) -> os.Error {
 		tool_call_id = clean(s, message.tool_call_id),
 		status       = "error" if message.failed else "",
 	})
+}
+
+// Records that the conversation was replaced with `summary`, or cleared.
+write_restart :: proc(s: ^Session, summary: string) -> os.Error {
+	return write(s, Restart_Record{timestamp(), "restart", clean(s, summary)})
+}
+
+@(private)
+Restart_Record :: struct {
+	time:    string,
+	type:    string,
+	content: string,
 }
 
 @(private)

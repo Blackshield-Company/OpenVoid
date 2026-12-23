@@ -1,0 +1,187 @@
+package session
+
+import "core:encoding/json"
+import "core:fmt"
+import "core:os"
+import "core:slice"
+import "core:strings"
+
+import "../provider"
+import "../textutil"
+
+MAX_SESSION_BYTES :: 256 * 1024 * 1024
+
+// One transcript, for a list.
+Summary :: struct {
+	id:        string, // the file name without its extension
+	workspace: string,
+	title:     string, // the first prompt, "" if there is none
+}
+
+@(private)
+directory :: proc(home: string) -> string {
+	return fmt.tprintf("%s/.local/share/openvoid/sessions", home)
+}
+
+// The transcripts of a workspace that contain a prompt, newest first.
+list :: proc(home, workspace: string, limit: int, allocator := context.allocator) -> []Summary {
+	result := make([dynamic]Summary, allocator)
+	entries, err := os.read_all_directory_by_path(directory(home), context.temp_allocator)
+	if err != nil {
+		return result[:]
+	}
+	slice.sort_by(entries, proc(a, b: os.File_Info) -> bool { return a.name > b.name })
+	for entry in entries {
+		if len(result) >= limit {
+			break
+		}
+		if entry.type != .Regular || !strings.has_suffix(entry.name, ".jsonl") {
+			continue
+		}
+		summary, ok := summarize(entry.fullpath, allocator)
+		if ok && summary.workspace == workspace && summary.title != "" {
+			summary.id = strings.clone(strings.trim_suffix(entry.name, ".jsonl"), allocator)
+			append(&result, summary)
+		}
+	}
+	return result[:]
+}
+
+// Reads the start of a transcript only; some are long.
+@(private)
+summarize :: proc(path: string, allocator := context.allocator) -> (summary: Summary, ok: bool) {
+	file, err := os.open(path)
+	if err != nil {
+		return
+	}
+	defer os.close(file)
+	buffer := make([]byte, 256 * 1024, context.temp_allocator)
+	count, _ := os.read_full(file, buffer)
+	text := string(buffer[:count])
+	for line in strings.split_lines_iterator(&text) {
+		record, valid := textutil.parse_object(line, context.temp_allocator)
+		if !valid {
+			break
+		}
+		type, _ := textutil.string_field(record, "type")
+		role, _ := textutil.string_field(record, "role")
+		if type == "start" && summary.workspace == "" {
+			workspace, _ := textutil.string_field(record, "workspace")
+			summary.workspace = strings.clone(workspace, allocator)
+		} else if type == "message" && role == "user" {
+			content, _ := textutil.string_field(record, "content")
+			summary.title = strings.clone(content, allocator)
+			return summary, true
+		}
+	}
+	return summary, summary.workspace != ""
+}
+
+// Opens a transcript to go on with it, and returns its conversation without
+// the system prompt. `problem` is empty on success.
+resume :: proc(home, id, workspace: string, secrets: []string, allocator := context.allocator) -> (s: Session, messages: []provider.Message, problem: string) {
+	for c in id {
+		switch c {
+		case '0' ..= '9', 'T', 'Z', '.', '-':
+		case:
+			return {}, nil, "that is not a session id; see 'openvoid sessions'"
+		}
+	}
+	path := fmt.aprintf("%s/%s.jsonl", directory(home), id, allocator = allocator)
+	info, stat_err := os.lstat(path, context.temp_allocator)
+	if id == "" || stat_err != nil || info.type != .Regular {
+		return {}, nil, "there is no such session; see 'openvoid sessions'"
+	}
+	if info.size > MAX_SESSION_BYTES {
+		return {}, nil, "the session is too large"
+	}
+	data, read_err := os.read_entire_file(path, allocator)
+	if read_err != nil {
+		return {}, nil, "cannot read the session"
+	}
+	summary, _ := summarize(path, context.temp_allocator)
+	if summary.workspace != workspace {
+		return {}, nil, fmt.aprintf("that session belongs to %s; start OpenVoid there", summary.workspace, allocator = allocator)
+	}
+	messages = parse_messages(string(data), allocator)
+
+	file, open_err := os.open(path, {.Write, .Append})
+	if open_err != nil {
+		return {}, nil, "cannot write to the session"
+	}
+	s = {file = file, path = path, secrets = secrets}
+	if len(data) > 0 && data[len(data) - 1] != '\n' {
+		os.write_string(file, "\n") // the last run was cut off within a line
+	}
+	return s, messages, ""
+}
+
+// Rebuilds a conversation that a server accepts: every tool call gets exactly
+// one result, right after it, whatever happened to the file.
+parse_messages :: proc(data: string, allocator := context.allocator) -> []provider.Message {
+	messages := make([dynamic]provider.Message, allocator)
+	open_calls := make([dynamic]string, context.temp_allocator)
+	close_calls :: proc(messages: ^[dynamic]provider.Message, open_calls: ^[dynamic]string) {
+		for id in open_calls {
+			append(messages, provider.Message{role = .Tool, content = "error: the session ended before this was done", tool_call_id = id, failed = true})
+		}
+		clear(open_calls)
+	}
+
+	text := data
+	for line in strings.split_lines_iterator(&text) {
+		record, valid := textutil.parse_object(line, allocator)
+		if !valid {
+			continue
+		}
+		content, _ := textutil.string_field(record, "content")
+		type, _ := textutil.string_field(record, "type")
+		if type == "restart" {
+			clear(&messages)
+			clear(&open_calls)
+			if content != "" {
+				append(&messages, provider.Message{role = .User, content = content})
+			}
+			continue
+		}
+		if type != "message" {
+			continue
+		}
+		role, _ := textutil.string_field(record, "role")
+		switch role {
+		case "user":
+			close_calls(&messages, &open_calls)
+			append(&messages, provider.Message{role = .User, content = content})
+
+		case "assistant":
+			close_calls(&messages, &open_calls)
+			values, _ := record["tool_calls"].(json.Array)
+			calls := make([dynamic]provider.Tool_Call, allocator)
+			for value in values {
+				call, _ := value.(json.Object)
+				id, has_id := textutil.string_field(call, "id")
+				name, has_name := textutil.string_field(call, "name")
+				arguments, _ := textutil.string_field(call, "arguments")
+				if _, is_object := textutil.parse_object(arguments, context.temp_allocator); !is_object {
+					arguments = "{}"
+				}
+				if has_id && has_name {
+					append(&calls, provider.Tool_Call{id, name, arguments})
+					append(&open_calls, id)
+				}
+			}
+			append(&messages, provider.Message{role = .Assistant, content = content, tool_calls = calls[:]})
+
+		case "tool":
+			id, _ := textutil.string_field(record, "tool_call_id")
+			status, _ := textutil.string_field(record, "status")
+			at, expected := slice.linear_search(open_calls[:], id)
+			if expected {
+				ordered_remove(&open_calls, at)
+				append(&messages, provider.Message{role = .Tool, content = content, tool_call_id = id, failed = status == "error"})
+			}
+		}
+	}
+	close_calls(&messages, &open_calls)
+	return messages[:]
+}

@@ -12,7 +12,10 @@ Command :: enum {
 	Logout,
 	Trust_List,
 	Trust_Remove,
+	Sessions,
 }
+
+LATEST :: "latest"
 
 Args :: struct {
 	command:    Command,
@@ -23,6 +26,8 @@ Args :: struct {
 	no_sandbox: bool,
 	no_network: bool,   // for commands
 	folder:     string, // of `trust remove`
+	plan:       bool,   // start in plan mode
+	resume:     string, // a session id, or LATEST
 }
 
 // Parses arguments, without the program name. `problem` is empty on success.
@@ -40,6 +45,8 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 				return parse_auth(argv[i + 1:])
 			case args.command == .Repl && arg == "trust" && !only_positional:
 				return parse_trust(argv[i + 1:])
+			case args.command == .Repl && arg == "sessions" && !only_positional:
+				args.command = .Sessions
 			case args.command == .Run && !have_prompt:
 				args.prompt = arg
 				have_prompt = true
@@ -55,7 +62,7 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 		has_inline := strings.contains(arg, "=")
 
 		switch name {
-		case "--provider", "--model", "--base-url", "--anthropic-base-url":
+		case "--provider", "--model", "--base-url", "--anthropic-base-url", "--context-tokens", "--max-turns", "--resume":
 			value := inline_value
 			if !has_inline {
 				i += 1
@@ -70,6 +77,9 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 			case "--provider":           args.flags.provider = value
 			case "--model":              args.flags.model = value
 			case "--base-url":           args.flags.base_url = value
+			case "--context-tokens":     args.flags.context_tokens = value
+			case "--max-turns":          args.flags.max_turns = value
+			case "--resume":             args.resume = value
 			case "--anthropic-base-url": args.flags.anthropic_base_url = value
 			}
 			continue
@@ -86,6 +96,10 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 			args.assume_yes = true
 		case "--trust":
 			args.trust = true
+		case "--continue", "-c":
+			args.resume = LATEST
+		case "--plan":
+			args.plan = true
 		case "--no-sandbox":
 			args.no_sandbox = true
 		case "--no-network":

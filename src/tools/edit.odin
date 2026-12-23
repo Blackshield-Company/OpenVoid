@@ -292,10 +292,18 @@ read_text :: proc(path: string, limit: int) -> (data: []byte, problem: string) {
 	return data, ""
 }
 
-// Writes a file so that it has either the old or the new content, never a
-// part of it, and tells the gate's listener.
+// Writes a file and tells the gate's listener.
 @(private)
 replace_file :: proc(gate: ^permissions.Gate, path, before, after: string, existed: bool) -> (problem: string) {
+	if problem = write_atomically(path, after, existed); problem == "" && gate.changed != nil {
+		gate.changed(gate.changed_data, {path, existed, before, after})
+	}
+	return
+}
+
+// Writes a file so that it has either the old or the new content, never a part
+// of it. `path` must be canonical. With `existed`, the file keeps its permissions.
+write_atomically :: proc(path, content: string, existed: bool) -> (problem: string) {
 	if err := os.mkdir_all(os.dir(path)); err != nil && err != .Exist {
 		return fmt.tprintf("cannot create directory: %s", os.error_string(err))
 	}
@@ -321,7 +329,7 @@ replace_file :: proc(gate: ^permissions.Gate, path, before, after: string, exist
 		}
 	}
 	if err == nil {
-		_, err = os.write_string(file, after)
+		_, err = os.write_string(file, content)
 	}
 	if close_err := os.close(file); err == nil {
 		err = close_err
@@ -331,9 +339,6 @@ replace_file :: proc(gate: ^permissions.Gate, path, before, after: string, exist
 	}
 	if err != nil {
 		return fmt.tprintf("cannot write file: %s", os.error_string(err))
-	}
-	if gate.changed != nil {
-		gate.changed(gate.changed_data, {path, existed, before, after})
 	}
 	return ""
 }

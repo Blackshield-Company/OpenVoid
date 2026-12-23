@@ -4,8 +4,8 @@ import "base:runtime"
 import "core:encoding/json"
 import "core:fmt"
 import "core:strings"
+import "core:time"
 
-import "../interrupt"
 import "../textutil"
 
 // OpenAI-compatible chat completions with streaming.
@@ -14,15 +14,17 @@ OpenAI :: struct {
 	url:       string,
 	model:     string,
 	api_key:   string,
+	backoff:   time.Duration,
 	allocator: runtime.Allocator,
 }
 
-openai_make :: proc(base_url, model, api_key: string, allocator := context.allocator) -> Provider {
+openai_make :: proc(base_url, model, api_key: string, backoff := FIRST_BACKOFF, allocator := context.allocator) -> Provider {
 	o := new(OpenAI, allocator)
 	o^ = {
 		url       = strings.concatenate({base_url, "/chat/completions"}, allocator),
 		model     = strings.clone(model, allocator),
 		api_key   = strings.clone(api_key, allocator),
+		backoff   = backoff,
 		allocator = allocator,
 	}
 	return {data = o, complete = openai_complete, destroy = openai_destroy}
@@ -43,8 +45,14 @@ openai_complete :: proc(data: rawptr, request: Request, sink: Sink, allocator :=
 
 	body, encoded := encode_request(o.model, request, context.temp_allocator)
 	if !encoded {
-		return {}, failed(o, "cannot encode the request", allocator)
+		return {}, {.Failed, strings.clone("cannot encode the request", allocator)}
 	}
+	return with_retries(o, body, sink, o.api_key, o.backoff, allocator, openai_attempt)
+}
+
+@(private)
+openai_attempt :: proc(data: rawptr, body: []byte, sink: Sink, allocator: runtime.Allocator) -> (message: Message, failure: Failure) {
+	o := (^OpenAI)(data)
 	authorization := [1]string{fmt.tprintf("Authorization: Bearer %s", o.api_key)}
 	headers := authorization[:] if o.api_key != "" else nil
 
@@ -55,23 +63,18 @@ openai_complete :: proc(data: rawptr, request: Request, sink: Sink, allocator :=
 		return assembler_apply((^Assembler)(user), data)
 	})
 
-	if interrupt.requested() {
-		return {}, {kind = .Interrupted, message = strings.clone("interrupted", allocator)}
-	}
 	if reply.status != 0 && reply.status != 200 {
-		text := fmt.tprintf("HTTP %d from the server: %s", reply.status, http_error_text(reply.body))
-		return {}, failed(o, text, allocator)
+		return {}, http_failure(reply)
 	}
 	// An assembler problem also aborts the transfer; its message says more.
 	if reply.problem != "" && strings.builder_len(assembler.problem) == 0 {
-		return {}, failed(o, fmt.tprintf("request failed: %s", reply.problem), allocator)
+		return {}, {message = fmt.tprintf("request failed: %s", reply.problem)}
 	}
-
+	err: Error
 	message, err = assembler_finish(&assembler, allocator)
 	if err.kind != .None {
-		text := err.message
-		err = failed(o, text, allocator)
-		delete(text, allocator)
+		failure.message = strings.clone(err.message, context.temp_allocator)
+		delete(err.message, allocator)
 	}
 	return
 }
@@ -85,12 +88,6 @@ http_error_text :: proc(body: string) -> string {
 	}
 	text := strings.trim_space(body)
 	return text if text != "" else "empty response"
-}
-
-// Servers may echo the key back in an error, so every message is redacted.
-@(private)
-failed :: proc(o: ^OpenAI, message: string, allocator: runtime.Allocator) -> Error {
-	return {.Failed, textutil.redact(message, {o.api_key}, allocator)}
 }
 
 @(private)
@@ -131,6 +128,9 @@ Wire_Tool :: struct {
 Wire_Request :: struct {
 	model:    string,
 	stream:   bool,
+	stream_options: struct {
+		include_usage: bool,
+	},
 	messages: []Wire_Message,
 	tools:    []Wire_Tool `json:"tools,omitempty"`,
 }
@@ -141,6 +141,7 @@ encode_request :: proc(model: string, request: Request, allocator := context.all
 	wire := Wire_Request {
 		model    = model,
 		stream   = true,
+		stream_options = {include_usage = true},
 		messages = make([]Wire_Message, len(request.messages), context.temp_allocator),
 		tools    = make([]Wire_Tool, len(request.tools), context.temp_allocator),
 	}
@@ -155,6 +156,6 @@ encode_request :: proc(model: string, request: Request, allocator := context.all
 		parameters := textutil.parse_object(tool.parameters, context.temp_allocator) or_return
 		wire.tools[i] = {"function", {tool.name, tool.description, parameters}}
 	}
-	data, err := json.marshal(wire, {}, allocator)
+	data, err := json.marshal(wire, {sort_maps_by_key = true}, allocator) // the same every time, for prompt caches
 	return data, err == nil
 }

@@ -47,8 +47,9 @@ config_reads_environment_variables :: proc(t: ^testing.T) {
 	names := [?]string {
 		config.ENV_PROVIDER, config.ENV_BASE_URL, config.ENV_MODEL, config.ENV_API_KEY,
 		config.ENV_ANTHROPIC_BASE_URL, config.ENV_ANTHROPIC_MODEL, config.ENV_ANTHROPIC_API_KEY,
+		config.ENV_CONTEXT_TOKENS, config.ENV_MAX_TURNS,
 	}
-	values := [?]string{"anthropic", "http://env/v1", "env-model", "env-key", "https://claude", "claude-env", "claude-key"}
+	values := [?]string{"anthropic", "http://env/v1", "env-model", "env-key", "https://claude", "claude-env", "claude-key", "9000", "7"}
 	for name, i in names {
 		testing.expect_value(t, os.set_env(name, values[i]), nil)
 	}
@@ -58,7 +59,7 @@ config_reads_environment_variables :: proc(t: ^testing.T) {
 	testing.expect_value(
 		t,
 		config.from_environment(context.temp_allocator),
-		config.Overrides{"anthropic", "http://env/v1", "env-model", "env-key", "https://claude", "claude-env", "claude-key"},
+		config.Overrides{"anthropic", "http://env/v1", "env-model", "env-key", "https://claude", "claude-env", "claude-key", "9000", "7"},
 	)
 }
 
@@ -204,4 +205,21 @@ args_auth_never_takes_or_repeats_a_key :: proc(t: ^testing.T) {
 		testing.expectf(t, problem != "", "accepted %v", argv)
 		testing.expectf(t, !strings.contains(problem, "sk-fake"), "repeated the key: %s", problem)
 	}
+}
+
+@(test)
+config_checks_numbers :: proc(t: ^testing.T) {
+	home := make_dir(t)
+	cfg, problem := config.load(home, {}, {}, context.temp_allocator)
+	testing.expect(t, problem == "" && cfg.context_tokens == 128_000 && cfg.max_turns == 100)
+	write_config(t, home, `{"context_tokens":50000,"max_turns":"5"}`)
+	cfg, problem = config.load(home, {}, {max_turns = "6"}, context.temp_allocator)
+	testing.expect(t, problem == "" && cfg.context_tokens == 50_000 && cfg.max_turns == 6, problem)
+	for flags in ([]config.Overrides{{context_tokens = "100"}, {context_tokens = "x"}, {max_turns = "0"}, {max_turns = "1.5"}}) {
+		_, problem = config.load(home, {}, flags, context.temp_allocator)
+		testing.expect(t, strings.contains(problem, "whole number"), problem)
+	}
+	put(t, join(home, ".config/openvoid/config.json"), `{"context_tokens":50000.5}`)
+	_, problem = config.load(home, {}, {}, context.temp_allocator)
+	testing.expect(t, problem != "")
 }

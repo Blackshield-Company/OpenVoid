@@ -13,6 +13,9 @@ parse_object :: proc(data: string, allocator := context.allocator) -> (object: j
 	if !has_valid_strings(data) {
 		return
 	}
+	// The parser cleans up after a syntax error with the context's allocator,
+	// not with its own, so they must be the same.
+	context.allocator = allocator
 	parser := json.make_parser(data, .JSON, false, allocator)
 	value, err := json.parse_value(&parser)
 	if err != nil || parser.curr_token.kind != .EOF {

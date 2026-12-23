@@ -1,0 +1,125 @@
+package agent
+
+import "base:runtime"
+import "core:fmt"
+import "core:mem/virtual"
+import "core:strings"
+
+import "../provider"
+import "../session"
+
+DEFAULT_CONTEXT_TOKENS :: 128_000
+// Room for the summary and for the results of one more turn.
+COMPACT_PERCENT :: 80
+
+@(private)
+COMPACT_PROMPT :: "The conversation is about to be shortened: everything above will be replaced with your next message. " +
+	"Write a summary that lets you go on without it. Do not call tools. Include: what the user wants, with all requirements and " +
+	"decisions; what is done, with file paths and names; what you learned about the code that is needed later; what failed and why; " +
+	"the exact state now; and the next steps. Be complete but brief, and do not invent anything."
+
+// About how many tokens the next request has: what the server counted last,
+// and an estimate on the high side for what was added since.
+context_used :: proc(a: ^Agent) -> int {
+	bytes := 0
+	for message in a.history[a.counted:] {
+		bytes += len(message.content) + len(message.tool_call_id)
+		for call in message.tool_calls {
+			bytes += len(call.name) + len(call.arguments)
+		}
+	}
+	return a.counted_tokens + bytes / 3
+}
+
+@(private)
+is_nearly_full :: proc(a: ^Agent) -> bool {
+	// A short history cannot be shortened further.
+	return len(a.history) > 3 && context_used(a) > a.context_tokens / 100 * COMPACT_PERCENT
+}
+
+// Replaces the conversation with a summary written by the model. On an error
+// it stays as it is.
+compact :: proc(a: ^Agent) -> (err: provider.Error) {
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	if len(a.history) < 2 {
+		return
+	}
+	// The same beginning as always, so that the prompt cache still helps.
+	messages := make([]provider.Message, len(a.history) + 1, context.temp_allocator)
+	copy(messages, a.history[:])
+	messages[len(a.history)] = {role = .User, content = COMPACT_PROMPT}
+
+	reply: provider.Message
+	reply, err = a.model.complete(a.model.data, {messages, a.specs}, {data = a.observer.data, warn = a.observer.warning}, context.temp_allocator)
+	if err.kind != .None {
+		err.message = strings.clone(err.message, virtual.arena_allocator(&a.arena))
+		return
+	}
+	report_usage(a, reply)
+	if strings.trim_space(reply.content) == "" {
+		return {.Failed, "the model wrote no summary"}
+	}
+
+	request := ""
+	#reverse for message in a.history {
+		if message.role == .User {
+			request = message.content
+			break
+		}
+	}
+	text := fmt.tprintf(
+		"Summary of the conversation so far:\n\n%s\n\nThe latest message from the user, word for word:\n\n%s",
+		reply.content, request,
+	)
+	if start_over(a, {{role = .User, content = text}}) != nil {
+		return {.Failed, "out of memory"}
+	}
+	if a.session != nil && !a.session_failed {
+		check_session(a, session.write_restart(a.session, text))
+	}
+	return
+}
+
+// Forgets the conversation.
+clear_history :: proc(a: ^Agent) {
+	if start_over(a, nil) == nil && a.session != nil && !a.session_failed {
+		check_session(a, session.write_restart(a.session, ""))
+	}
+}
+
+// Moves the system prompt and `messages` to a new arena and frees the old one.
+@(private)
+start_over :: proc(a: ^Agent, messages: []provider.Message) -> runtime.Allocator_Error {
+	fresh: virtual.Arena
+	virtual.arena_init_growing(&fresh) or_return
+	{
+		allocator := virtual.arena_allocator(&fresh)
+		history := make([dynamic]provider.Message, allocator)
+		append(&history, provider.Message{role = .System, content = strings.clone(a.history[0].content, allocator)})
+		for message in messages {
+			append(&history, clone_message(message, allocator))
+		}
+		news := strings.clone(a.news, allocator)
+		virtual.arena_destroy(&a.arena)
+		a.news = news
+		a.history = history
+	}
+	a.arena = fresh
+	a.history.allocator = virtual.arena_allocator(&a.arena) // the arena has moved
+	a.counted, a.counted_tokens = 0, 0
+	a.last_call, a.repeats = "", 0
+	return nil
+}
+
+@(private)
+clone_message :: proc(message: provider.Message, allocator: runtime.Allocator) -> provider.Message {
+	result := message
+	result.content = strings.clone(message.content, allocator)
+	result.tool_call_id = strings.clone(message.tool_call_id, allocator)
+	result.native = strings.clone(message.native, allocator)
+	result.tool_calls = make([]provider.Tool_Call, len(message.tool_calls), allocator)
+	for call, i in message.tool_calls {
+		result.tool_calls[i] = {strings.clone(call.id, allocator), strings.clone(call.name, allocator), strings.clone(call.arguments, allocator)}
+	}
+	return result
+}

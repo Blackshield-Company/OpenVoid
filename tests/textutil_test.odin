@@ -59,3 +59,14 @@ printable_hides_nothing :: proc(t: ^testing.T) {
 	testing.expect_value(t, textutil.printable("a\x1b[2Kb\nc", context.temp_allocator), "a\\x1b[2Kb\nc")
 	testing.expect_value(t, textutil.printable_line("a\nTrusted? \x1b", context.temp_allocator), "a\\x0aTrusted? \\x1b")
 }
+
+@(test)
+parse_object_survives_every_cut :: proc(t: ^testing.T) {
+	full := `{"a":{"b":[1,{"c":"d"}],"e":null},"f":"g"}`
+	for end in 0 ..< len(full) {
+		// The test runner reports memory freed with the wrong allocator. (On the
+		// heap the parser would leak, but everyone passes an arena.)
+		_, ok := textutil.parse_object(full[:end], context.temp_allocator)
+		testing.expect(t, !ok)
+	}
+}

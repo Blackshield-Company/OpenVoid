@@ -56,6 +56,7 @@ ui_observer :: proc(ui: ^UI) -> agent.Observer {
 		tool_result = ui_tool_result,
 		usage       = ui_usage,
 		warning     = ui_warning,
+		notice      = ui_notice,
 	}
 }
 
@@ -107,6 +108,12 @@ ui_usage :: proc(data: rawptr, usage: provider.Usage) {
 		"[tokens] input %d (%d from cache, %d written to cache), output %d\n",
 		usage.input, usage.cache_read, usage.cache_write, usage.output,
 	))
+}
+
+ui_notice :: proc(data: rawptr, message: string) {
+	ui := (^UI)(data)
+	ui_end_line(ui)
+	ui_dim(ui, fmt.tprintf("[%s]\n", textutil.printable_line(message, context.temp_allocator)))
 }
 
 ui_warning :: proc(data: rawptr, message: string) {

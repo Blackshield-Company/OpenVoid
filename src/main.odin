@@ -3,6 +3,7 @@ package main
 import "core:fmt"
 import "core:mem/virtual"
 import "core:os"
+import "core:strings"
 
 import "agent"
 import "config"
@@ -14,6 +15,7 @@ import "sandbox"
 import "session"
 import "textutil"
 import "trust"
+import "undo"
 
 VERSION :: "0.1.0"
 
@@ -25,7 +27,9 @@ USAGE :: `OpenVoid - a terminal agent harness
 
 Usage:
   openvoid [options]                 start an interactive session
-  openvoid run [options] "<prompt>"  answer one prompt and exit
+  openvoid run [options] "<prompt>"  answer one prompt and exit; with - as the
+                                     prompt, read it from standard input
+  openvoid sessions                  show earlier sessions in this folder
   openvoid auth login anthropic      ask for an Anthropic API key and store it
   openvoid auth logout anthropic     delete the stored key
   openvoid trust list                show the trusted folders
@@ -42,6 +46,14 @@ Options:
                      (default ` + config.DEFAULT_ANTHROPIC_BASE_URL + `)
   -y, --yes          allow file writes and commands without asking; clearly
                      destructive commands, .env files and .git still ask
+  -c, --continue     go on with the latest session in this folder
+  --resume <id>      go on with another one, see 'openvoid sessions'
+  --plan             start in plan mode: change nothing, run nothing
+  --max-turns <n>    model turns per prompt (default 100)
+  --context-tokens <n>
+                     size of the model's context; long conversations are
+                     summarized before they reach it (default 128000, or
+                     200000 with anthropic)
   --trust            trust this folder for this session, without asking
   --no-network       cut commands off from the network
   --no-sandbox       run commands with your full rights
@@ -122,6 +134,20 @@ run :: proc() -> int {
 		interactive = ui.can_ask,
 		ask         = ui_ask,
 		ask_data    = &ui,
+		read_only   = args.plan,
+	}
+	if args.command == .Sessions {
+		return show_sessions(real_home, root)
+	}
+	prompt := args.prompt
+	if args.command == .Run && prompt == "-" {
+		piped: string
+		piped, root_ok = read_piped_prompt(startup)
+		if !root_ok {
+			fmt.eprintln("openvoid: there is no prompt on standard input")
+			return EXIT_USAGE
+		}
+		prompt = piped
 	}
 	if permissions.holds_credentials(&gate, root) {
 		fmt.eprintln("openvoid: this folder holds credentials; start somewhere else")
@@ -163,7 +189,29 @@ run :: proc() -> int {
 		}
 	}
 
-	transcript, session_err := session.open(home, cfg.secrets, startup)
+	resume_id := args.resume
+	if resume_id == config.LATEST {
+		latest := session.list(home, root, 1, startup)
+		if len(latest) == 0 {
+			fmt.eprintln("openvoid: there is no earlier session in this folder")
+			return EXIT_FAILURE
+		}
+		resume_id = latest[0].id
+	}
+	transcript: session.Session
+	restored: []provider.Message
+	session_err: os.Error
+	if resume_id != "" {
+		problem: string
+		transcript, restored, problem = session.resume(home, resume_id, root, cfg.secrets, startup)
+		if problem != "" {
+			fmt.eprintfln("openvoid: %s", textutil.printable(problem, startup))
+			return EXIT_FAILURE
+		}
+		ui_notice(&ui, fmt.tprintf("continuing session %s, %d messages", resume_id, len(restored)))
+	} else {
+		transcript, session_err = session.open(home, cfg.secrets, startup)
+	}
 	if session_err == nil {
 		session_err = session.write_start(&transcript, VERSION, cfg.model, root)
 	}
@@ -181,6 +229,16 @@ run :: proc() -> int {
 	}
 	defer model.destroy(model.data)
 
+	journal: undo.Journal
+	defer undo.destroy(&journal)
+	gate.changed, gate.changed_data = undo.record, &journal
+
+	instructions, sources := agent.load_instructions(&gate, real_home, startup)
+	instructions = textutil.redact(instructions, cfg.secrets, startup)
+	for source in sources {
+		ui_notice(&ui, fmt.tprintf("instructions from %s", source))
+	}
+
 	a: agent.Agent
 	if agent.init(&a, {
 		model    = model,
@@ -188,6 +246,10 @@ run :: proc() -> int {
 		session  = &transcript if session_err == nil else nil,
 		observer = ui_observer(&ui),
 		secrets  = cfg.secrets,
+		max_turns      = cfg.max_turns,
+		context_tokens = cfg.context_tokens,
+		instructions   = instructions,
+		restored       = restored,
 	}) != nil {
 		fmt.eprintln("openvoid: out of memory")
 		return EXIT_FAILURE
@@ -196,9 +258,9 @@ run :: proc() -> int {
 
 	interrupt.install()
 	if args.command == .Run {
-		return prompt_once(&a, &ui, args.prompt)
+		return prompt_once(&a, &ui, prompt)
 	}
-	return repl(&a, &ui, cfg.model)
+	return repl(&a, &ui, &journal, cfg.model)
 }
 
 // Asks whether to trust the folder, unless that is already settled.
@@ -244,6 +306,32 @@ confirm_trust :: proc(ui: ^UI, home, root: string, for_session: bool) -> bool {
 		}
 	}
 	return true
+}
+
+read_piped_prompt :: proc(allocator := context.allocator) -> (prompt: string, ok: bool) {
+	if os.is_tty(os.stdin) {
+		return
+	}
+	data, err := os.read_entire_file(os.stdin, allocator)
+	prompt = strings.trim_space(string(data))
+	return prompt, err == nil && prompt != ""
+}
+
+// Only names what is in the user's own transcripts, so it needs no trust.
+show_sessions :: proc(home, root: string) -> int {
+	LIMIT :: 20
+	sessions := session.list(home, root, LIMIT, context.temp_allocator)
+	if len(sessions) == 0 {
+		fmt.eprintln("There are no earlier sessions in this folder.")
+	}
+	for each in sessions {
+		title := textutil.printable_line(each.title, context.temp_allocator)
+		if strings.rune_count(title) > 70 {
+			title = strings.concatenate({strings.cut(title, 0, 70), "..."}, context.temp_allocator)
+		}
+		fmt.printfln("%s  %s", each.id, title)
+	}
+	return 0
 }
 
 trust_list :: proc(home: string) -> int {
@@ -355,33 +443,4 @@ prompt_once :: proc(a: ^agent.Agent, ui: ^UI, prompt: string) -> int {
 		ui_error(ui, err.message)
 	}
 	return EXIT_FAILURE
-}
-
-// Reads prompts until /exit or end of input. Errors do not end the session.
-repl :: proc(a: ^agent.Agent, ui: ^UI, model: string) -> int {
-	ui_banner(ui)
-	if ui.can_ask {
-		fmt.eprintfln("OpenVoid %s, model %s, workspace %s\n/exit or Ctrl-D quits, Ctrl-C stops a reply.", VERSION, model, a.gate.root)
-	}
-	for {
-		free_all(context.temp_allocator)
-		if ui.can_ask {
-			fmt.eprint("\n> ")
-		}
-		line, ok := read_line(context.temp_allocator)
-		if !ok {
-			if ui.can_ask {
-				fmt.eprintln()
-			}
-			return EXIT_INTERRUPTED if interrupt.requested() else 0
-		}
-		switch line {
-		case "":
-			continue
-		case "/exit":
-			return 0
-		}
-		prompt_once(a, ui, line)
-		interrupt.reset()
-	}
 }

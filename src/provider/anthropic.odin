@@ -1,25 +1,16 @@
 package provider
 
 import "base:runtime"
-import "core:encoding/json"
 import "core:fmt"
 import "core:io"
-import "core:math/rand"
 import "core:strings"
 import "core:time"
 
-import "../interrupt"
 import "../textutil"
 
 ANTHROPIC_VERSION :: "2026-10-21"
 // Covers thinking and text. The highest value every current model accepts.
 ANTHROPIC_MAX_TOKENS :: 64000
-
-MAX_RETRIES :: 4
-// A longer retry-after is reported instead of waited for.
-MAX_RETRY_AFTER :: 120 * time.Second
-FIRST_BACKOFF   :: 500 * time.Millisecond
-MAX_BACKOFF     :: 8 * time.Second
 
 // The Anthropic Messages API with streaming and prompt caching.
 @(private)
@@ -62,62 +53,9 @@ anthropic_complete :: proc(data: rawptr, request: Request, sink: Sink, allocator
 		return {}, {.Failed, strings.clone("cannot encode the request", allocator)}
 	}
 
-	for retries := 0; ; retries += 1 {
-		failure: Failure
-		message, failure = anthropic_attempt(p, body, sink, allocator)
-		if interrupt.requested() {
-			return {}, {.Interrupted, strings.clone("interrupted", allocator)}
-		}
-		if failure.message == "" {
-			return message, {}
-		}
-
-		// Servers may echo the key back in an error.
-		text := textutil.redact(failure.message, {p.api_key}, context.temp_allocator)
-		switch {
-		case !failure.retry:
-			return {}, {.Failed, strings.clone(text, allocator)}
-		case failure.retry_after > MAX_RETRY_AFTER:
-			return {}, {.Failed, fmt.aprintf("%s (the server asks to wait %d seconds)", text, int(time.duration_seconds(failure.retry_after)), allocator = allocator)}
-		case retries == MAX_RETRIES:
-			return {}, {.Failed, fmt.aprintf("%s (gave up after %d retries)", text, MAX_RETRIES, allocator = allocator)}
-		}
-
-		wait := failure.retry_after
-		if wait == 0 {
-			wait = min(p.backoff << uint(retries), MAX_BACKOFF)
-			// Up to a quarter less, so that clients do not retry in step.
-			wait -= time.Duration(f64(wait) * 0.25 * rand.float64())
-		}
-		if sink.warn != nil {
-			sink.warn(sink.data, fmt.tprintf("%s; retry %d of %d in %.1f s", text, retries + 1, MAX_RETRIES, time.duration_seconds(wait)))
-		}
-		if !pause(wait) {
-			return {}, {.Interrupted, strings.clone("interrupted", allocator)}
-		}
-	}
-}
-
-// Sleeps, but returns false as soon as the user presses Ctrl-C.
-@(private)
-pause :: proc(duration: time.Duration) -> bool {
-	start := time.tick_now()
-	for !interrupt.requested() {
-		left := duration - time.tick_since(start)
-		if left <= 0 {
-			return true
-		}
-		time.sleep(min(left, 50 * time.Millisecond))
-	}
-	return false
-}
-
-// Why an attempt failed, in the temp allocator. No message means success.
-@(private)
-Failure :: struct {
-	message:     string,
-	retry:       bool,
-	retry_after: time.Duration,
+	return with_retries(p, body, sink, p.api_key, p.backoff, allocator, proc(data: rawptr, body: []byte, sink: Sink, allocator: runtime.Allocator) -> (Message, Failure) {
+		return anthropic_attempt((^Anthropic)(data), body, sink, allocator)
+	})
 }
 
 @(private)
@@ -144,36 +82,6 @@ anthropic_attempt :: proc(p: ^Anthropic, body: []byte, sink: Sink, allocator: ru
 	message, problem = anthropic_finish(&assembler, allocator)
 	// A retry would repeat text that the user has already seen.
 	return message, {message = problem, retry = assembler.busy && !assembler.emitted}
-}
-
-@(private)
-http_failure :: proc(reply: Http_Reply) -> (failure: Failure) {
-	object, _ := textutil.parse_object(reply.body, context.temp_allocator)
-	error, _ := object["error"].(json.Object)
-	kind, _ := textutil.string_field(error, "type")
-	details, _ := error["details"].(json.Object)
-	code, _ := textutil.string_field(details, "error_code")
-
-	failure.retry = reply.status == 429 || reply.status == 529 || is_busy(kind)
-	if advice, given := reply.should_retry.?; given {
-		failure.retry = advice
-	}
-	// Also a 429, but it lasts until the next month or a higher limit.
-	if code == "enforced_spend_limit_reached" {
-		failure.retry = false
-	}
-	failure.retry_after = reply.retry_after
-
-	failure.message = fmt.tprintf("HTTP %d from the server: %s", reply.status, http_error_text(reply.body))
-	if id, has_id := textutil.string_field(object, "request_id"); has_id {
-		failure.message = fmt.tprintf("%s [%s]", failure.message, id)
-	}
-	return
-}
-
-@(private)
-is_busy :: proc(error_type: string) -> bool {
-	return error_type == "overloaded_error" || error_type == "rate_limit_error"
 }
 
 // Encodes a request. The text is built by hand for two reasons: JSON from the
@@ -229,7 +137,7 @@ anthropic_encode :: proc(model: string, request: Request, allocator := context.a
 	open_role := ""
 	for message in request.messages {
 		// An empty reply has no blocks, which the API does not accept.
-		if message.role == .System || message.role == .Assistant && message.native == "" {
+		if message.role == .System || message.role == .Assistant && message.native == "" && message.content == "" && len(message.tool_calls) == 0 {
 			continue
 		}
 		role := "assistant" if message.role == .Assistant else "user"
@@ -245,7 +153,11 @@ anthropic_encode :: proc(model: string, request: Request, allocator := context.a
 
 		#partial switch message.role {
 		case .Assistant:
-			strings.write_string(&b, message.native)
+			if message.native != "" {
+				strings.write_string(&b, message.native)
+			} else {
+				write_plain_reply(&b, message)
+			}
 		case .User:
 			write_text_block(&b, message.content)
 		case .Tool:
@@ -261,6 +173,27 @@ anthropic_encode :: proc(model: string, request: Request, allocator := context.a
 	strings.write_string(&b, `]}` if open_role != "" else ``)
 	strings.write_string(&b, `]}`)
 	return b.buf[:], true
+}
+
+// For a reply that did not come from this provider in this session, such as
+// one from a transcript. The arguments are known to be JSON objects.
+@(private)
+write_plain_reply :: proc(b: ^strings.Builder, message: Message) {
+	if message.content != "" {
+		write_text_block(b, message.content)
+	}
+	for call, i in message.tool_calls {
+		if i > 0 || message.content != "" {
+			strings.write_byte(b, ',')
+		}
+		strings.write_string(b, `{"type":"tool_use","id":`)
+		write_json_string(b, call.id)
+		strings.write_string(b, `,"name":`)
+		write_json_string(b, call.name)
+		strings.write_string(b, `,"input":`)
+		strings.write_string(b, call.arguments)
+		strings.write_byte(b, '}')
+	}
 }
 
 @(private)

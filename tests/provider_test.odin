@@ -147,7 +147,7 @@ request_is_strict_json :: proc(t: ^testing.T) {
 	testing.expect_value(
 		t,
 		string(body),
-		`{"model":"m","stream":true,"messages":[` +
+		`{"model":"m","stream":true,"stream_options":{"include_usage":true},"messages":[` +
 		`{"role":"user","content":"quote \" tab \t bell \u0007 emoji \ud83d\ude00"},` +
 		`{"role":"assistant","content":"","tool_calls":[{"id":"id1","type":"function","function":{"name":"list_dir","arguments":"{\"path\":\".\"}"}}]},` +
 		`{"role":"tool","content":"a/","tool_call_id":"id1"}],` +

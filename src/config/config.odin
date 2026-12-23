@@ -3,7 +3,9 @@ package config
 
 import "core:encoding/json"
 import "core:fmt"
+import "core:math"
 import "core:os"
+import "core:strconv"
 import "core:strings"
 
 import "../credentials"
@@ -11,6 +13,11 @@ import "../textutil"
 
 DEFAULT_BASE_URL :: "http://127.0.0.1:8080/v1"
 DEFAULT_MODEL    :: "local-model"
+
+// Conservative: a wrong value on the high side makes long sessions fail.
+DEFAULT_CONTEXT_TOKENS           :: 128_000
+DEFAULT_ANTHROPIC_CONTEXT_TOKENS :: 200_000
+DEFAULT_MAX_TURNS                :: 100
 
 DEFAULT_ANTHROPIC_BASE_URL :: "https://api.anthropic.com"
 DEFAULT_ANTHROPIC_MODEL    :: "claude-opus-5-6"
@@ -22,6 +29,9 @@ ENV_API_KEY            :: "OPENVOID_API_KEY"
 ENV_ANTHROPIC_BASE_URL :: "OPENVOID_ANTHROPIC_BASE_URL"
 ENV_ANTHROPIC_MODEL    :: "OPENVOID_ANTHROPIC_MODEL"
 ENV_ANTHROPIC_API_KEY  :: "ANTHROPIC_API_KEY"
+
+ENV_CONTEXT_TOKENS     :: "OPENVOID_CONTEXT_TOKENS"
+ENV_MAX_TURNS          :: "OPENVOID_MAX_TURNS"
 
 Provider_Kind :: enum {
 	OpenAI, // any OpenAI-compatible server
@@ -41,6 +51,8 @@ Config :: struct {
 	// Settings of the chosen provider only. The two providers have separate
 	// settings, so that neither key can end up at the other's URL.
 	using endpoint: Endpoint,
+	context_tokens: int,
+	max_turns:      int,
 	// Every known key, also those not in use, for redaction.
 	secrets: []string,
 }
@@ -54,6 +66,8 @@ Overrides :: struct {
 	anthropic_base_url: string,
 	anthropic_model:    string,
 	anthropic_api_key:  string, // environment only
+	context_tokens:     string,
+	max_turns:          string,
 }
 
 // Reads the environment variables.
@@ -66,6 +80,8 @@ from_environment :: proc(allocator := context.allocator) -> Overrides {
 		anthropic_base_url = os.get_env(ENV_ANTHROPIC_BASE_URL, allocator),
 		anthropic_model    = os.get_env(ENV_ANTHROPIC_MODEL, allocator),
 		anthropic_api_key  = os.get_env(ENV_ANTHROPIC_API_KEY, allocator),
+		context_tokens     = os.get_env(ENV_CONTEXT_TOKENS, allocator),
+		max_turns          = os.get_env(ENV_MAX_TURNS, allocator),
 	}
 }
 
@@ -141,8 +157,30 @@ load :: proc(home: string, environment, flags: Overrides, allocator := context.a
 	if flag_model != "" {
 		cfg.model = flag_model
 	}
+	cfg.context_tokens = DEFAULT_ANTHROPIC_CONTEXT_TOKENS if cfg.provider == .Anthropic else DEFAULT_CONTEXT_TOKENS
+	cfg.max_turns = DEFAULT_MAX_TURNS
+	if !read_number(merged.context_tokens, 4_000, 100_000_000, &cfg.context_tokens) {
+		return cfg, "context_tokens must be a whole number of at least 4000"
+	}
+	if !read_number(merged.max_turns, 1, 1_000_000, &cfg.max_turns) {
+		return cfg, "max_turns must be a whole number of at least 1"
+	}
 	problem = normalize(&cfg)
 	return
+}
+
+// Leaves `target` alone if there is no text.
+@(private)
+read_number :: proc(text: string, low, high: int, target: ^int) -> bool {
+	if text == "" {
+		return true
+	}
+	number, ok := strconv.parse_int(text, 10)
+	if !ok || number < low || number > high {
+		return false
+	}
+	target^ = number
+	return true
 }
 
 @(private)
@@ -168,10 +206,15 @@ load_file :: proc(path: string, allocator := context.allocator) -> (settings: Ov
 		case "api_key":            target = &settings.api_key
 		case "anthropic_base_url": target = &settings.anthropic_base_url
 		case "anthropic_model":    target = &settings.anthropic_model
+		case "context_tokens":     target = &settings.context_tokens
+		case "max_turns":          target = &settings.max_turns
 		case:
 			return {}, fmt.aprintf("%s: unknown setting %q", path, key, allocator = allocator)
 		}
 		text, is_string := value.(json.String)
+		if number, is_number := value.(json.Float); is_number && (key == "context_tokens" || key == "max_turns") {
+			text, is_string = fmt.aprintf("%.0f" if number == math.floor(number) else "%f", number, allocator = allocator), true
+		}
 		if !is_string {
 			return {}, fmt.aprintf("%s: %q must be a string", path, key, allocator = allocator)
 		}
@@ -194,6 +237,8 @@ apply :: proc(settings: ^Overrides, layer: Overrides) {
 	set(&settings.anthropic_base_url, layer.anthropic_base_url)
 	set(&settings.anthropic_model, layer.anthropic_model)
 	set(&settings.anthropic_api_key, layer.anthropic_api_key)
+	set(&settings.context_tokens, layer.context_tokens)
+	set(&settings.max_turns, layer.max_turns)
 }
 
 @(private)

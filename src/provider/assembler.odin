@@ -13,6 +13,7 @@ MAX_TOOL_CALLS :: 64
 Assembler :: struct {
 	content:       strings.Builder,
 	calls:         [dynamic]Partial_Call,
+	usage:         Usage,
 	done:          bool,            // saw [DONE]
 	finished:      bool,            // saw a finish_reason
 	problem:       strings.Builder, // set when the stream reported or caused an error
@@ -72,6 +73,16 @@ assembler_apply :: proc(a: ^Assembler, data: string) -> bool {
 		}
 	}
 
+	// Some servers repeat the counts so far in every chunk; the last one wins.
+	if usage, has_usage := chunk["usage"].(json.Object); has_usage {
+		details, _ := usage["prompt_tokens_details"].(json.Object)
+		a.usage = {
+			input      = token_count(usage, "prompt_tokens"),
+			cache_read = token_count(details, "cached_tokens"),
+			output     = token_count(usage, "completion_tokens"),
+		}
+	}
+
 	// Usage-only chunks have an empty list of choices.
 	choices, _ := chunk["choices"].(json.Array)
 	if len(choices) == 0 {
@@ -123,6 +134,7 @@ assembler_finish :: proc(a: ^Assembler, allocator := context.allocator) -> (mess
 	}
 
 	message.role = .Assistant
+	message.usage = a.usage
 	message.content = strings.clone(strings.to_string(a.content), allocator)
 	if len(a.calls) > 0 {
 		message.tool_calls = make([]Tool_Call, len(a.calls), allocator)
@@ -165,6 +177,12 @@ call_for_fragment :: proc(a: ^Assembler, fragment: json.Object) -> ^Partial_Call
 		})
 	}
 	return &a.calls[index]
+}
+
+@(private)
+token_count :: proc(object: json.Object, key: string) -> int {
+	number, _ := object[key].(json.Float)
+	return int(clamp(number, 0, 1e12))
 }
 
 @(private)
