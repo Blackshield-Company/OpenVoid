@@ -151,6 +151,10 @@ Each provider has its own settings:
 `anthropic`, so the Anthropic key only goes to `anthropic_base_url`. That URL
 must use HTTPS unless it is on this computer.
 
+An `api_key` in `config.json` only goes to the `base_url` of that file. If a
+variable or an option names another server, OpenVoid sends it no key unless
+`OPENVOID_API_KEY` is set.
+
 There is no option for a key, because other users can see command lines. Keys
 are replaced with `[redacted]` in tool results, server errors and transcripts,
 and are removed from the environment of commands.

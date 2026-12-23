@@ -126,6 +126,13 @@ load :: proc(home: string, environment, flags: Overrides, allocator := context.a
 	}
 	cfg.secrets = secrets[:]
 
+	// The key in the file belongs to the server in the file. When a variable
+	// or an option names another server, that one must not get it.
+	file_url := file.base_url if file.base_url != "" else DEFAULT_BASE_URL
+	if environment.api_key == "" && !same_url(merged.base_url, file_url) {
+		api_key = ""
+	}
+
 	switch merged.provider {
 	case "openai":
 		if flags.anthropic_base_url != "" {
@@ -239,6 +246,11 @@ apply :: proc(settings: ^Overrides, layer: Overrides) {
 	set(&settings.anthropic_api_key, layer.anthropic_api_key)
 	set(&settings.context_tokens, layer.context_tokens)
 	set(&settings.max_turns, layer.max_turns)
+}
+
+@(private)
+same_url :: proc(a, b: string) -> bool {
+	return strings.trim_right(strings.trim_space(a), "/") == strings.trim_right(strings.trim_space(b), "/")
 }
 
 @(private)

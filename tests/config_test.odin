@@ -43,6 +43,36 @@ config_each_layer_overrides_the_one_below :: proc(t: ^testing.T) {
 }
 
 @(test)
+config_keeps_the_key_of_the_file_for_its_server :: proc(t: ^testing.T) {
+	home := make_dir(t)
+	write_config(t, home, `{"base_url":"http://file/v1/","api_key":"file-key"}`)
+	Case :: struct {
+		environment, flags: config.Overrides,
+		key:                string,
+	}
+	for c in ([]Case{
+		{{}, {base_url = "http://other/v1"}, ""},
+		{{base_url = "http://other/v1"}, {}, ""},
+		{{}, {base_url = "http://file/v1"}, "file-key"},
+		{{base_url = "http://other/v1"}, {base_url = "http://file/v1/"}, "file-key"},
+		{{api_key = "env-key"}, {base_url = "http://other/v1"}, "env-key"},
+	}) {
+		cfg, problem := config.load(home, c.environment, c.flags, context.temp_allocator)
+		testing.expect_value(t, problem, "")
+		testing.expect_value(t, cfg.api_key, c.key)
+		testing.expect_value(t, cfg.secrets[0], c.key if c.key != "" else "file-key") // still redacted
+	}
+
+	// Without a URL in the file, the key is for the default server.
+	home = make_dir(t)
+	write_config(t, home, `{"api_key":"file-key"}`)
+	cfg, _ := config.load(home, {}, {}, context.temp_allocator)
+	testing.expect_value(t, cfg.api_key, "file-key")
+	cfg, _ = config.load(home, {}, {base_url = "http://other/v1"}, context.temp_allocator)
+	testing.expect_value(t, cfg.api_key, "")
+}
+
+@(test)
 config_reads_environment_variables :: proc(t: ^testing.T) {
 	names := [?]string {
 		config.ENV_PROVIDER, config.ENV_BASE_URL, config.ENV_MODEL, config.ENV_API_KEY,
@@ -109,7 +139,7 @@ config_keeps_the_providers_apart :: proc(t: ^testing.T) {
 	cfg, problem := config.load(home, environment, {}, context.temp_allocator)
 	testing.expect_value(t, problem, "")
 	testing.expect_value(t, cfg.provider, config.Provider_Kind.OpenAI)
-	testing.expect_value(t, cfg.endpoint, config.Endpoint{"http://env/v1", "env-model", "file-key"})
+	testing.expect_value(t, cfg.endpoint, config.Endpoint{"http://env/v1", "env-model", ""})
 
 	cfg, problem = config.load(home, environment, {provider = "anthropic"}, context.temp_allocator)
 	testing.expect_value(t, problem, "")
