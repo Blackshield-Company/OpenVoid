@@ -100,15 +100,18 @@ own_agents_have_only_their_tools :: proc(t: ^testing.T) {
 	put(t, join(project, ".claude/agents/writer.md"), "---\ndescription: other\n---\nNOT ME")
 	put(t, join(project, ".claude/agents/all.md"), "---\ndescription: \"all of it\"\n---\nDO")
 	put(t, join(project, ".claude/agents/table.md"), "---\ndescription: x\ntools:\n  write: false\n---\nDO")
+	put(t, join(project, ".claude/agents/marked.md"), "\ufeff---\ndescription: x\ntools: Read\n---\nDO")
 	gate := permissions.Gate{root = project, home = home, assume_yes = true}
 	library := skills.load(&gate, home, context.temp_allocator)
-	testing.expect_value(t, len(library.agents), 3)
+	testing.expect_value(t, len(library.agents), 4)
 	for own in library.agents {
 		switch own.name {
 		case "writer":
 			testing.expect(t, own.instructions == "WRITE WELL" && own.model == "fast" && !own.every_tool && len(own.tools) == 1)
 		case "all":
 			testing.expect(t, own.every_tool && own.description == "all of it")
+		case "marked":
+			testing.expect(t, own.instructions == "DO" && !own.every_tool && len(own.tools) == 1)
 		case "table":
 			testing.expect(t, !own.every_tool && len(own.tools) == 0)
 		}

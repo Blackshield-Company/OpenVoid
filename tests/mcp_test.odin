@@ -190,3 +190,18 @@ mcp_call_ends_on_ctrl_c :: proc(t: ^testing.T) {
 	mcp.destroy(&hub) // also while the server is busy
 	testing.expect(t, time.tick_since(start) < 3 * time.Second)
 }
+
+// Both sides write more than a pipe holds, and nobody may wait for the other.
+@(test)
+mcp_server_may_talk_while_it_is_called :: proc(t: ^testing.T) {
+	gate := permissions.Gate{root = make_dir(t), assume_yes = true}
+	warnings := strings.builder_make(context.temp_allocator)
+	hub: mcp.Hub
+	mcp.start(&hub, {{name = "fake", command = {"/usr/bin/python3", "-I", SERVER_SCRIPT, "loud"}}}, &gate, collect, &warnings, context.temp_allocator)
+	defer mcp.destroy(&hub)
+	long := strings.repeat("x", 300_000, context.temp_allocator)
+	for _ in 0 ..< 3 {
+		result := call(&hub, "echo", fmt.tprintf(`{{"text":"%s"}}`, long))
+		testing.expect(t, !result.failed && strings.has_prefix(result.output, "echo: xxx"), result.output[:min(len(result.output), 100)])
+	}
+}

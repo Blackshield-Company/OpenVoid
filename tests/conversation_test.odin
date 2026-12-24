@@ -227,7 +227,7 @@ program_continues_a_session :: proc(t: ^testing.T) {
 	put(t, join(project, "AGENTS.md"), "PROJECT RULES")
 	server: Fake_Server
 	reply := event_stream(OK_REPLY, "[DONE]")
-	server_start(t, &server, {reply, reply, reply})
+	server_start(t, &server, {reply, reply, reply, reply})
 	url := fmt.tprintf("%s/v1", server.url)
 
 	code, _, stderr := run_program(t, home, project, {}, {"--trust", "--base-url", url, "--continue", "run", "x"})
@@ -243,13 +243,22 @@ program_continues_a_session :: proc(t: ^testing.T) {
 	code, _, stderr = run_program(t, home, project, {}, {"--trust", "--base-url", url, "--resume", id, "run", "THIRD"})
 	testing.expect_value(t, code, 0)
 
+	// Not while another process writes to it, but a copy is fine.
+	held, _, held_problem := session.resume(home, id, project, nil, context.temp_allocator)
+	testing.expect_value(t, held_problem, "")
+	code, _, stderr = run_program(t, home, project, {}, {"--trust", "--base-url", url, "--resume", id, "run", "x"})
+	testing.expect(t, code == 1 && strings.contains(stderr, "open in another OpenVoid"), stderr)
+	code, _, stderr = run_program(t, home, project, {}, {"--trust", "--base-url", url, "--resume", id, "--fork", "run", "COPY"})
+	testing.expect_value(t, code, 0)
+	session.close(&held)
+
 	// Not from another folder, and not by a path.
 	for arguments in ([][]string{{"--trust", "--resume", id, "run", "x"}, {"--trust", "--resume", "../../x", "run", "x"}, {"--trust", "-c", "run", "x"}}) {
 		code, _, stderr = run_program(t, home, join(project, "sub"), {}, arguments)
 		testing.expect_value(t, code, 1)
 	}
 	requests := server_stop(&server)
-	if testing.expect_value(t, len(requests), 3) {
+	if testing.expect_value(t, len(requests), 4) {
 		last := request_body(requests[2])
 		testing.expect(t, strings.contains(last, "PROJECT RULES") && strings.contains(last, "FIRST") && strings.contains(last, "SECOND") && strings.contains(last, "THIRD"), last)
 		testing.expect_value(t, strings.count(last, `"role":"assistant","content":"fine"`), 2)

@@ -27,6 +27,13 @@ notes_are_kept_for_one_folder :: proc(t: ^testing.T) {
 	list, _ = notes.load(&book)
 	testing.expect(t, len(list) == 1 && list[0] == "second")
 
+	// What the user wrote into the file stays.
+	put(t, book.path, strings.concatenate({get(book.path), "\n## Database\n- wraps onto\n  a second line\nplain"}, context.temp_allocator))
+	testing.expect_value(t, notes.add(&book, "third"), "")
+	testing.expect(t, strings.has_suffix(get(book.path), "\n- second\n\n## Database\n- wraps onto\n  a second line\nplain\n- third\n"), get(book.path))
+	testing.expect_value(t, notes.remove(&book, 2), "")
+	testing.expect(t, strings.has_suffix(get(book.path), "\n- second\n\n## Database\nplain\n- third\n"), get(book.path))
+
 	other_gate := permissions.Gate{root = join(project, "sub")}
 	other: notes.Book
 	notes.init(&other, &other_gate, home, nil, context.temp_allocator)

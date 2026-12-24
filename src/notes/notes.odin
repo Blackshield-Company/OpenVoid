@@ -48,31 +48,39 @@ external :: proc(book: ^Book) -> tools.External {
 
 // In the temp allocator. `ok` is false if there is a file that is not ours.
 load :: proc(book: ^Book) -> (notes: []string, ok: bool) {
-	info, stat_err := os.lstat(book.path, context.temp_allocator)
-	if stat_err == .Not_Exist {
-		return nil, true
-	}
-	if stat_err != nil || info.type != .Regular || info.size > MAX_FILE {
-		return nil, false
-	}
-	data, err := os.read_entire_file(book.path, context.temp_allocator)
-	if err != nil {
-		return nil, false
+	data: string
+	data, ok = read(book)
+	if !ok || data == "" {
+		return
 	}
 	list := make([dynamic]string, context.temp_allocator)
-	text := strings.to_valid_utf8(string(data), "\ufffd", context.temp_allocator)
-	first := true
+	text := strings.to_valid_utf8(data, "\ufffd", context.temp_allocator)
 	for line in strings.split_lines_iterator(&text) {
-		if first {
-			if line != header(book) {
-				return nil, false
-			}
-			first = false
-		} else if strings.has_prefix(line, "- ") && len(list) < MAX_NOTES {
+		if strings.has_prefix(line, "- ") && len(list) < MAX_NOTES {
 			append(&list, line[2:])
 		}
 	}
-	return list[:], !first
+	return list[:], true
+}
+
+// The whole file, "" if there is none. The user may have written more than
+// notes into it, which stays.
+@(private)
+read :: proc(book: ^Book) -> (text: string, ok: bool) {
+	info, stat_err := os.lstat(book.path, context.temp_allocator)
+	if stat_err == .Not_Exist {
+		return "", true
+	}
+	if stat_err != nil || info.type != .Regular || info.size > MAX_FILE {
+		return "", false
+	}
+	data, err := os.read_entire_file(book.path, context.temp_allocator)
+	if err != nil {
+		return "", false
+	}
+	rest := string(data)
+	first, _ := strings.split_lines_iterator(&rest)
+	return string(data), first == header(book)
 }
 
 // The part of the system prompt about the notes, or "".
@@ -106,10 +114,11 @@ add :: proc(book: ^Book, note: string) -> (problem: string) {
 	if len(list) >= MAX_NOTES {
 		return "there are 100 notes already; remove some with /notes remove NUMBER"
 	}
-	all := make([dynamic]string, context.temp_allocator)
-	append(&all, ..list)
-	append(&all, line)
-	return store(book, all[:])
+	text, _ := read(book)
+	if text == "" {
+		text = header(book)
+	}
+	return store(book, fmt.tprintf("%s\n- %s\n", strings.trim_suffix(text, "\n"), line))
 }
 
 // `number` starts at 1.
@@ -118,10 +127,22 @@ remove :: proc(book: ^Book, number: int) -> (problem: string) {
 	if number < 1 || number > len(list) {
 		return "there is no such note"
 	}
-	rest := make([dynamic]string, context.temp_allocator)
-	append(&rest, ..list[:number - 1])
-	append(&rest, ..list[number:])
-	return store(book, rest[:])
+	text, _ := read(book)
+	b := strings.builder_make(context.temp_allocator)
+	count, inside := 0, false
+	for line in strings.split_after_iterator(&text, "\n") {
+		if strings.has_prefix(line, "- ") {
+			count += 1
+			inside = count == number
+		} else if inside {
+			// Its further lines are set in.
+			inside = (line[0] == ' ' || line[0] == '\t') && strings.trim_space(line) != ""
+		}
+		if !inside {
+			strings.write_string(&b, line)
+		}
+	}
+	return store(book, strings.to_string(b))
 }
 
 @(private)
@@ -130,13 +151,11 @@ header :: proc(book: ^Book) -> string {
 }
 
 @(private)
-store :: proc(book: ^Book, list: []string) -> (problem: string) {
-	b := strings.builder_make(context.temp_allocator)
-	fmt.sbprintln(&b, header(book))
-	for note in list {
-		fmt.sbprintfln(&b, "- %s", note)
+store :: proc(book: ^Book, text: string) -> (problem: string) {
+	if len(text) > MAX_FILE {
+		return fmt.tprintf("%s is full", book.path)
 	}
-	if err := userfile.store(book.path, transmute([]byte)strings.to_string(b)); err != nil {
+	if err := userfile.store(book.path, transmute([]byte)text); err != nil {
 		return fmt.tprintf("cannot write %s: %s", book.path, os.error_string(err))
 	}
 	return ""

@@ -104,7 +104,14 @@ doctor :: proc(home, root: string, flags: config.Overrides) -> int {
 		tell(&r, .Bad, "%s", languages_problem)
 	}
 	for server in languages {
-		check_program(&r, "language server", server.command[0], .Note)
+		// Not from $PATH, see `lsp.start`.
+		program := server.command[0]
+		_, in_system := sandbox.find_program(program, context.temp_allocator)
+		if strings.contains(program, "/") || in_system {
+			check_program(&r, "language server", program, .Note)
+		} else {
+			tell(&r, .Note, "language server: %s is not in a system folder; if it is installed, write its whole path in language_servers.json", program)
+		}
 	}
 	decoder: tui.Decoder
 	if _, ui_problems := appearance_load(home, &decoder); ui_problems != "" {

@@ -385,7 +385,8 @@ running". The model proposes them and you say yes or no, or you write them with
 `/notes add`. The model gets them at the start of every session in that folder.
 
 They are in `~/.local/share/openvoid/notes/`, one text file for each folder that you
-can edit, and not in the project. For what the whole team should know, use
+can edit, and not in the project. Each line that starts with `- ` is a note; other
+text of yours stays there, but the model does not get it. For what the whole team should know, use
 `AGENTS.md`, which `/init` writes.
 
 ## Sessions
@@ -401,6 +402,9 @@ openvoid --resume "login bug"     # by a name from /name, or by id
 openvoid --continue --fork        # go on in a copy of the latest one
 openvoid export "login bug" > login.md
 ```
+
+One OpenVoid at a time goes on with a session. If it is open somewhere else, also in
+the app or a chat, take a copy with `--fork`.
 
 `/rewind` also puts back the files that OpenVoid changed since that prompt, if you
 want, and gives you the prompt back for editing. It cannot take back what commands

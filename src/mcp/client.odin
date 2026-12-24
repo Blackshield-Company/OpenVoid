@@ -475,6 +475,10 @@ send :: proc(server: ^Server, message: string, timeout: time.Duration) -> (probl
 		case err == .EINTR:
 		case err == .EAGAIN:
 			wait_for(server, server.input, {.OUT})
+			// It may itself wait until somebody reads what it writes.
+			if _, problem = pull(server); problem != "" {
+				return
+			}
 		case:
 			return stopped(server)
 		}
@@ -516,22 +520,35 @@ receive :: proc(server: ^Server, id: int, timeout: time.Duration) -> (result: js
 			send(server, fmt.tprintf(`{{"jsonrpc":"2.0","method":"notifications/cancelled","params":{{"requestId":%d}}}}`, id), time.Second)
 			return nil, "cancelled by the user" if interrupt.requested() else fmt.tprintf("no answer within %v", timeout)
 		}
-		block: [16 * 1024]byte
-		count, err := linux.read(linux.Fd(os.fd(server.output)), block[:])
-		switch {
-		case err == .EAGAIN:
+		empty: bool
+		if empty, problem = pull(server); problem != "" {
+			return
+		}
+		if empty {
 			wait_for(server, server.output, {.IN})
-		case err == .EINTR:
-		case err != .NONE || count == 0:
-			return nil, stopped(server)
-		case:
-			append(&server.buffer, ..block[:count])
-			if len(server.buffer) > MAX_MESSAGE {
-				server.alive = false
-				return nil, "the MCP server sent a message that is too large"
-			}
 		}
 	}
+}
+
+// Adds what the server has written to the buffer. `empty` if there is nothing.
+@(private)
+pull :: proc(server: ^Server) -> (empty: bool, problem: string) {
+	block: [16 * 1024]byte
+	count, err := linux.read(linux.Fd(os.fd(server.output)), block[:])
+	switch {
+	case err == .EAGAIN:
+		return true, ""
+	case err == .EINTR:
+	case err != .NONE || count == 0:
+		return false, stopped(server)
+	case:
+		append(&server.buffer, ..block[:count])
+		if len(server.buffer) > MAX_MESSAGE {
+			server.alive = false
+			return false, "the MCP server sent a message that is too large"
+		}
+	}
+	return
 }
 
 // One message. `answered` if it is the answer to request `id`.

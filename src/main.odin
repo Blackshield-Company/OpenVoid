@@ -415,7 +415,13 @@ run :: proc() -> int {
 	session_err: os.Error
 	if resume_id != "" {
 		problem: string
-		transcript, restored, problem = session.resume(home, session.find(home, root, resume_id), root, cfg.secrets, startup)
+		if args.fork {
+			// The original may be open elsewhere. It is only read.
+			_, _, restored, problem = session.read(home, session.find(home, root, resume_id), root, startup)
+			transcript = {secrets = cfg.secrets, allocator = context.allocator}
+		} else {
+			transcript, restored, problem = session.resume(home, session.find(home, root, resume_id), root, cfg.secrets, startup)
+		}
 		if problem != "" {
 			fmt.eprintfln("openvoid: %s", textutil.printable(problem, startup))
 			return EXIT_FAILURE

@@ -66,3 +66,6 @@ for line in sys.stdin:
             send({"id": id, "error": {"code": -32602, "message": "no such tool"}})
         else:
             send({"id": id, "result": result})
+        if mode == "loud":
+            # More than a pipe holds, before it reads the next call.
+            print("later" * 50000, flush=True)

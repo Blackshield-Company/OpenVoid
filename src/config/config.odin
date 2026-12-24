@@ -246,6 +246,7 @@ load :: proc(home: string, environment, flags: Overrides, allocator := context.a
 		}
 	}
 
+	limit := cfg.context_tokens
 	if flag_model != "" {
 		cfg.model = flag_model
 		if flags.provider == "" && flags.base_url == "" && flags.anthropic_base_url == "" {
@@ -258,6 +259,9 @@ load :: proc(home: string, environment, flags: Overrides, allocator := context.a
 	}
 	if flags.effort != "" {
 		cfg.effort = flags.effort
+	}
+	if flags.context_tokens != "" {
+		cfg.context_tokens = limit
 	}
 	if problem = normalize(&cfg.choice); problem == "" {
 		problem = choice_problem(cfg.choice)

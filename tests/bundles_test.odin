@@ -105,3 +105,17 @@ bad_bundles_are_refused :: proc(t: ^testing.T) {
 	testing.expect_value(t, bundles.remove(home, "linked"), "")
 	testing.expect(t, os.exists(join(broken, "hooks.json")))
 }
+
+// Settings may be links into a folder that the user keeps in git.
+@(test)
+stored_files_stay_links :: proc(t: ^testing.T) {
+	home := make_dir(t)
+	testing.expect_value(t, userfile.make_folder(join(home, "dot")), nil)
+	testing.expect_value(t, userfile.make_folder(join(home, "own")), nil)
+	put(t, join(home, "dot/a.json"), "old")
+	testing.expect_value(t, os.symlink("../dot/a.json", join(home, "own/a.json")), nil)
+	testing.expect_value(t, userfile.store(join(home, "own/a.json"), transmute([]byte)string("new")), nil)
+	testing.expect_value(t, get(join(home, "dot/a.json")), "new")
+	info, err := os.lstat(join(home, "own/a.json"), context.temp_allocator)
+	testing.expect(t, err == nil && info.type == .Symlink)
+}

@@ -6,6 +6,7 @@ import "core:encoding/json"
 import "core:fmt"
 import "core:os"
 import "core:strings"
+import "core:sys/linux"
 import "core:time"
 
 import "../provider"
@@ -65,7 +66,26 @@ open :: proc(home: string, secrets: []string, allocator := context.allocator) ->
 		delete(path, allocator)
 		return {}, open_err
 	}
+	take(file, 0)
 	return {file, path, secrets, allocator}, nil
+}
+
+// Keeps other processes from going on with the same transcript: /rewind in one
+// would drop messages of the other. The lock ends with the file. Waits a
+// little, because the last process may be about to end. A file system that has
+// no locks is no reason to refuse.
+@(private)
+take :: proc(file: ^os.File, patience: time.Duration) -> bool {
+	start := time.tick_now()
+	for {
+		if linux.flock(linux.Fd(os.fd(file)), {.EX, .NB}) != .EAGAIN {
+			return true
+		}
+		if time.tick_since(start) >= patience {
+			return false
+		}
+		time.sleep(20 * time.Millisecond)
+	}
 }
 
 close :: proc(s: ^Session) {

@@ -247,6 +247,11 @@ config_checks_numbers :: proc(t: ^testing.T) {
 	write_config(t, home, `{"context_tokens":50000,"max_turns":"5"}`)
 	cfg, problem = config.load(home, {}, {max_turns = "6"}, context.temp_allocator)
 	testing.expect(t, problem == "" && cfg.context_tokens == 50_000 && cfg.max_turns == 6, problem)
+	write_config(t, home, `{"models":{"big":{"model":"x","context_tokens":200000}}}`)
+	cfg, problem = config.load(home, {}, {model = "big"}, context.temp_allocator)
+	testing.expect(t, problem == "" && cfg.context_tokens == 200_000, problem)
+	cfg, problem = config.load(home, {}, {model = "big", context_tokens = "32000"}, context.temp_allocator)
+	testing.expect(t, problem == "" && cfg.context_tokens == 32_000 && cfg.model == "x", problem)
 	for flags in ([]config.Overrides{{context_tokens = "100"}, {context_tokens = "x"}, {max_turns = "0"}, {max_turns = "1.5"}}) {
 		_, problem = config.load(home, {}, flags, context.temp_allocator)
 		testing.expect(t, strings.contains(problem, "whole number"), problem)

@@ -26,10 +26,20 @@ make_folder :: proc(path: string) -> os.Error {
 
 // Replaces a file. The new one is complete and private before it gets its
 // final name, so no reader sees a partial or public one.
-store :: proc(name: string, data: []byte) -> os.Error {
-	dir := os.dir(name)
+store :: proc(path: string, data: []byte) -> os.Error {
+	dir := os.dir(path)
 	make_folder(dir) or_return
 	os.change_mode(dir, os.perm(DIRECTORY_MODE)) or_return
+
+	// Settings may be links to a folder that the user keeps in git. The link stays.
+	name := path
+	for _ in 0 ..< 10 {
+		target, err := os.read_link(name, context.temp_allocator)
+		if err != nil {
+			break // no link
+		}
+		name = target if os.is_absolute_path(target) else fmt.tprintf("%s/%s", os.dir(name), target)
+	}
 
 	temporary := fmt.tprintf("%s.%d.tmp", name, os.get_pid())
 	os.remove(temporary) // left by a crashed process with the same id

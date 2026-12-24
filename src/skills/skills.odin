@@ -195,6 +195,7 @@ read :: proc(skill: ^Skill, file: string) -> (text: string, problem: string) {
 	buffer := make([]byte, MAX_FILE + 1, context.temp_allocator)
 	count, _ := os.read_full(handle, buffer)
 	text = strings.to_valid_utf8(string(buffer[:min(count, MAX_FILE)]), "\ufffd", context.temp_allocator)
+	text = strings.trim_prefix(text, "\ufeff") // some editors on Windows write it, and it would hide the header
 	if count > MAX_FILE {
 		text = fmt.tprintf("%s\n[truncated: first %d bytes]", text, MAX_FILE)
 	}

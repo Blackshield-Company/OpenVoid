@@ -133,6 +133,9 @@ read :: proc(home, id, workspace: string, allocator := context.allocator) -> (pa
 	return path, len(data) == 0 || data[len(data) - 1] == '\n', parse_messages(string(data), allocator), ""
 }
 
+@(private)
+PATIENCE :: 3 * time.Second
+
 // Like `read`, and opens the transcript to go on with it. The session itself is
 // in the context's allocator.
 resume :: proc(home, id, workspace: string, secrets: []string, allocator := context.allocator) -> (s: Session, messages: []provider.Message, problem: string) {
@@ -145,6 +148,17 @@ resume :: proc(home, id, workspace: string, secrets: []string, allocator := cont
 	file, open_err := os.open(path, {.Write, .Append})
 	if open_err != nil {
 		return {}, nil, "cannot write to the session"
+	}
+	if !take(file, 0) {
+		if !take(file, PATIENCE) {
+			os.close(file)
+			return {}, nil, "that session is open in another OpenVoid; close it there, or go on in a copy with --fork"
+		}
+		// The other one may have written until now.
+		if path, whole, messages, problem = read(home, id, workspace, allocator); problem != "" {
+			os.close(file)
+			return
+		}
 	}
 	if !whole {
 		os.write_string(file, "\n") // the last run was cut off within a line
