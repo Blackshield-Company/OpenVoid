@@ -22,15 +22,23 @@ import "userfile"
 import "web"
 
 SERVE_PORT      :: 4747
-MAX_CONNECTIONS :: 16
+MAX_CONNECTIONS :: 16 // that are logged in
+MAX_STRANGERS   :: 32 // that are not; then the oldest one has to go
 
 @(private = "file")
 Server :: struct {
 	hub:     acp.Hub,
 	token:   string,
 	port:    int,
-	mutex:   sync.Mutex, // for `sockets`
-	sockets: [dynamic]net.TCP_Socket,
+	codes:   Codes,
+	mutex:   sync.Mutex, // for `guests`
+	guests:  [dynamic]Guest, // the oldest first
+}
+
+@(private = "file")
+Guest :: struct {
+	socket: net.TCP_Socket,
+	known:  bool, // logged in
 }
 
 @(private = "file")
@@ -122,25 +130,41 @@ serve_command :: proc(home, port_text: string, full_access, show: bool) -> int {
 		}
 		posix.fcntl(posix.FD(socket), .SETFD, posix.FD_CLOEXEC) // not for the sessions
 		sync.guard(&s.mutex)
-		if len(s.sockets) >= MAX_CONNECTIONS {
+		strangers := 0
+		for guest in s.guests {
+			strangers += int(!guest.known)
+		}
+		if strangers >= 2 * MAX_STRANGERS { // they do not go
 			net.close(socket)
 			continue
 		}
-		append(&s.sockets, socket)
+		if strangers >= MAX_STRANGERS {
+			skip := strangers - MAX_STRANGERS
+			for guest in s.guests {
+				if !guest.known {
+					if skip == 0 {
+						net.shutdown(guest.socket, .Both) // its thread does the rest
+						break
+					}
+					skip -= 1
+				}
+			}
+		}
+		append(&s.guests, Guest{socket = socket})
 		visitor := new(Visitor)
 		visitor^ = {server = s, socket = socket}
 		thread.create_and_start_with_data(visitor, visit, self_cleanup = true)
 	}
 	{
 		sync.guard(&s.mutex)
-		for socket in s.sockets {
-			net.shutdown(socket, .Both)
+		for guest in s.guests {
+			net.shutdown(guest.socket, .Both)
 		}
 	}
 	for {
 		{
 			sync.guard(&s.mutex)
-			if len(s.sockets) == 0 {
+			if len(s.guests) == 0 {
 				break
 			}
 		}
@@ -157,14 +181,33 @@ visit :: proc(data: rawptr) {
 	converse(v)
 	free_all(context.temp_allocator)
 	sync.guard(&s.mutex)
-	for socket, i in s.sockets {
-		if socket == v.socket {
-			unordered_remove(&s.sockets, i)
+	for guest, i in s.guests {
+		if guest.socket == v.socket {
+			ordered_remove(&s.guests, i)
 			break
 		}
 	}
 	net.close(v.socket)
 	free(v)
+}
+
+// False if there are too many already.
+@(private = "file")
+admit :: proc(v: ^Visitor) -> bool {
+	sync.guard(&v.server.mutex)
+	count := 0
+	for guest in v.server.guests {
+		count += int(guest.known)
+	}
+	if count >= MAX_CONNECTIONS {
+		return false
+	}
+	for &guest in v.server.guests {
+		if guest.socket == v.socket {
+			guest.known = true
+		}
+	}
+	return true
 }
 
 @(private = "file")
@@ -189,19 +232,22 @@ converse :: proc(v: ^Visitor) {
 			return
 		}
 	}
-	// Browsers cannot set a header, so they offer the token as a protocol.
+	// Browsers cannot set a header, so they say in the protocols how they log in: the
+	// page of the app with its first messages, others with the token.
 	OFFER :: "openvoid.token."
 	token := strings.trim_prefix(web.head_value(head, "Authorization"), "Bearer ")
 	protocol := ""
+	first_message := false
 	for each in strings.split(web.head_value(head, "Sec-WebSocket-Protocol"), ",", context.temp_allocator) {
 		word := strings.trim_space(each)
-		if word == "openvoid" {
-			protocol = word
-		} else if strings.has_prefix(word, OFFER) {
-			token = word[len(OFFER):]
+		switch {
+		case word == "openvoid":              protocol = word
+		case word == "openvoid.login":        first_message = true
+		case strings.has_prefix(word, OFFER): token = word[len(OFFER):]
 		}
 	}
-	if crypto.compare_constant_time(transmute([]byte)token, transmute([]byte)v.server.token) != 1 {
+	first_message &&= token == "" && protocol != ""
+	if !first_message && !same(token, v.server.token) {
 		refuse(v.socket, "401 Unauthorized")
 		return
 	}
@@ -209,15 +255,25 @@ converse :: proc(v: ^Visitor) {
 		refuse(v.socket, "404 Not Found")
 		return
 	}
+	if !first_message && !admit(v) {
+		refuse(v.socket, "503 Service Unavailable")
+		return
+	}
 	if !web.accept_socket(v.socket, head, protocol) {
 		refuse(v.socket, "400 Bad Request")
 		return
 	}
-
-	net.set_option(v.socket, .Receive_Timeout, time.Duration(0))
-	listener := web.Listener{socket = v.socket, limit = MAX_INPUT_LINE}
+	listener := web.Listener{socket = v.socket, limit = 4096 if first_message else MAX_INPUT_LINE}
 	defer web.listener_destroy(&listener)
 	append(&listener.buffer, ..head.rest)
+	if first_message {
+		if !app_login(&v.server.codes, v.server.token, v.server.port, &listener) || !admit(v) {
+			web.send_frame(v.socket, .Close, nil)
+			return
+		}
+		listener.limit = MAX_INPUT_LINE
+	}
+	net.set_option(v.socket, .Receive_Timeout, time.Duration(0))
 	c := acp.Connection{hub = &v.server.hub, data = v, write = proc(data: rawptr, message: string) {
 		visitor := (^Visitor)(data)
 		if !visitor.broken && !web.send_frame(visitor.socket, .Text, transmute([]byte)message) {

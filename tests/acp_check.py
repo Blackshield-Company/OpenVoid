@@ -1,6 +1,6 @@
 """Speaks to `openvoid acp` like an editor, with a fake model on 127.0.0.1.
 Arguments: openvoid, home, workspace."""
-import base64, hashlib, json, os, queue, signal, socket, struct, subprocess, sys, threading, time
+import atexit, base64, hashlib, hmac, json, os, queue, signal, socket, struct, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PROGRAM, HOME, WORK = sys.argv[1:4]
@@ -33,6 +33,15 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         asked.append(body)
+        if "PARTS" in str(body["messages"][-1]["content"]):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            for part in range(12):
+                self.wfile.write(("data: %s\n\n" % json.dumps({"choices": [{"delta": {"content": "p%d " % part}}]})).encode())
+                time.sleep(0.1)
+            self.wfile.write(("data: %s\n\ndata: [DONE]\n\n" % json.dumps({"choices": [{"delta": {}, "finish_reason": "stop"}]})).encode())
+            return
         delta, reason = model(body["messages"])
         data = ("data: %s\n\ndata: [DONE]\n\n" % json.dumps({"choices": [{"delta": delta, "finish_reason": reason}]})).encode()
         try:
@@ -275,6 +284,7 @@ def apps(model_port):
     token = subprocess.run([PROGRAM, "serve", "token"], env=environment, capture_output=True, text=True).stdout.strip()
     assert len(token) == 64
     process = subprocess.Popen([PROGRAM, "serve", "--port", "0", "--no-sandbox", "--base-url", "http://127.0.0.1:%d/v1" % model_port], stdout=subprocess.PIPE, env=environment, cwd="/", text=True)
+    atexit.register(process.kill)
     first = process.stdout.readline()
     assert token not in first
     port = int(first.split("127.0.0.1:")[1].split("/")[0])
@@ -301,7 +311,7 @@ def apps(model_port):
     phone.ask("initialize", protocolVersion=1)
     assert [s["_meta"]["openvoid/working"] for s in phone.ask("session/list", cwd=WORK)["sessions"] if s["sessionId"] == session] == [True]
     phone.fails("session/prompt", -32002, sessionId=session, prompt=[{"type": "text", "text": "x"}])  # not opened here
-    assert phone.ask("session/load", sessionId=session, cwd=WORK, mcpServers=[])["_meta"] == {"openvoid/working": True}
+    assert phone.ask("session/load", sessionId=session, cwd=WORK, mcpServers=[])["_meta"] == {"openvoid/working": True, "openvoid/count": 1}
     assert phone.seen("user_message_chunk")[-1]["content"]["text"] == "WRITE please" and len(phone.seen("tool_call")) == 1 and not phone.seen("tool_call_update")
     phone.permit("y")
     phone.until("session_info_update", lambda u: u["_meta"] == {"openvoid/working": False})
@@ -314,12 +324,102 @@ def apps(model_port):
     time.sleep(0.3)
     desk.ask("session/load", sessionId=session, cwd=WORK, mcpServers=[])
     assert "somewhere else" in phone.wait(number)["error"]["message"]
+    phone.until("session_info_update", lambda u: u["_meta"] == {"openvoid/taken": True})
+    # A prompt that waits behind work of somebody else.
+    waits = desk.prompt(session, "still here")
+    desk.notify("$/cancel_request", requestId=waits)
+    assert desk.wait(waits)["result"]["stopReason"] == "cancelled"
+    # An app that thinks there is no work does not end any.
+    assert desk.ask("session/close", sessionId=session, _meta={"openvoid/idle": True})["_meta"]["openvoid/working"]
     desk.notify("session/cancel", sessionId=session)
     desk.until("session_info_update")
     assert desk.wait(desk.prompt(session, "still here"))["result"]["stopReason"] == "end_turn"
 
+    # What the model said before the connection broke.
+    desk.prompt(session, "PARTS")
+    desk.until("agent_message_chunk", lambda u: "p4" in u["content"]["text"])
+    three.close()
+    time.sleep(0.2)
+    four = connect()
+    desk = Editor(four.send, four.lines())
+    desk.ask("initialize", protocolVersion=1)
+    desk.ask("session/load", sessionId=session, cwd=WORK, mcpServers=[])
+    follows = desk.prompt(session, "after that")
+    desk.until("session_info_update", lambda u: u["_meta"] == {"openvoid/working": True})  # one is done, one is left
+    assert desk.said(session).endswith("".join("p%d " % part for part in range(12))), desk.said(session)[-200:]
+    assert desk.wait(follows)["result"]["stopReason"] == "end_turn"
+
+    # Another device opens a session without work.
+    five = connect()
+    phone = Editor(five.send, five.lines())
+    phone.ask("initialize", protocolVersion=1)
+    phone.ask("session/load", sessionId=session, cwd=WORK, mcpServers=[])
+    desk.until("session_info_update", lambda u: u["_meta"] == {"openvoid/taken": True})
+    assert phone.ask("session/close", sessionId=session, _meta={"openvoid/idle": True}) == {}
+    phone.fails("session/prompt", -32002, sessionId=session, prompt=[{"type": "text", "text": "x"}])
+
+    # The connection breaks while a new folder waits for trust.
+    other = HOME + "/other"
+    os.mkdir(other)
+    name = phone.ask("session/new", cwd=other, mcpServers=[])["sessionId"]
+    phone.prompt(name, "first words")
+    phone.requests.get(timeout=20)
+    five.close()
+    time.sleep(0.2)
+    row = [s for s in desk.ask("session/list")["sessions"] if s["cwd"] == other]
+    assert [(s["sessionId"], s["title"], s["_meta"]) for s in row] == [(name, "first words", {"openvoid/working": True, "openvoid/asks": True})], row
+    back = desk.ask("session/load", sessionId=name, cwd=other, mcpServers=[])
+    assert back["modes"] is None and desk.seen("user_message_chunk", name)[-1]["content"]["text"] == "first words"
+    assert "trust" in desk.permit("y")["toolCall"]["title"]
+    desk.until("session_info_update", lambda u: "openvoid/session" in u["_meta"])
+    desk.until("session_info_update", lambda u: u["_meta"] == {"openvoid/working": False})
+    assert "first words" in desk.said(name)
+
+    login(port, token)
+    strangers = [socket.create_connection(("127.0.0.1", port)) for _ in range(60)]  # they say nothing
+    time.sleep(0.5)
+    connect().close()
+    for stranger in strangers:
+        stranger.close()
+
     process.send_signal(signal.SIGTERM)
     assert process.wait(5) == 0
+
+
+def login(port, token):
+    """How the page logs in. It never sends the token."""
+    sign = lambda text, key=token: hmac.new(key.encode(), text.encode(), "sha256").hexdigest()
+
+    def begin():
+        web = Socket(port, "Sec-WebSocket-Protocol: openvoid, openvoid.login\r\n")
+        lines = web.lines()
+        return web, lines, json.loads(next(lines))["nonce"]
+
+    def refused(message):
+        web, lines, _ = begin()
+        web.send(message if isinstance(message, str) else json.dumps(message))
+        web.send(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}))
+        return [json.loads(line) for line in lines]
+
+    mine = "ab" * 32
+    for host, key, about in (("127.0.0.1:%d" % port, token, None), ("box.example", token, None), ("127.0.0.1:1", token, "port of the server"), ("localhost", token, "port of the server"), ("127.0.0.1:%d" % port, "wrong", "did not accept")):
+        web, lines, nonce = begin()
+        web.send(json.dumps({"nonce": mine, "host": host, "proof": sign("openvoid client %s %s %s" % (nonce, mine, host), key)}))
+        answer = json.loads(next(lines))
+        if about:
+            assert about in answer["error"] and not list(lines), answer
+            continue
+        assert answer == {"proof": sign("openvoid server %s %s %s" % (nonce, mine, host))}
+        assert Editor(web.send, lines).ask("initialize", protocolVersion=1)["protocolVersion"] == 1
+        web.close()
+    code = lambda until, name, key=token: "%d.%s.%s" % (until, name, sign("openvoid code %d %s" % (until, name), key))
+    soon = int(time.time()) + 60
+    assert refused({"code": code(soon, "a")}) == [{"token": token}]
+    for bad in (code(soon, "a"), code(soon - 120, "b"), code(soon, "c", "wrong"), "", "1.2", "x.y.z"):
+        answers = refused({"code": bad})
+        assert len(answers) == 1 and "too old" in answers[0]["error"], answers
+    for bad in ("{}", "[]", "x", "y" * 5000):
+        assert not any("token" in answer or "proof" in answer for answer in refused(bad))
 
 
 def main():

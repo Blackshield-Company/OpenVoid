@@ -32,6 +32,7 @@ The messages are those of the [Agent Client Protocol](https://agentclientprotoco
 one JSON-RPC message in each text message: everything that [editors](editors.md) can do.
 An app sends the token as `Authorization: Bearer <token>`. A web page cannot set
 headers, so it offers two protocols instead: `openvoid` and `openvoid.token.<token>`.
+The page of OpenVoid does not send the token at all; `src/app_login.odin` has its way.
 
 ## Coming back
 
@@ -43,9 +44,12 @@ app has the session, it moves to the new one.
 | Member of `_meta` | Meaning |
 | --- | --- |
 | `openvoid/typing: true` in `clientCapabilities` of `initialize` | your user can type an answer. Questions that take one have the same member in the `params` of `session/request_permission`; answer with an `outcome` of `{"outcome":"selected","optionId":"text","_meta":{"openvoid/text":"..."}}` |
-| `openvoid/working` in `session/list` and in the answer to `session/load` | it is at work now |
+| `openvoid/working` in `session/list` and in the answer to `session/load` | it is at work now; the answer also has the number of prompts, `openvoid/count` |
+| `openvoid/asks` in `session/list` | it waits for an answer |
+| `openvoid/idle: true` in `session/close` | end it only if it is not at work; the answer has `openvoid/working` if it goes on |
 | `openvoid/session` in `session_info_update` | the name for `session/load`, for a session that began with a question and is called `new-1` or the like |
-| `openvoid/working: false` in `session_info_update` | the work that you did not start here is done |
+| `openvoid/working` in `session_info_update` | a prompt that you did not send on this connection is done; `true` if more follow |
+| `openvoid/taken: true` in `session_info_update` | another app has opened the session, so it is no longer yours |
 
 A session without work ends with its connection. The next `session/load` starts it again.
 
@@ -65,8 +69,9 @@ With another tunnel, give its address: `openvoid serve phone https://computer.ex
 From another computer, `ssh -L 4747:127.0.0.1:4747 you@computer` does as well. Do not
 put the server on the open internet; `serve phone` refuses if Tailscale does (Funnel).
 
-Add the page to the home screen to have it like any other app. An iPhone keeps a store
-of its own for that, so it asks for the token once more.
+The code works once, for 10 minutes. Add the page to the home screen to have it like any
+other app. An iPhone keeps a store of its own for that, so it asks for the token once
+more: `openvoid serve token` shows it.
 
 "Notify me" shows a notification when OpenVoid asks something or is done while you look
 elsewhere. It has the title of the session and nothing else. This works while the page

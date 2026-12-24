@@ -57,6 +57,9 @@ request :: proc(
 	error_buffer: [curl.ERROR_SIZE]byte
 	curl.easy_setopt(handle, .URL, strings.clone_to_cstring(url, context.temp_allocator))
 	curl.easy_setopt(handle, .PROTOCOLS_STR, cstring("http,https"))
+	if strings.has_prefix(url, "http://127.0.0.1:") {
+		curl.easy_setopt(handle, .NOPROXY, cstring("*"))
+	}
 	curl.easy_setopt(handle, .HTTPHEADER, list)
 	if method != "GET" {
 		curl.easy_setopt(handle, .CUSTOMREQUEST, strings.clone_to_cstring(method, context.temp_allocator))

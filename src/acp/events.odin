@@ -36,6 +36,9 @@ listen :: proc(data: rawptr) {
 	delete(s.calls)
 	drop_question(s)
 	strings.builder_destroy(&s.early)
+	for &text in s.saying {
+		strings.builder_destroy(&text)
+	}
 	for name in s.state.models {
 		delete(name)
 	}
@@ -69,10 +72,13 @@ hear :: proc(data: rawptr, event: json.Object) {
 	case "prompt": // of an earlier session
 		chunk(s, "user_message_chunk", text)
 	case "text":
+		strings.write_string(&s.saying[.Answer], text)
 		chunk(s, "agent_message_chunk", text)
 	case "thought":
+		strings.write_string(&s.saying[.Thought], text)
 		chunk(s, "agent_thought_chunk", text)
 	case "tool_call":
+		said(s)
 		tool_call(s, event)
 	case "tool_result":
 		tool_result(s, event, text)
@@ -287,6 +293,7 @@ settings :: proc(s: ^Session) -> string {
 @(private)
 result :: proc(s: ^Session, event: json.Object) {
 	drop_question(s)
+	said(s)
 	if len(s.work) == 0 {
 		return
 	}
@@ -307,16 +314,25 @@ result :: proc(s: ^Session, event: json.Object) {
 		respond(c, work.request, `{"stopReason":"end_turn"}`)
 	}
 	defer destroy_work(work)
+	if work.request == "" && c != nil { // for one that took over
+		update(s, fmt.tprintf(`"session_info_update","_meta":{{"openvoid/working":%t}}`, len(s.work) > 0))
+	}
 	if len(s.work) > 0 {
 		begin(s)
 	} else if c == nil {
 		end(s)
-	} else if work.request == "" {
-		update(s, `"session_info_update","_meta":{"openvoid/working":false}`) // for one that took over
 	}
 }
 
 // ----------------------------------------------------------------- tool calls
+
+// The message is complete, and so in the transcript.
+@(private)
+said :: proc(s: ^Session) {
+	for &text in s.saying {
+		strings.builder_reset(&text)
+	}
+}
 
 // The conversation so far, for one who takes over a session at work.
 @(private)
@@ -358,6 +374,18 @@ replay :: proc(s: ^Session, messages: []provider.Message) {
 			}
 		}
 	}
+	// What the model is saying now, without a message that has just got into the
+	// transcript.
+	thought, answer := strings.to_string(s.saying[.Thought]), strings.to_string(s.saying[.Answer])
+	#reverse for message in messages {
+		if message.role == .Assistant {
+			thought = strings.trim_prefix(thought, message.reasoning)
+			answer = strings.trim_prefix(answer, message.content)
+			break
+		}
+	}
+	chunk(s, "agent_thought_chunk", thought)
+	chunk(s, "agent_message_chunk", answer)
 }
 
 // Whether the transcript has no result of its own for a call. Reading it adds one

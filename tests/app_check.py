@@ -7,7 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 PROGRAM, HOME, WORK = sys.argv[1:4]
 PICTURES = sys.argv[4] if len(sys.argv) > 4 else None
 EVIL = '<img src=x onerror="document.title=\'owned\'"><script>document.title="owned"</script>'
-ANSWER = "## Result\n\nSome **bold** text, `code` and [a link](https://example.com/x).\n\n- one\n  - inner\n- two\n\n```\nlet x = 1\n```\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\n" + EVIL
+ANSWER = "## Result\n\nSome **bold** text, `code` and [a link](https://example.com/x) or [yours](https://<host>/x).\n\n- one\n  - inner\n- two\n\n```\nlet x = 1\n```\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\n" + EVIL
 images = []
 
 
@@ -25,6 +25,7 @@ class Model(BaseHTTPRequestHandler):
         if messages[-1]["role"] == "tool":
             deltas = [{"content": "done: " + content}]
         elif "WRITE" in content:
+            time.sleep(0.6 if "LATE" in content else 0)
             deltas, reason = [{"tool_calls": [{"index": 0, "id": "c%d" % len(messages), "type": "function", "function": {"name": "write_file", "arguments": json.dumps({"path": "made.txt", "content": "hello\n"})}}]}], "tool_calls"
         elif "RICH" in content:
             deltas = [{"reasoning_content": "hm " + EVIL}] + [{"content": ANSWER[i:i + 9]} for i in range(0, len(ANSWER), 9)]
@@ -128,6 +129,18 @@ def serve(model, port=0):
     return process, int(re.search(r"http://127\.0\.0\.1:(\d+)/", process.stdout.readline()).group(1))
 
 
+# Another app that opens a session and goes on listening for a moment.
+TAKE = """
+import base64, json, os, socket, sys, time
+port, token, session, folder = sys.argv[1:]
+s = socket.create_connection(("127.0.0.1", int(port)))
+s.sendall(("GET /acp HTTP/1.1\\r\\nHost: x\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Version: 13\\r\\nSec-WebSocket-Key: %s\\r\\nAuthorization: Bearer %s\\r\\n\\r\\n" % (base64.b64encode(os.urandom(16)).decode(), token)).encode())
+assert b" 101 " in s.recv(4096)
+for number, (method, params) in enumerate([("initialize", {"protocolVersion": 1}), ("session/load", {"sessionId": session, "cwd": folder, "mcpServers": []})]):
+    data = json.dumps({"jsonrpc": "2.0", "id": number, "method": method, "params": params}).encode()
+    s.sendall(b"\\x81\\xfe" + len(data).to_bytes(2, "big") + bytes(4) + data)
+time.sleep(0.5)
+"""
 ENVIRONMENT = {"HOME": HOME, "PATH": "/usr/bin:/bin"}
 
 
@@ -154,7 +167,6 @@ def main(profile):
         page.see("document.readyState === 'complete' && !$('login').hidden")
         page.run("$('token').value = 'wrong'; $('login').requestSubmit()")
         page.see("$('login-note').textContent.includes('did not accept')")
-        page.problems.clear()  # the browser reports the refusal
         page.run("$('token').value = %s; $('login').requestSubmit()" % json.dumps(token))
         page.see("!$('shell').hidden && ready")
 
@@ -163,13 +175,18 @@ def main(profile):
         page.see("$('start-note').textContent.includes('absolute path')")
         page.run("$('folder').value = %s; $('start').requestSubmit()" % json.dumps(WORK))
         page.see("!$('composer').hidden")
+        # A connection that breaks before the first prompt takes nothing with it.
+        page.run("$('prompt').value = 'a draft'; window.old = view; socket.close()")
+        page.see("ready && view !== old && !$('composer').hidden && $('prompt').value === 'a draft'")
         page.say("RICH please")
         page.see("$('questions').innerText.includes('trust')")
+        page.run("socket.close()")
+        page.see("ready && $('questions').innerText.includes('trust') && $('talk').innerText.includes('RICH please')")
         page.see("!$('questions').querySelector('button').disabled")
         page.run("$('questions').querySelector('button').click()")
         page.see("document.querySelector('.answer table') && view.working === 0")
         assert page.run("[...document.querySelectorAll('.answer h3, .answer strong, .answer li li, .answer pre code, .answer td')].map(n => n.textContent.trim()).join('|')") == "Result|bold|inner|let x = 1|1|2"
-        assert page.run("document.querySelector('.answer a').href + document.querySelector('.answer p').textContent") == "https://example.com/xSome bold text, code and a link (example.com)."
+        assert page.run("document.querySelector('.answer a').href + document.querySelector('.answer p').textContent") == "https://example.com/xSome bold text, code and a link (example.com) or yours (<host>)."
         assert page.run("document.querySelector('.answer').textContent.includes('onerror') && !document.querySelector('#talk img, #talk script') && !document.title.includes('owned')")
         page.see("view.id.length > 10 && document.querySelector('#sessions button[aria-current=true]')", "the session is in the list under its own name")
         page.see("$('mode').options.length > 1 && $('usage').textContent.includes('%')")
@@ -225,6 +242,40 @@ def main(profile):
         page.see("document.querySelector('#sessions .working')")
         page.run("document.querySelector('#sessions .working').click()")
         page.see("view.id === %s && view.working === 0 && $('talk').innerText.includes('echo: SLOW two')" % json.dumps(first))
+
+        # Back and forth, faster than the server answers: the work goes on.
+        page.run("$('new').click(); $('folder').value = %s; $('start').requestSubmit()" % json.dumps(WORK))
+        page.see("view.id !== %s && view.empty" % json.dumps(first))
+        page.say("other words")
+        page.see("view.working === 0 && $('talk').innerText.includes('echo: other words')")
+        page.see("[...document.querySelectorAll('#sessions button')].some(b => b.innerText.includes('other words'))")
+        page.run("document.querySelector(`#sessions button[data-id='%s']`).click()" % first)
+        page.see("view.id === %s && !view.loading" % json.dumps(first))
+        page.run("window.go = (id) => document.querySelector(`#sessions button[data-id='${id}']`).click()")
+        other = page.run("[...document.querySelectorAll('#sessions button')].map(b => b.dataset.id).find(id => !view.names.has(id))")
+        there, back = "go(%s);" % json.dumps(other), "go(%s);" % json.dumps(first)
+        page.say("SLOW words")
+        page.run(there + back + there)
+        page.see("document.querySelector('#sessions .working')")
+        page.run(back)
+        page.see("view.id === %s && view.working === 0 && $('talk').innerText.includes('echo: SLOW words')" % json.dumps(first))
+        # A question in a session that is not on the screen, after a lost connection.
+        page.say("LATE WRITE")
+        page.run(there + "socket.close()")
+        page.see("ready && view.id === %s" % json.dumps(other))
+        time.sleep(0.8)
+        page.run("refresh()")
+        page.see("$('sessions').innerText.includes('❓') && document.title.startsWith('❓')")
+        page.run(back)
+        page.see("$('questions').innerText.includes('made.txt') && !$('questions').querySelector('button').disabled")
+        page.run("$('questions').querySelector('button').click()")
+        page.see("view.working === 0 && !document.title.startsWith('❓')")
+        # Another device opens the session.
+        desk = subprocess.run([sys.executable, "-I", "-c", TAKE, str(port), token, first, WORK], capture_output=True, text=True, timeout=20)
+        assert desk.returncode == 0, desk.stderr
+        page.see("$('composer').hidden && $('talk').innerText.includes('somewhere else')")
+        page.run(back)
+        page.see("!$('composer').hidden && !view.loading && $('talk').innerText.includes('SLOW words')")
         page.say("SLOW three")
         time.sleep(0.3)
         page.run("$('stop').click()")
@@ -252,10 +303,20 @@ def main(profile):
         arguments = open(HOME + "/opened").read()
         assert arguments == "--app=file://%s/.config/openvoid/app.html\n" % HOME and token not in done.stdout + done.stderr, arguments
         assert os.stat(HOME + "/.config/openvoid/app.html").st_mode & 0o777 == 0o600
-        page.run("localStorage.clear()")
+        opened_page = open(HOME + "/.config/openvoid/app.html").read()
+        assert token not in opened_page and re.search(r"/#code=\d+\.[0-9a-f]{16}\.[0-9a-f]{64}\"", opened_page), opened_page
+        page.run("forget()")
         page.call("Page.navigate", url=arguments.strip()[len("--app="):])
         page.see("typeof ready !== 'undefined' && ready && !$('shell').hidden && location.href === 'http://127.0.0.1:%d/'" % port)
-        page.run("document.querySelector('#sessions button').click()")
+        # The code works once.
+        page.run("forget()")
+        page.call("Page.navigate", url="about:blank")
+        page.call("Page.navigate", url=arguments.strip()[len("--app="):])
+        page.see("typeof key !== 'undefined' && !$('login').hidden && $('login-note').textContent.includes('used already')")
+        page.run("$('token').value = %s; $('login').requestSubmit()" % json.dumps(token))
+        page.see("ready && !$('shell').hidden")
+        page.see("document.querySelector(`#sessions button[data-id='%s']`)" % first)
+        page.run("document.querySelector(`#sessions button[data-id='%s']`).click()" % first)
         page.see("view && !view.loading && $('talk').innerText.includes('SLOW two')")
         # A phone gets in with a code, and only over an encrypted address.
         phone = lambda *more: subprocess.run([PROGRAM, "serve", "phone", *more], env=desk, cwd="/", capture_output=True, text=True, timeout=20)
@@ -269,10 +330,12 @@ def main(profile):
             tailscale(status)
             done = phone()
             assert done.returncode == 0 and "https://box.tail.ts.net/ " in done.stdout and token not in done.stdout, done
-            assert scan(done.stdout) in (None, "https://box.tail.ts.net/#token=" + token)
+            assert re.fullmatch(r"https://box\.tail\.ts\.net/#code=\d+\.[0-9a-f]{16}\.[0-9a-f]{64}", scan(done.stdout) or "https://box.tail.ts.net/#code=1.%s.%s" % ("0" * 16, "0" * 64))
         assert phone("--port", "4748").returncode == 1
         tailscale({**served, "AllowFunnel": {"box.tail.ts.net:443": True}})
         assert phone().returncode == 1 and "whole internet" in phone().stderr
+        assert phone("https://my.box:8443/").returncode == 1
+        tailscale(served)
         assert phone("https://my.box:8443/").returncode == 0
         for bad in ("http://my.box", "my.box", "https://", "https://a/b", "https://a@b"):
             assert phone(bad).returncode == 2, bad
@@ -309,7 +372,7 @@ def main(profile):
         own = subprocess.Popen([PROGRAM, "app", "--port", "0", "--no-sandbox"], env=desk, cwd="/", stdout=subprocess.PIPE, text=True)
         own_port = int(re.search(r"http://127\.0\.0\.1:(\d+)/", own.stdout.readline()).group(1))
         until(lambda: open(HOME + "/opened").read() == arguments * 2, "the browser is called again")
-        assert "http://127.0.0.1:%d/#token=%s" % (own_port, token) in open(HOME + "/.config/openvoid/app.html").read()
+        assert "http://127.0.0.1:%d/#code=" % own_port in open(HOME + "/.config/openvoid/app.html").read()
         assert urllib.request.urlopen("http://127.0.0.1:%d/" % own_port).status == 200
         own.send_signal(signal.SIGTERM)
         assert own.wait(5) == 0
@@ -323,11 +386,24 @@ def main(profile):
         server.send_signal(signal.SIGTERM)
         assert server.wait(5) == 0
         page.see("!$('status').hidden")
+        # Somebody else gets the port: the page tells it nothing.
+        heard = []
+        with socket.socket() as other:
+            other.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            other.bind(("127.0.0.1", port))
+            other.listen()
+            other.settimeout(10)
+            while b"Upgrade: websocket" not in b"".join(heard):
+                visitor, _ = other.accept()
+                visitor.settimeout(1)
+                with visitor:
+                    heard.append(visitor.recv(65536))
+        assert token.encode() not in b"".join(heard) and b"openvoid.login" in b"".join(heard)
         server, _ = serve(model.server_port, port)
         page.see("ready && $('status').hidden && $('talk').innerText.includes('SLOW two')")
         page.see("$('prompt').value === 'SLOW four' && $('talk').innerText.includes('Here it is again')")
         page.run("$('logout').click()")
-        page.see("!$('login').hidden && !localStorage.length")
+        page.see("!$('login').hidden && !key")
     finally:
         if page:
             page.process.terminate()

@@ -237,13 +237,21 @@ with full access or `--no-sandbox` the model can read it. The token allows as mu
 you have in the terminal, without full access. The connection is not encrypted, so use a
 tunnel from another device, see [apps](docs/apps.md).
 
-The page of the app is served to everyone who can reach the port; it has no secret. A
-browser that has the token keeps it in its storage for that address until you choose
-"Forget the token", and so do its extensions that may read the page. `openvoid app`
-hands the token to the browser in `~/.config/openvoid/app.html`, which only you can
-read, and only after the server on that port has proved that it knows the token. The page shows
-text of the model, tools and files only as text, and its rules for the browser (CSP)
-allow no scripts and no connections but its own.
+The page of the app is served to everyone who can reach the port; it has no secret. It
+never sends the token. The page and the server prove to each other that they know it, so
+a program that gets the port while the server is down learns nothing. The browser keeps
+the token as a key that no script can read out, until you choose "Forget the token".
+Two limits remain. Another user of this computer who has the port can show you a page of
+their own there, and a token that you type into it is theirs: start `openvoid serve`
+first. And whoever can use your browser profile can use the key in it.
+
+A link or code that lets a browser in (`openvoid app`, `openvoid serve phone`) works
+once, for 2 or 10 minutes, so what stays in the history of the browser is worthless.
+`openvoid app` hands it over in `~/.config/openvoid/app.html`, which only you can read,
+and only after the server on that port has proved that it knows the token.
+
+The page shows text of the model, tools and files only as text, and its rules for the
+browser (CSP) allow no scripts and no connections but its own.
 
 ### Hooks
 

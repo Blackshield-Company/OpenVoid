@@ -4,7 +4,6 @@
 // never HTML.
 
 const $ = (id) => document.getElementById(id);
-const KEY = "openvoid.token";
 
 function make(tag, className, ...children) {
   const node = document.createElement(tag);
@@ -18,7 +17,6 @@ function make(tag, className, ...children) {
 let socket = null;
 let ready = false;
 let wait = 500;
-let refused = 0;
 let timer = 0;
 let cut = null; // a prompt that was not answered when the connection broke
 let lastId = 0;
@@ -50,52 +48,110 @@ function login(note) {
   $("token").focus();
 }
 
+// The page keeps the token as a key that can sign but that nobody can read, and it
+// never sends it: somebody else may have got the port. See src/app_login.odin.
+let key = null;
+let code = ""; // from a link, works once
+
+const hex = (bytes) => [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+
+function store(work) {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open("openvoid", 1);
+    open.onupgradeneeded = () => open.result.createObjectStore("keys");
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const change = open.result.transaction("keys", "readwrite");
+      const request = work(change.objectStore("keys"));
+      change.oncomplete = () => { open.result.close(); resolve(request.result); };
+      change.onerror = change.onabort = () => { open.result.close(); reject(change.error); };
+    };
+  });
+}
+
+async function setToken(token) {
+  key = await crypto.subtle.importKey("raw", new TextEncoder().encode(token), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  // Without a store, as in some private windows, it lasts as long as the page.
+  await store((keys) => keys.put(key, "token")).catch(() => {});
+}
+
+async function forget() {
+  key = null;
+  await store((keys) => keys.delete("token")).catch(() => {});
+}
+
+const sign = async (text) => hex(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(text)));
+
+// The first messages: both sides show that they know the token.
+function handshake(current) {
+  const nonce = hex(crypto.getRandomValues(new Uint8Array(32)));
+  let expected = "";
+  return async (message) => {
+    if (message.error) {
+      const known = code && key;
+      code = "";
+      if (known) return; // the link was old, but the page knows the token already
+      if (message.forget) await forget();
+      login(message.error + " 'openvoid serve token' shows the token.");
+    } else if (message.token) {
+      code = "";
+      await setToken(message.token);
+      wait = 50;
+    } else if (message.nonce) {
+      if (code) return current.send(JSON.stringify({ code }));
+      const both = `${message.nonce} ${nonce} ${location.host}`;
+      expected = await sign("openvoid server " + both);
+      current.send(JSON.stringify({ nonce, host: location.host, proof: await sign("openvoid client " + both) }));
+    } else if (expected && message.proof === expected) {
+      return true;
+    } else {
+      status("Something else than OpenVoid answers at this address.");
+      $("login-note").textContent = $("status").textContent;
+      current.close();
+    }
+  };
+}
+
 function connect() {
   clearTimeout(timer);
-  const token = localStorage.getItem(KEY);
-  if (!token) return login();
+  if (!key && !code) return login();
   if (socket) return;
-  let current;
-  try {
-    current = new WebSocket(location.origin.replace(/^http/, "ws") + "/acp", ["openvoid", "openvoid.token." + token]);
-  } catch {
-    localStorage.removeItem(KEY);
-    return login("That is not a token. 'openvoid serve token' shows it on your computer.");
-  }
-  let opened = false;
+  const current = new WebSocket(location.origin.replace(/^http/, "ws") + "/acp", ["openvoid", "openvoid.login"]);
+  const greet = handshake(current);
+  let known = false;
+  let last = Promise.resolve();
   socket = current;
-  current.onopen = async () => {
-    opened = true;
+  current.onmessage = (event) => {
+    if (known) return receive(JSON.parse(event.data));
+    last = last.then(async () => {
+      if (known) return receive(JSON.parse(event.data));
+      known = (await greet(JSON.parse(event.data))) === true;
+      if (known) start();
+    }).catch(() => current.close());
+  };
+  const start = async () => {
     wait = 500;
-    refused = 0;
     $("login").hidden = true;
+    $("login-note").textContent = "";
     $("shell").hidden = false;
     await ask("initialize", { protocolVersion: 1, clientCapabilities: { _meta: { "openvoid/typing": true } }, clientInfo: { name: "openvoid-app", version: "1" } });
     ready = true;
     status("");
     refresh();
-    if (view) load(view.id, view.folder, view.title);
+    if (view && view.empty) begin(view.folder).catch((error) => note(error.message));
+    else if (view && !view.taken) load(view.id, view.folder, view.title);
   };
-  current.onmessage = (event) => receive(JSON.parse(event.data));
   current.onclose = async () => {
+    await last;
+    if (socket !== current) return;
     socket = null;
     ready = false;
     for (const { reject } of waiting.values()) reject(new Error("The connection was lost."));
     waiting.clear();
-    if (!localStorage.getItem(KEY)) return login();
-    if (!opened) {
-      // The browser does not tell why. If the server answers, it was the token. Look
-      // twice, because the server may have started just now.
-      const answers = await fetch("/manifest.json", { cache: "no-store" }).then((r) => r.ok, () => false);
-      refused = answers ? refused + 1 : 0;
-      if (refused > 1) {
-        refused = 0;
-        localStorage.removeItem(KEY);
-        return login("OpenVoid did not accept this token. 'openvoid serve token' shows the right one.");
-      }
-      if (!answers && $("shell").hidden) login("OpenVoid does not answer. Is 'openvoid serve' running?");
-    }
-    if (!$("shell").hidden) status("No connection to your computer. Trying again. Work that has begun goes on there.");
+    if (!key && !code) return login();
+    if (!known && $("shell").hidden) $("login-note").textContent ||= "Connecting. Is 'openvoid serve' running?";
+    if (!known && $("shell").hidden) $("login").hidden = false;
+    if (known) status("No connection to your computer. Trying again. Work that has begun goes on there.");
     timer = setTimeout(connect, wait);
     wait = Math.min(wait * 2, 15000);
   };
@@ -111,7 +167,7 @@ function receive(message) {
   } else {
     const request = waiting.get(message.id);
     waiting.delete(message.id);
-    if (request && message.error) request.reject(new Error(message.error.message));
+    if (request && message.error) request.reject(Object.assign(new Error(message.error.message), { code: message.error.code }));
     else if (request) request.resolve(message.result);
   }
 }
@@ -139,7 +195,10 @@ async function refresh() {
     return;
   }
   const folders = new Map();
+  const before = new Set(asking);
+  asking.clear();
   for (const each of sessions) {
+    if (each._meta["openvoid/asks"] && !(view && view.names.has(each.sessionId))) asking.add(each.sessionId);
     if (!folders.has(each.cwd)) folders.set(each.cwd, []);
     folders.get(each.cwd).push(each);
   }
@@ -152,7 +211,7 @@ async function refresh() {
     for (const each of members) {
       const working = each._meta && each._meta["openvoid/working"];
       const title = each.title || "Untitled";
-      const asks = working && asking.has(each.sessionId);
+      const asks = asking.has(each.sessionId);
       const button = make("button", working ? "working" : "", make("span", "", title), make("small", "", asks ? "❓ waits for your answer" : working ? "working" : ago(each.updatedAt)));
       button.title = title;
       button.dataset.id = each.sessionId;
@@ -164,6 +223,8 @@ async function refresh() {
   if (!list.length) list.push(make("p", "dim", "There are no sessions yet."));
   $("sessions").replaceChildren(...list);
   mark();
+  titleBar();
+  for (const id of asking) if (!before.has(id)) notify("asks a question", id);
 }
 
 function mark() {
@@ -172,7 +233,7 @@ function mark() {
 
 function show(id, folder, title) {
   const draft = view && view.names.has(id) ? $("prompt").value : "";
-  view = { id, names: new Set([id]), folder, title, working: 0, block: null, tools: new Map(), commands: [], loading: false };
+  view = { id, names: new Set([id]), folder, title, working: 0, block: null, tools: new Map(), commands: [], loading: false, empty: false, lost: false, taken: false };
   $("title").textContent = title;
   $("where").textContent = folder;
   $("usage").textContent = "";
@@ -188,22 +249,24 @@ function show(id, folder, title) {
   return view;
 }
 
-// Leaves a session. Work goes on, and a session without work ends by itself.
+// Ends a session, unless it is at work: that goes on. Only the server knows for sure.
+function closeIdle(id) {
+  send({ id: ++lastId, method: "session/close", params: { sessionId: id, _meta: { "openvoid/idle": true } } });
+}
+
 function leave() {
-  // One that still asks about its folder is in no list, so nobody could come back.
-  if (view && !view.lost && (!view.working || view.id.startsWith("new-"))) send({ id: ++lastId, method: "session/close", params: { sessionId: view.id } });
+  if (view && !view.lost) closeIdle(view.id);
 }
 
 async function load(id, folder, title) {
   if (view && !view.names.has(id)) leave();
-  asking.delete(id);
   const mine = show(id, folder, title);
   mine.loading = true;
   try {
     const result = await ask("session/load", { sessionId: id, cwd: folder, mcpServers: [] });
     if (view !== mine) return;
-    settings(result.configOptions);
-    if (result._meta && result._meta["openvoid/working"]) working(1);
+    settings(result.configOptions || []);
+    if (result._meta && result._meta["openvoid/working"]) working(result._meta["openvoid/count"]);
     else giveBack(mine);
   } catch (error) {
     if (view === mine && ready) {
@@ -214,6 +277,7 @@ async function load(id, folder, title) {
   }
   mine.loading = false;
   if (view === mine) bottom(true);
+  refresh();
 }
 
 // OpenVoid forgets a prompt if it ends before the model says anything.
@@ -228,15 +292,22 @@ function giveBack(mine) {
   cut = null;
 }
 
+async function begin(folder) {
+  const again = view && view.empty && view.folder === folder;
+  const result = await ask("session/new", { cwd: folder, mcpServers: [] });
+  const draft = again ? $("prompt").value : "";
+  leave();
+  show(result.sessionId, folder, "New session").empty = true;
+  settings(result.configOptions || []);
+  $("prompt").value = draft;
+}
+
 $("start").onsubmit = async (event) => {
   event.preventDefault();
   const folder = $("folder").value.trim().replace(/(.)\/+$/, "$1");
   $("start-note").textContent = "";
   try {
-    const result = await ask("session/new", { cwd: folder, mcpServers: [] });
-    leave();
-    show(result.sessionId, folder, "New session");
-    settings(result.configOptions);
+    await begin(folder);
     $("start").hidden = true;
     $("prompt").focus();
     refresh();
@@ -251,8 +322,8 @@ $("new").onclick = () => {
   $("folder").focus();
 };
 $("start-cancel").onclick = () => ($("start").hidden = true);
-$("logout").onclick = () => {
-  localStorage.removeItem(KEY);
+$("logout").onclick = async () => {
+  await forget();
   view = null;
   if (socket) socket.close();
   else login();
@@ -368,6 +439,13 @@ function update(change) {
         view.names.add(view.id);
         refresh();
       }
+      if (meta["openvoid/taken"]) {
+        view.lost = view.taken = true;
+        working(0);
+        note("This session is open somewhere else now. Choose it in the list to have it here again.");
+        $("composer").hidden = true;
+      }
+      if (meta["openvoid/working"] === true) working(Math.max(view.working - 1, 1));
       if (meta["openvoid/working"] === false) {
         working(0);
         notify("is done", view.id);
@@ -411,16 +489,15 @@ function diff(part) {
 
 // ------------------------------------------------------------------- questions
 
-const asking = new Set(); // sessions that wait for an answer but are not on the screen
+const asking = new Set(); // sessions in the list that wait for an answer but are not on the screen
 
 function question(message) {
   const { sessionId, toolCall, options } = message.params;
-  notify("asks a question", sessionId);
   if (!view || !view.names.has(sessionId)) {
-    asking.add(sessionId); // it asks again when it is opened
-    refresh();
+    refresh(); // it asks again when it is opened
     return;
   }
+  notify("asks a question", view.id);
   const card = make("div", "question", make("p", "", toolCall.title));
   for (const part of toolCall.content || []) card.append(make("pre", "", textOf(part.content)));
   const row = make("div", "row");
@@ -519,7 +596,9 @@ $("composer").onsubmit = async (event) => {
   if ((!text && !pictures.length) || !view || view.loading) return;
   if (!ready) return status("There is no connection, so nothing was sent.");
   const mine = view;
-  const prompt = pictures.splice(0).map((picture) => ({ type: "image", mimeType: picture.type, data: picture.data }));
+  const sent = pictures.splice(0);
+  mine.empty = false;
+  const prompt = sent.map((picture) => ({ type: "image", mimeType: picture.type, data: picture.data }));
   add(make("div", "user", text + (prompt.length ? `\n[${prompt.length} picture${prompt.length > 1 ? "s" : ""}]` : "")));
   if (text) prompt.push({ type: "text", text });
   $("prompt").value = "";
@@ -536,11 +615,15 @@ $("composer").onsubmit = async (event) => {
     else notify("is done", mine.id);
   } catch (error) {
     if (here() && ready) note(error.message);
-    if (!ready && text) cut = { names: mine.names, text };
+    if (here() && error.code === -32002) { // it ended, so open it again and try there
+      if (!$("prompt").value) $("prompt").value = text;
+      pictures.unshift(...sent);
+      drawPictures();
+      load(view.id, view.folder, view.title);
+    } else if (!ready && text) cut = { names: mine.names, text };
   }
   if (here()) working(view.working - 1);
-  else if (ready && --mine.working === 0) send({ id: ++lastId, method: "session/close", params: { sessionId: mine.id } });
-  asking.delete(mine.id);
+  else if (ready) closeIdle(mine.id);
   refresh();
 };
 
@@ -621,7 +704,7 @@ function inline(text) {
     else if (found[3]) nodes.push(make("strong", "", ...inline(found[3])));
     else if (found[4]) nodes.push(make("em", "", ...inline(found[4])));
     // The address is shown, so that a label cannot hide where it leads.
-    else if (found[5]) nodes.push(link(found[6], found[5]), found[5] === found[6] ? "" : " (" + new URL(found[6]).host + ")");
+    else if (found[5]) nodes.push(link(found[6], found[5]), found[5] === found[6] ? "" : " (" + found[6].split("/")[2] + ")");
     else nodes.push(link(found[7], found[7]));
     at = found.index + found[0].length;
   }
@@ -686,23 +769,30 @@ function markdown(text) {
 
 // ----------------------------------------------------------------------- start
 
-$("login").onsubmit = (event) => {
+$("login").onsubmit = async (event) => {
   event.preventDefault();
-  localStorage.setItem(KEY, $("token").value.trim());
+  const token = $("token").value.trim();
   $("token").value = "";
+  if (!token) return;
+  await setToken(token);
   wait = 500;
   connect();
 };
 
-// `openvoid app` hands the token over behind "#", which no server gets to see.
-if (location.hash.startsWith("#token=")) {
-  localStorage.setItem(KEY, location.hash.slice("#token=".length));
-  history.replaceState(null, "", "/");
-}
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) return;
   if (!socket) connect();
   else refresh();
 });
 setInterval(() => { if (!document.hidden) refresh(); }, 30000);
-connect();
+
+// A link brings a code behind "#", which no server gets to see.
+if (location.hash.startsWith("#code=")) {
+  code = location.hash.slice("#code=".length);
+  history.replaceState(null, "", "/");
+}
+if (window.isSecureContext) {
+  store((keys) => keys.get("token")).then((kept) => { key = kept || null; }, () => {}).then(connect);
+} else {
+  login("This address is not encrypted. OpenVoid needs https:// or an address on this computer.");
+}

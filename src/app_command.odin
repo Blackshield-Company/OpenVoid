@@ -1,8 +1,5 @@
 package main
 
-import "core:crypto"
-import "core:crypto/hmac"
-import "core:encoding/hex"
 import "core:encoding/json"
 import "core:fmt"
 import "core:os"
@@ -26,27 +23,23 @@ app_proof :: proc(token, path: string, port: int) -> (proof: string, ok: bool) {
 	if !strings.has_prefix(path, PROOF_PATH) || len(path) != len(PROOF_PATH) + 64 {
 		return
 	}
-	code: [32]byte
-	hmac.sum(.SHA256, code[:], transmute([]byte)fmt.tprintf("openvoid app %d %s", port, path[len(PROOF_PATH):]), transmute([]byte)token)
-	return string(hex.encode(code[:], context.temp_allocator)), true
+	return sign(token, "openvoid app %d %s", port, path[len(PROOF_PATH):]), true
 }
 
 // Whether the server on this port is an OpenVoid of this user.
 app_is_ours :: proc(token: string, port: int) -> bool {
-	bytes: [32]byte
-	crypto.rand_bytes(bytes[:])
-	path := fmt.tprintf("%s%s", PROOF_PATH, string(hex.encode(bytes[:], context.temp_allocator)))
+	path := strings.concatenate({PROOF_PATH, random_hex(32)}, context.temp_allocator)
 	reply := web.request("GET", fmt.tprintf("http://127.0.0.1:%d%s", port, path), timeout = 3 * time.Second)
 	expected, _ := app_proof(token, path, port)
-	return reply.status == 200 && crypto.compare_constant_time(transmute([]byte)reply.body, transmute([]byte)expected) == 1
+	return reply.status == 200 && same(reply.body, expected)
 }
 
-// Shows the app. Other users can read the arguments of a program, so the token goes
-// to the browser in a file that only this user can read.
+// Shows the app. Other users can read the arguments of a program, so the code for the
+// login goes to the browser in a file that only this user can read.
 open_app :: proc(home, token: string, port: int) -> (problem: string) {
 	address := fmt.tprintf("http://127.0.0.1:%d/", port)
 	path := fmt.tprintf("%s/.config/openvoid/app.html", home)
-	page := fmt.tprintf("<!doctype html><meta charset=\"utf-8\"><meta name=\"referrer\" content=\"no-referrer\"><title>OpenVoid</title><script>location.replace(\"%s#token=%s\")</script>\n", address, token)
+	page := fmt.tprintf("<!doctype html><meta charset=\"utf-8\"><meta name=\"referrer\" content=\"no-referrer\"><title>OpenVoid</title><script>location.replace(\"%s#code=%s\")</script>\n", address, make_code(token, APP_CODE_TIME))
 	if userfile.store(path, transmute([]byte)page) != nil {
 		return fmt.tprintf("cannot write %s", path)
 	}
@@ -67,7 +60,7 @@ open_app :: proc(home, token: string, port: int) -> (problem: string) {
 }
 
 // `openvoid serve phone`: a code for the camera of a phone, with the address of the
-// app and the token. Without an address it asks Tailscale for one.
+// app and a code for the login. Without an address it asks Tailscale for one.
 phone_command :: proc(home, port_text, given: string) -> int {
 	port, is_number := SERVE_PORT, true
 	if port_text != "" {
@@ -82,14 +75,14 @@ phone_command :: proc(home, port_text, given: string) -> int {
 		fmt.eprintfln("openvoid: %s", problem)
 		return EXIT_FAILURE
 	}
+	found, public := tailscale_address(port)
+	if public {
+		fmt.eprintfln("openvoid: Tailscale shows port %d to the whole internet (Funnel). End that first: tailscale funnel reset", port)
+		return EXIT_FAILURE
+	}
 	address := strings.trim_right(given, "/")
 	if address == "" {
-		public: bool
-		address, public = tailscale_address(port)
-		if public {
-			fmt.eprintfln("openvoid: Tailscale shows port %d to the whole internet (Funnel). End that first: tailscale funnel reset", port)
-			return EXIT_FAILURE
-		}
+		address = found
 		if address == "" {
 			fmt.eprintfln("Your phone needs a safe way to this computer. With Tailscale on both:\n\n  tailscale serve --bg %d\n\nThen run this again. Or give the address of another tunnel: openvoid serve phone https://...", port)
 			return EXIT_FAILURE
@@ -101,13 +94,13 @@ phone_command :: proc(home, port_text, given: string) -> int {
 		fmt.eprintln("openvoid: the address must look like https://computer.example")
 		return EXIT_USAGE
 	}
-	code, fits := qr.encode(fmt.tprintf("https://%s/#token=%s", host, token))
+	code, fits := qr.encode(fmt.tprintf("https://%s/#code=%s", host, make_code(token, PHONE_CODE_TIME)))
 	if !fits {
 		fmt.eprintln("openvoid: the address is too long")
 		return EXIT_USAGE
 	}
 	fmt.print(qr.draw(&code, context.temp_allocator))
-	fmt.printfln("\nScan this with the camera of your phone. It opens https://%s/ and lets the phone in.\nThe code is a key to this computer: show it to nobody.", host)
+	fmt.printfln("\nScan this with the camera of your phone. It opens https://%s/ and lets the phone in.\nThe code works once, for 10 minutes. It is a key to this computer: show it to nobody.", host)
 	return 0
 }
 

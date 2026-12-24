@@ -64,10 +64,17 @@ Session :: struct {
 	calls:      [dynamic]Call, // tool calls without a result
 	question:   Question,
 	early:      strings.Builder, // said before there was a prompt
+	saying:     [Saying]strings.Builder, // the message that is not complete yet
 	state:      State,
 	full:       bool, // it started with full access, so it can come back to that
 	commands:   string, // the update, as JSON
 	configuring: string, // id of a request for a setting that has been made, as JSON
+}
+
+@(private)
+Saying :: enum {
+	Thought,
+	Answer,
 }
 
 // Something for the process that ends with a result.
@@ -103,7 +110,7 @@ State :: struct {
 
 // ---------------------------------------------------------------- messages out
 
-@(private)
+// As JSON, in the temp allocator.
 quoted :: proc(text: string) -> string {
 	data, _ := json.marshal(strings.to_valid_utf8(text, "\ufffd", context.temp_allocator), {}, context.temp_allocator)
 	return string(data)
@@ -231,6 +238,11 @@ receive :: proc(c: ^Connection, text: string) {
 	case "session/cancel":
 		cancel(s, -1)
 	case "session/close":
+		more, _ := params["_meta"].(json.Object)
+		if only_idle, _ := more["openvoid/idle"].(json.Boolean); bool(only_idle) && len(s.work) > 0 {
+			respond(c, id, `{"_meta":{"openvoid/working":true}}`)
+			return
+		}
 		cancel(s, -1)
 		end(s)
 		respond(c, id, "{}")
@@ -369,12 +381,15 @@ open_session :: proc(c: ^Connection, id, method: string, params: json.Object) {
 	if method != "session/new" {
 		wanted, _ = textutil.string_field(params, "sessionId")
 		if old := find_any(hub, wanted); old != nil && old.folder == root {
-			if old.started && len(old.work) > 0 {
+			if len(old.work) > 0 {
 				take_over(c, old, wanted, id, method == "session/load")
 				return
 			}
 			if old.real_id != "" {
 				wanted = strings.clone(old.real_id, context.temp_allocator)
+			}
+			if old.connection != c {
+				taken(old)
 			}
 			end(old)
 		}
@@ -407,6 +422,14 @@ open_session :: proc(c: ^Connection, id, method: string, params: json.Object) {
 	thread.create_and_start_with_data(s, listen, self_cleanup = true)
 }
 
+// Tells the app that has a session that another one opened it.
+@(private)
+taken :: proc(s: ^Session) {
+	if s.connection != nil {
+		update(s, `"session_info_update","_meta":{"openvoid/taken":true}`)
+	}
+}
+
 // Gives a session that is at work to this connection.
 @(private)
 take_over :: proc(c: ^Connection, s: ^Session, wanted, id: string, history: bool) {
@@ -414,19 +437,34 @@ take_over :: proc(c: ^Connection, s: ^Session, wanted, id: string, history: bool
 		for work in s.work {
 			fail(s.connection, work.request, INTERNAL, "this session is open somewhere else now")
 		}
+		taken(s)
 		leave(s)
 	}
 	s.connection = c
 	set(&s.id, wanted) // the name this connection knows
+	s.named = false
 	if s.question.number > 0 {
 		s.question.held = true
 	}
 	if history {
-		_, _, messages, _ := session.read(s.hub.home, s.real_id, s.folder, context.temp_allocator)
-		replay(s, messages)
+		if s.started {
+			_, _, messages, _ := session.read(s.hub.home, s.real_id, s.folder, context.temp_allocator)
+			replay(s, messages)
+		}
+		for work, i in s.work { // the first one is in the transcript when it has begun
+			if !work.quiet && (i > 0 || !s.started) {
+				chunk(s, "user_message_chunk", work.line.text)
+			}
+		}
 	}
-	respond(c, id, fmt.tprintf(`{{"modes":%s,"configOptions":%s,"_meta":{{"openvoid/working":true}}}}`, modes(s), settings(s)))
-	update(s, s.commands)
+	respond(c, id, fmt.tprintf(
+		`{{"modes":%s,"configOptions":%s,"_meta":{{"openvoid/working":true,"openvoid/count":%d}}}}`,
+		modes(s) if s.started else "null", settings(s) if s.started else "null", len(s.work),
+	))
+	tell_name(s)
+	if s.commands != "" {
+		update(s, s.commands)
+	}
 	ask_now(s)
 }
 
@@ -486,7 +524,23 @@ list_sessions :: proc(c: ^Connection, id: string, params: json.Object) {
 		folder = permissions.canonical(folder, context.temp_allocator) or_else folder
 	}
 	b := strings.builder_make(context.temp_allocator)
-	for each, i in session.list(c.hub.home, folder, LIST_LIMIT, context.temp_allocator) {
+	known := session.list(c.hub.home, folder, LIST_LIMIT, context.temp_allocator)
+	// Those that have no transcript yet, such as one that asks about its folder.
+	#reverse for s in c.hub.sessions {
+		if len(s.work) == 0 || only && s.folder != folder {
+			continue
+		}
+		listed := false
+		for each in known {
+			listed ||= each.id == s.real_id
+		}
+		if !listed {
+			now, _ := time.time_to_rfc3339(time.now(), allocator = context.temp_allocator)
+			title := strings.cut(first_line(s.work[0].line.text), 0, 100)
+			fmt.sbprintf(&b, `{{"sessionId":%s,"cwd":%s,"title":%s,"updatedAt":%s,"_meta":{{"openvoid/working":true,"openvoid/asks":%t}}}},`, quoted(s.id), quoted(s.folder), quoted(title), quoted(now), s.question.number > 0)
+		}
+	}
+	for each in known {
 		title, _ := strings.replace_all(each.name if each.name != "" else each.title, "\n", " ", context.temp_allocator)
 		if strings.rune_count(title) > 100 {
 			title = strings.cut(title, 0, 100)
@@ -494,9 +548,9 @@ list_sessions :: proc(c: ^Connection, id: string, params: json.Object) {
 		at_work := find_any(c.hub, each.id)
 		working := at_work != nil && len(at_work.work) > 0
 		updated, _ := time.time_to_rfc3339(each.updated, allocator = context.temp_allocator)
-		fmt.sbprintf(&b, `%s{{"sessionId":%s,"cwd":%s,"title":%s,"updatedAt":%s,"_meta":{{"openvoid/working":%t}}}}`, "," if i > 0 else "", quoted(each.id), quoted(each.workspace), quoted(title), quoted(updated), working)
+		fmt.sbprintf(&b, `{{"sessionId":%s,"cwd":%s,"title":%s,"updatedAt":%s,"_meta":{{"openvoid/working":%t,"openvoid/asks":%t}}}},`, quoted(each.id), quoted(each.workspace), quoted(title), quoted(updated), working, working && at_work.question.number > 0)
 	}
-	respond(c, id, fmt.tprintf(`{{"sessions":[%s]}}`, strings.to_string(b)))
+	respond(c, id, fmt.tprintf(`{{"sessions":[%s]}}`, strings.trim_suffix(strings.to_string(b), ",")))
 }
 
 // ------------------------------------------------------------------------ work
