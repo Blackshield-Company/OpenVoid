@@ -49,9 +49,10 @@ class Browser:
 
     def __init__(self, profile):
         self.process = subprocess.Popen(["/usr/bin/chromium", "--headless", "--disable-gpu", "--no-first-run", "--mute-audio", "--disable-background-networking",
-            "--remote-debugging-port=0", "--user-data-dir=" + profile, "about:blank"], env={**os.environ, "HOME": HOME, "DBUS_SESSION_BUS_ADDRESS": "disabled:"}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            "--remote-debugging-port=0", "--user-data-dir=" + profile, "about:blank"], env={**os.environ, "HOME": HOME, "DBUS_SESSION_BUS_ADDRESS": "disabled:"}, stdout=subprocess.DEVNULL, stderr=open(profile + "/errors.txt", "wb"))
         file = profile + "/DevToolsActivePort"
-        until(lambda: os.path.exists(file) and open(file).read().count("\n"), "the browser starts")
+        until(lambda: os.path.exists(file) and open(file).read().count("\n"), "the browser starts",
+              lambda: "exit code %s\n%s" % (self.process.poll(), open(profile + "/errors.txt", errors="replace").read()[-2000:]), 40)  # the first start on a new computer is slow
         self.port = int(open(file).read().split()[0])
         self.last, self.problems = 0, []
         page = next(p for p in json.load(urllib.request.urlopen("http://127.0.0.1:%d/json" % self.port)) if p["type"] == "page")
@@ -104,8 +105,8 @@ class Browser:
                 file.write(base64.b64decode(self.call("Page.captureScreenshot")["data"]))
 
 
-def until(check, what, more=lambda: ""):
-    end = time.monotonic() + 6
+def until(check, what, more=lambda: "", seconds=6):
+    end = time.monotonic() + seconds
     while not check():
         assert time.monotonic() < end, "never happened: %s\n%s" % (what, more())
         time.sleep(0.03)
