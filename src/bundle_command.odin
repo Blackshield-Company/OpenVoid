@@ -97,7 +97,11 @@ bundle_contents :: proc(bundle: bundles.Bundle) -> (text, problem: string) {
 		return
 	}
 	for hook in found {
-		line(&b, "hook:" if hook.sandbox else "hook with your full rights:", {hook.command})
+		event := "before a tool" if hook.event == .Before_Tool else "after a tool" if hook.event == .After_Tool else "at the end"
+		if hook.tools != nil {
+			event = fmt.tprintf("%s (%s)", event, strings.join(hook.tools, " ", context.temp_allocator))
+		}
+		line(&b, "hook:" if hook.sandbox else "hook with your full rights:", {fmt.tprintf("%s: %s", event, hook.command)})
 	}
 	servers: []mcp.Server_Config
 	if servers, _, problem = mcp.load_file(fmt.tprintf("%s/mcp.json", bundle.directory), context.temp_allocator); problem != "" {
@@ -105,6 +109,18 @@ bundle_contents :: proc(bundle: bundles.Bundle) -> (text, problem: string) {
 	}
 	for server in servers {
 		line(&b, "server:", {server.name, server.url if server.url != "" else strings.join(server.command, " ", context.temp_allocator)})
+		for pair in server.env {
+			line(&b, "", {fmt.tprintf("  with %s=%s", pair[0], pair[1])})
+		}
+		for header in server.headers {
+			line(&b, "", {fmt.tprintf("  with %s", header)})
+		}
+		if len(server.allow) > 0 {
+			line(&b, "", {fmt.tprintf("  without asking: %s", strings.join(server.allow, " ", context.temp_allocator))})
+		}
+		if server.disabled {
+			line(&b, "", {"  turned off"})
+		}
 	}
 	for other in ([]string{"hooks", ".mcp.json"}) {
 		if os.exists(fmt.tprintf("%s/%s", bundle.directory, other)) {

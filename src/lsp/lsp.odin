@@ -143,7 +143,7 @@ start :: proc(server: ^Server, gate: ^permissions.Gate) -> (found: bool, problem
 	command := make([dynamic]string, context.temp_allocator)
 	append(&command, setsid)
 	if gate.isolation == .Sandboxed {
-		append(&command, ..gate.wrapper)
+		append(&command, ..permissions.wrapper(gate))
 	}
 	append(&command, program)
 	append(&command, ..server.command[1:])

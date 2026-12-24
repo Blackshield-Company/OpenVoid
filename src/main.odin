@@ -347,6 +347,7 @@ run :: proc() -> int {
 	}
 
 	gate.no_network = args.no_network
+	box: sandbox.Options
 	if args.no_sandbox || gate.full_access {
 		gate.isolation = .Disabled
 	} else {
@@ -358,8 +359,10 @@ run :: proc() -> int {
 		// First, so that the trial run of the sandbox includes it.
 		sockets_isolated := sandbox.isolate_abstract_sockets()
 		sandboxed: bool
-		gate.wrapper, sandboxed = sandbox.make_wrapper({root, real_home, gate.stores, !args.no_network, skill_folders(real_home, startup), worktree.git}, startup)
+		box = {root, real_home, gate.stores, !args.no_network, skill_folders(real_home, startup), worktree.git, worktree.git_own}
+		gate.wrapper, sandboxed = sandbox.make_wrapper(box, startup)
 		if sandboxed {
+			gate.wrap, gate.wrap_data = sandbox.wrap, &box
 			gate.isolation = .Sandboxed
 			if !sockets_isolated && !args.no_network {
 				ui_warning(&ui, "this kernel cannot keep commands away from abstract Unix sockets, such as that of the X server; " +

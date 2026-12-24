@@ -13,16 +13,17 @@ import "../sandbox"
 import "../textutil"
 
 Server_Config :: struct {
-	name:    string,
-	command: []string, // program and arguments, no shell
-	env:     [][2]string,
-	url:     string,   // of a web service, instead of a command
-	headers: []string, // "Name: value", for the web service
-	tools:   []string, // only these are offered; nil: all
-	allow:   []string, // run without asking
-	app:     Client_App, // for a login in the browser
-	login:   Login,      // "" in `access` if there is none
-	logins:  string,     // the file that it came from
+	name:     string,
+	command:  []string, // program and arguments, no shell
+	env:      [][2]string,
+	url:      string,   // of a web service, instead of a command
+	headers:  []string, // "Name: value", for the web service
+	tools:    []string, // only these are offered; nil: all
+	allow:    []string, // run without asking
+	disabled: bool,    // kept, so that no bundle takes its name
+	app:      Client_App, // for a login in the browser
+	login:    Login,      // "" in `access` if there is none
+	logins:   string,     // the file that it came from
 }
 
 // Reads ~/.config/openvoid/mcp.json. Servers run with the user's full rights,
@@ -169,9 +170,8 @@ parse :: proc(path, data: string, allocator := context.allocator) -> (servers: [
 		} else if server.app != {} {
 			return complain(path, name, "\"oauth\" is for a server with a \"url\"", allocator)
 		}
-		if enabled {
-			append(&list, server)
-		}
+		server.disabled = !enabled
+		append(&list, server)
 	}
 	// JSON objects have no order here, but the tools need a stable one.
 	slice.sort_by(list[:], proc(a, b: Server_Config) -> bool { return a.name < b.name })

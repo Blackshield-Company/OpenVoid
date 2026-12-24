@@ -269,6 +269,8 @@ def check_schedule():
     expect("matrix", "/every 8:30 TEXT")
     matrix("/every weekdays 8:30 good morning")
     expect("matrix", "I will. The first time is ")
+    matrix(".every 8:30 .new")
+    expect("matrix", "/new cannot be planned")
     matrix(".at 23:59 good night")
     expect("matrix", "23:59, if the gateway")
     matrix("/every")
@@ -288,6 +290,7 @@ def make_due():
     now = int(time.time())
     jobs[0]["next"] = now - 60
     jobs.append({**jobs[0], "text": "too late", "times": "8:30", "next": now - 7200, "once": True})
+    jobs.append({**jobs[0], "text": "after days", "times": "2h", "next": now - 200000})
     jobs.append({**jobs[0], "text": "not allowed", "user": "@evil:x"})
     with open(path, "w") as file:
         json.dump(state, file)

@@ -63,6 +63,7 @@ Session :: struct {
 	question:   Question,
 	early:      strings.Builder, // said before there was a prompt
 	state:      State,
+	full:       bool, // it started with full access, so it can come back to that
 	commands:   string, // the update, as JSON
 	configuring: string, // id of a request for a setting that has been made, as JSON
 }
@@ -566,6 +567,10 @@ end :: proc(s: ^Session) {
 		}
 	}
 	fail(s.connection, s.configuring, INTERNAL, "the session is closed")
+	if s.opening != "" {
+		fail(s.connection, s.opening, INTERNAL, "the session is closed")
+		set(&s.opening, "")
+	}
 	for work in s.work {
 		if work.quiet {
 			fail(s.connection, work.request, INTERNAL, "the session is closed")

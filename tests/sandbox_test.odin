@@ -33,7 +33,7 @@ make_box :: proc(t: ^testing.T, root := "project", network := true) -> (box: Box
 
 enclose :: proc(t: ^testing.T, box: ^Box, network := true) {
 	stores := permissions.credential_stores(box.home, context.temp_allocator)
-	wrapper, ok := sandbox.make_wrapper({box.root, box.home, stores, network, box.readable, ""}, context.temp_allocator)
+	wrapper, ok := sandbox.make_wrapper({box.root, box.home, stores, network, box.readable, "", ""}, context.temp_allocator)
 	if !ok {
 		testing.fail_now(t, "bubblewrap does not work here")
 	}
@@ -203,4 +203,13 @@ sandbox_shows_the_scripts_of_skills :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(result.output, "works"), result.output)
 	testing.expect(t, !strings.contains(result.output, "PRIVATE"), result.output)
 	testing.expect_value(t, get(join(folder, "skills/a/run.sh")), "echo works")
+
+	// They may change while a session runs.
+	options := sandbox.Options{root = box.root, home = box.home, stores = box.gate.stores, readable = box.readable}
+	box.gate.wrap, box.gate.wrap_data = sandbox.wrap, &options
+	os.remove(join(folder, "mcp.json"))
+	put(t, join(folder, ".env"), "PRIVATE")
+	box.gate.wrapper = permissions.wrapper(&box.gate)
+	result = in_box(&box, fmt.tprintf("cat %s/.env 2>/dev/null; echo fine", folder))
+	testing.expect_value(t, result.output, "exit code: 0\nfine\n")
 }

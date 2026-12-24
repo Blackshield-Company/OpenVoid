@@ -174,20 +174,27 @@ receive :: proc(c: ^Channel, chat_id, user, user_name, words: string, pictures: 
 		return
 	}
 	text := strings.trim_space(words)
-	if strings.has_prefix(text, ".") {
-		word, _, _ := strings.partition(text[1:], " ")
-		for command in g.commands {
-			if command[1:] == word {
-				text = strings.concatenate({"/", text[1:]}, context.temp_allocator)
-			}
-		}
-	}
+	text = with_slash(g, text)
 	answer, works := handle(c, chat_id, user, text, pictures)
 	if answer != "" {
 		say(c, chat_id, answer)
 	} else if works {
 		c.typing(c, chat_id)
 	}
+}
+
+// ".status" to "/status", for apps that keep "/" for themselves.
+@(private)
+with_slash :: proc(g: ^Gateway, text: string) -> string {
+	if strings.has_prefix(text, ".") {
+		word, _, _ := strings.partition(text[1:], " ")
+		for command in g.commands {
+			if command[1:] == word {
+				return strings.concatenate({"/", text[1:]}, context.temp_allocator)
+			}
+		}
+	}
+	return text
 }
 
 // What to say at once, or "". `works`: OpenVoid got something to do.

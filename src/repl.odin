@@ -235,7 +235,7 @@ run_line :: proc(s: ^Interactive, line: string) -> (action: Line_Action, said, p
 @(private = "file")
 run_own_command :: proc(s: ^Interactive, command: string) -> string {
 	gate := s.agent.gate
-	result := tools.shell(gate.root, command, OWN_COMMAND_TIME, context.temp_allocator, gate.isolation, gate.wrapper)
+	result := tools.shell(gate.root, command, OWN_COMMAND_TIME, context.temp_allocator, gate.isolation, permissions.wrapper(gate))
 	output := textutil.redact(result.output, s.agent.secrets, context.temp_allocator)
 	agent.tell(s.agent, fmt.tprintf("(The user ran this command: %s\n%s)", command, output))
 	state: textutil.Strip_State

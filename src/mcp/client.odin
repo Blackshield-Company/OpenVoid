@@ -68,7 +68,7 @@ Hub :: struct {
 
 // Starts all servers and asks for their tools. One that fails is reported and
 // left out. `allocator` must be an arena that lives as long as the hub.
-start :: proc(hub: ^Hub, servers: []Server_Config, gate: ^permissions.Gate, warn: proc(data: rawptr, message: string), data: rawptr, allocator := context.allocator) {
+start :: proc(hub: ^Hub, configured: []Server_Config, gate: ^permissions.Gate, warn: proc(data: rawptr, message: string), data: rawptr, allocator := context.allocator) {
 	// Writing to a server that has died must not end this program. A handler
 	// instead of SIG_IGN, because commands would inherit the latter.
 	action: posix.sigaction_t
@@ -76,6 +76,7 @@ start :: proc(hub: ^Hub, servers: []Server_Config, gate: ^permissions.Gate, warn
 	posix.sigaction(.SIGPIPE, &action, nil)
 
 	hub.gate = gate
+	servers := slice.filter(configured, proc(s: Server_Config) -> bool { return !s.disabled }, context.temp_allocator)
 	hub.servers = make([]Server, len(servers), allocator)
 	hub.tools = make([dynamic]Tool, allocator)
 	prompts := make([dynamic]Prompt, allocator)

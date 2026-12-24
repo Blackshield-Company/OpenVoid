@@ -137,7 +137,7 @@ start_job :: proc(jobs: ^Jobs, args: json.Object, allocator: runtime.Allocator) 
 	if denied, allowed := approve_command(jobs.gate, command, " in the background", allocator); !allowed {
 		return denied
 	}
-	process, reader, problem := start_shell(jobs.gate.root, command, jobs.gate.isolation, jobs.gate.wrapper, "")
+	process, reader, problem := start_shell(jobs.gate.root, command, jobs.gate.isolation, permissions.wrapper(jobs.gate), "")
 	if problem != "" {
 		return failure(allocator, "%s", problem)
 	}

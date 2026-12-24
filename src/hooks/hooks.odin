@@ -230,7 +230,7 @@ run :: proc(hook: ^Hook, gate: ^permissions.Gate, call: provider.Tool_Call, resu
 		return "cannot write the input of the hook", false
 	}
 
-	done := tools.shell(gate.root, hook.command, time.Duration(hook.timeout) * time.Second, context.temp_allocator, isolation, gate.wrapper, string(input))
+	done := tools.shell(gate.root, hook.command, time.Duration(hook.timeout) * time.Second, context.temp_allocator, isolation, permissions.wrapper(gate), string(input))
 	// The first line says how it ended.
 	first, _, rest := strings.partition(done.output, "\n")
 	output = strings.trim_space(rest)

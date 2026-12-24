@@ -138,6 +138,12 @@ schedule_command :: proc(g: ^Gateway, chat: ^Chat, user, command, argument: stri
 	if !ok || command == "/at" && plan.interval > 0 {
 		return EVERY_HELP
 	}
+	text = with_slash(g, text)
+	name, _, _ := strings.partition(text, " ")
+	switch name {
+	case "/start", "/help", "/new", "/clear", "/exit", "/quit", "/stop", "/folder", "/every", "/at":
+		return fmt.tprintf("%s cannot be planned.", name)
+	}
 	if len(chat.jobs) >= MAX_JOBS {
 		return fmt.tprintf("There are %d already; /every stop NUMBER ends one.", MAX_JOBS)
 	}
@@ -203,7 +209,7 @@ run_jobs :: proc(g: ^Gateway) {
 				late, user := now - job.next, strings.clone(job.user, context.temp_allocator)
 				plan, _, _, ok := parse_plan(fmt.tprintf("%s x", job.times))
 				once := job.once || !ok
-				missed := late > MAX_DELAY && plan.interval == 0
+				missed := late > MAX_DELAY
 				if once {
 					drop_job(chat, i)
 					i -= 1

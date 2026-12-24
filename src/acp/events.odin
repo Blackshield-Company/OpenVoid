@@ -157,6 +157,7 @@ new_state :: proc(s: ^Session, event: json.Object) {
 	}
 
 	first := !s.started
+	s.full ||= first && mode == "full"
 	s.started = true
 	told := s.opening == ""
 	if !told {
@@ -229,7 +230,7 @@ is_full :: proc(s: ^Session) -> bool {
 			return true
 		}
 	}
-	return s.state.mode == "full"
+	return s.full
 }
 
 @(private)

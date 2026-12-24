@@ -10,11 +10,12 @@ import "sandbox"
 // A folder with a checkout of its own, for work next to other work in the same
 // repository.
 Worktree :: struct {
-	root:   string, // canonical
-	main:   string, // the folder of the repository's first checkout
-	git:    string, // the repository itself, which all of them share
-	branch: string,
-	fresh:  bool,
+	root:    string, // canonical
+	main:    string, // the folder of the repository's first checkout
+	git:     string, // the repository itself, which all of them share
+	git_own: string, // the folder in it that is only for this worktree
+	branch:  string,
+	fresh:   bool,
 }
 
 // Where the worktree `name` belongs. The folder must be trusted: git reads the
@@ -53,7 +54,7 @@ worktree_open :: proc(w: ^Worktree, allocator := context.allocator) -> (problem:
 			return fmt.tprintf("%s is there already and is no worktree of this repository", w.root)
 		}
 		w.branch, _ = git(w.root, {"branch", "--show-current"}, allocator)
-		return ""
+		return worktree_own_folder(w, allocator)
 	}
 	if err := os.mkdir_all(parent); err != nil && err != .Exist {
 		return fmt.tprintf("cannot create %s", parent)
@@ -74,6 +75,16 @@ worktree_open :: proc(w: ^Worktree, allocator := context.allocator) -> (problem:
 		return fmt.tprintf("git cannot make the worktree: %s", output)
 	}
 	w.fresh = true
+	return worktree_own_folder(w, allocator)
+}
+
+@(private = "file")
+worktree_own_folder :: proc(w: ^Worktree, allocator := context.allocator) -> (problem: string) {
+	output, ok := git(w.root, {"rev-parse", "--absolute-git-dir"}, context.temp_allocator)
+	exists: bool
+	if w.git_own, exists = permissions.canonical(output, allocator); !ok || !exists || os.dir(w.git_own) != fmt.tprintf("%s/worktrees", w.git) {
+		return fmt.tprintf("%s is not a worktree of its own", w.root)
+	}
 	return ""
 }
 

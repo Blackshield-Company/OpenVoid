@@ -41,7 +41,7 @@ run_command :: proc(gate: ^permissions.Gate, args: json.Object, allocator: runti
 	if denied, allowed := approve_command(gate, command, "", allocator); !allowed {
 		return denied
 	}
-	return shell(gate.root, command, time.Duration(min(seconds, MAX_COMMAND_TIMEOUT)) * time.Second, allocator, gate.isolation, gate.wrapper)
+	return shell(gate.root, command, time.Duration(min(seconds, MAX_COMMAND_TIMEOUT)) * time.Second, allocator, gate.isolation, permissions.wrapper(gate))
 }
 
 @(private)

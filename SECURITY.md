@@ -131,7 +131,8 @@ What a sandboxed command can still do:
 - **Read `.env` files and change `.git`** in the workspace. The questions of the
   file tools do not apply to commands.
 - **Change the history of the repository** in a [worktree](README.md#worktrees), which
-  shares it with your first checkout. Its `hooks` and `config` are read-only there.
+  shares it with your first checkout. Commands there can write objects, branches and
+  their logs. The rest of `.git` is read-only: hooks, settings, submodules.
 - **Leave a trap in the workspace**: a git hook, a build script, a changed
   dependency. It runs with your full rights when you use it later, outside the
   sandbox. Look at the changes before you run them.

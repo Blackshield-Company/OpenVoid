@@ -16,9 +16,12 @@ shell :: proc(t: ^testing.T, folder, command: string) -> string {
 worktrees_keep_work_apart :: proc(t: ^testing.T) {
 	home, project := make_project(t)
 	shell(t, project, "git init -q -b main . && mkdir -p sub && echo one > file && echo x > sub/y && git add . && git -c user.name=a -c user.email=a@b commit -qm first && " +
-		"printf '#!/bin/sh\\ntouch \"$0.ran\"\\n' > .git/hooks/post-checkout && chmod +x .git/hooks/post-checkout")
+		"mkdir -p .git/modules/m/hooks && git branch packed && git pack-refs --all && printf '#!/bin/sh\\ntouch \"$0.ran\"\\n' > .git/hooks/post-checkout && chmod +x .git/hooks/post-checkout")
 	SCRIPT :: "echo two > file; git -c user.name=a -c user.email=a@b commit -qam second; echo evil > .git/hooks/pre-commit; " +
-		"G=$(git rev-parse --git-common-dir); echo evil > $G/hooks/pre-commit; mv $G/hooks $G/old; git config core.pager evil; cat ../../../file; echo end"
+		"G=$(git rev-parse --git-common-dir); echo evil > $G/hooks/pre-commit; mv $G/hooks $G/old; git config core.pager evil; " +
+		"mkdir evil; cp -r $G/hooks evil/; echo $PWD/evil > $G/commondir; echo evil > $G/modules/m/hooks/pre-commit; echo evil > $G/config.worktree; " +
+		"echo evil > $G/worktrees/other; W=$(git rev-parse --absolute-git-dir); echo evil > $W/commondir; mv $W/commondir $W/c; echo evil > .git; rm -f .git; rm -rf evil; " +
+		"git stash list; git branch extra; git -c user.name=a -c user.email=a@b commit -q --allow-empty -m third; cat ../../../file; echo end"
 	server: Fake_Server
 	server_start(t, &server, {command_reply(SCRIPT), event_stream(OK_REPLY, "[DONE]"), event_stream(OK_REPLY, "[DONE]")})
 	url := fmt.tprintf("%s/v1", server.url)
@@ -27,8 +30,11 @@ worktrees_keep_work_apart :: proc(t: ^testing.T) {
 	tree := join(project, ".openvoid/worktrees/feature")
 	testing.expect_value(t, get(join(tree, "file")), "two\n")
 	testing.expect_value(t, get(join(project, "file")), "one\n")
-	testing.expect_value(t, shell(t, project, "git log --format=%s feature"), "second\nfirst")
+	testing.expect_value(t, shell(t, project, "git log --format=%s feature"), "third\nsecond\nfirst")
 	testing.expect_value(t, shell(t, project, "git status --porcelain; git config core.pager || true; ls .git/hooks | grep -v sample"), "post-checkout")
+	testing.expect_value(t, shell(t, project, "ls .git/commondir .git/config.worktree .git/modules/m/hooks .git/worktrees 2>/dev/null || true; git branch --format='%(refname:short)' | tr '\n' ' '"),
+		".git/modules/m/hooks:\n\n.git/worktrees:\nfeature\nextra feature main packed")
+	testing.expect_value(t, shell(t, tree, "git status --porcelain"), "")
 
 	// The second time it goes on there.
 	code, _, stderr = run_program(t, home, project, {}, {"--base-url", url, "--trust", "--worktree=feature", "run", "go"})

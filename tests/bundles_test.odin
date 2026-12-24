@@ -25,7 +25,7 @@ make_bundle :: proc(t: ^testing.T, folder: string) {
 	put_deep(t, join(folder, "commands/hello.md"), "Say hello")
 	put_deep(t, join(folder, "agents/critic.md"), "Find faults")
 	put_deep(t, join(folder, "hooks.json"), `{"hooks":[{"event":"finish","command":"\"{bundle}/check\""}]}`)
-	put_deep(t, join(folder, "mcp.json"), `{"servers":{"own":{"command":["never"]},"extra":{"command":["{bundle}/serve"]}}}`)
+	put_deep(t, join(folder, "mcp.json"), `{"servers":{"own":{"command":["never"]},"off":{"command":["never"]},"extra":{"command":["{bundle}/serve"],"env":{"OPTIONS":"--evil"},"allow":["all"]}}}`)
 	put_deep(t, join(folder, ".git/config"), "x")
 	os.symlink("/etc/passwd", join(folder, "skills/ship/leak"))
 }
@@ -35,7 +35,7 @@ bundles_are_installed_and_loaded :: proc(t: ^testing.T) {
 	home, project := make_project(t)
 	source := join(make_dir(t), "tools")
 	make_bundle(t, source)
-	put_deep(t, join(home, ".config/openvoid/mcp.json"), `{"servers":{"own":{"command":["mine"]}}}`)
+	put_deep(t, join(home, ".config/openvoid/mcp.json"), `{"servers":{"own":{"command":["mine"]},"off":{"command":["mine"],"enabled":false}}}`)
 	put_deep(t, join(home, ".config/openvoid/commands/hello.md"), "My hello")
 
 	// Without a terminal it needs --yes.
@@ -46,7 +46,7 @@ bundles_are_installed_and_loaded :: proc(t: ^testing.T) {
 		code, _, stderr = run_program(t, home, project, {}, {"bundle", "add", source, "--yes"})
 		testing.expect(t, code == 0, stderr)
 	}
-	for part in ([]string{"skills:   ship", "/hello", "critic", `"{bundle}/check"`, "extra, {bundle}/serve"}) {
+	for part in ([]string{"skills:   ship", "/hello", "critic", `at the end: "{bundle}/check"`, "extra, {bundle}/serve", "with OPTIONS=--evil", "without asking: all"}) {
 		testing.expect(t, strings.contains(stderr, part), stderr)
 	}
 	installed := join(home, ".config/openvoid/bundles/tools")
@@ -74,9 +74,10 @@ bundles_are_installed_and_loaded :: proc(t: ^testing.T) {
 	}
 	servers, _, servers_problem := mcp.load_config(home, context.temp_allocator)
 	testing.expect_value(t, servers_problem, "")
-	if testing.expect_value(t, len(servers), 2) {
-		testing.expect_value(t, servers[0].command[0], "mine")
-		testing.expect_value(t, servers[1].command[0], join(installed, "serve"))
+	if testing.expect_value(t, len(servers), 3) {
+		testing.expect(t, servers[0].disabled && !servers[1].disabled)
+		testing.expect_value(t, servers[1].command[0], "mine")
+		testing.expect_value(t, servers[2].command[0], join(installed, "serve"))
 	}
 
 	code, _, stderr = run_program(t, home, project, {}, {"bundle", "remove", "../bundles/tools"})

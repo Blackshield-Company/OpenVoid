@@ -28,6 +28,8 @@ Gate :: struct {
 	stores:      []string, // absolute paths no tool may touch, nor anything below
 	isolation:   Isolation,
 	wrapper:     []string, // command prefix that starts the sandbox
+	wrap:         proc(data: rawptr) -> []string, // makes a new one for each command; nil: `wrapper`
+	wrap_data:    rawptr,
 	assume_yes:  bool,     // --yes
 	no_network:  bool,     // --no-network: no web pages either
 	accept_edits: bool,    // change files without asking
@@ -156,4 +158,9 @@ decision_message :: proc(decision: Decision) -> string {
 	case .Read_Only:   return "not done: the user turned on plan mode, which allows no changes and no commands. Look at files and describe a plan instead"
 	}
 	return "permission denied"
+}
+
+// How to run a command in the sandbox, for `Gate.isolation` .Sandboxed.
+wrapper :: proc(gate: ^Gate) -> []string {
+	return gate.wrap(gate.wrap_data) if gate.wrap != nil && gate.isolation == .Sandboxed else gate.wrapper
 }

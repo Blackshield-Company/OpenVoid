@@ -359,6 +359,28 @@ def main():
         assert each.wait(5) == 0
     os.remove(WORK + "/made.txt")
     asked.clear()
+
+    # Full access from the settings: out of plan mode and back. Two that open a
+    # session at the same time both get an answer.
+    with open(HOME + "/.config/openvoid/config.json", "w", opener=lambda p, f: os.open(p, f, 0o600)) as file:
+        json.dump({"full_access": True}, file)
+    full = subprocess.Popen([PROGRAM, "acp", "--base-url", "http://127.0.0.1:%d/v1" % server.server_port], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        env={"HOME": HOME, "PATH": "/usr/bin:/bin"}, cwd="/", text=True, bufsize=1)
+    editor = Editor(lambda text: (full.stdin.write(text + "\n"), full.stdin.flush()), full.stdout)
+    editor.ask("initialize", protocolVersion=1)
+    new = editor.ask("session/new", cwd=WORK, mcpServers=[])
+    assert new["modes"]["currentModeId"] == "full", new["modes"]
+    editor.ask("session/set_mode", sessionId=new["sessionId"], modeId="plan")
+    editor.fails("session/set_mode", -32602, sessionId=new["sessionId"], modeId="ask")
+    editor.ask("session/set_mode", sessionId=new["sessionId"], modeId="full")
+    assert "error" not in editor.wait(editor.prompt(new["sessionId"], "hello"))
+    session = editor.ask("session/list", cwd=WORK)["sessions"][0]["sessionId"]
+    both = [editor.start("session/load", sessionId=session, cwd=WORK, mcpServers=[]) for _ in range(2)]
+    answers = [editor.wait(each) for each in both]
+    assert "result" in answers[1], answers
+    full.stdin.close()
+    assert full.wait(5) == 0
+    os.remove(HOME + "/.config/openvoid/config.json")
     apps(server.server_port)
 
 

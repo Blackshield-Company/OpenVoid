@@ -157,7 +157,8 @@ can use it.
 `openvoid -w login-page` works in a [git worktree](https://git-scm.com/docs/git-worktree)
 of its own, on a branch of that name, so that several sessions do not get in each
 other's way. It is made if it does not exist, in `.openvoid/worktrees` of the
-repository, and stays when OpenVoid ends. Files that git ignores, such as `.env`, are not
+repository, and stays when OpenVoid ends. Commands can commit there, but not delete
+branches or run `git gc`. Files that git ignores, such as `.env`, are not
 in it. When the branch is merged: `git worktree remove .openvoid/worktrees/login-page`.
 
 ## Trust

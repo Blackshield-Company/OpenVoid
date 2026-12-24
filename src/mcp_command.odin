@@ -34,7 +34,7 @@ mcp_command :: proc(home: string, words: []string) -> int {
 		}
 		for server in servers {
 			place := server.url if server.url != "" else strings.join(server.command, " ", context.temp_allocator)
-			fmt.printfln("%s: %s%s", server.name, textutil.printable_line(place, context.temp_allocator), " (logged in)" if server.login.access != "" else "")
+			fmt.printfln("%s: %s%s", server.name, textutil.printable_line(place, context.temp_allocator), " (turned off)" if server.disabled else " (logged in)" if server.login.access != "" else "")
 		}
 		return 0
 	}

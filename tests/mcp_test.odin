@@ -118,11 +118,12 @@ mcp_config_is_checked :: proc(t: ^testing.T) {
 		"alpha":{"command":["a","-x"],"env":{"API_TOKEN":"tok-123456","MODE":"plain-text-value"},"tools":["one"],"allow":["one"]}}}`)
 	servers, secrets, problem = mcp.load_config(home, context.temp_allocator)
 	testing.expect_value(t, problem, "")
-	if testing.expect_value(t, len(servers), 2) {
+	if testing.expect_value(t, len(servers), 3) {
 		testing.expect_value(t, servers[0].name, "alpha")
 		testing.expect_value(t, servers[0].command[1], "-x")
 		testing.expect_value(t, servers[0].allow[0], "one")
-		testing.expect_value(t, servers[1].name, "zeta")
+		testing.expect_value(t, servers[2].name, "zeta")
+		testing.expect(t, servers[1].disabled && !servers[2].disabled)
 	}
 	if testing.expect_value(t, len(secrets), 1) {
 		testing.expect_value(t, secrets[0], "tok-123456")

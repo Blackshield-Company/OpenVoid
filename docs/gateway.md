@@ -58,9 +58,10 @@ A chat can get prompts by itself, as if you had written them then:
 | `/at 18:00 ...` | once, the next time it is 18:00 |
 | `/every`, `/every stop 2` | list them, or end one |
 
-They run in the session of the chat, and may ask you as always. Times are those of the
+They run in the session of the chat, and may ask you as always. `/new`, `/folder` and
+`/stop` cannot be planned. Times are those of the
 computer, and the gateway must be running. What is more than an hour late is left out;
-for `/at` it says so. If you take somebody out of `users`, their prompts stop too.
+for `/at` the bot says so. If you take somebody out of `users`, their prompts stop too.
 
 ## Settings
 

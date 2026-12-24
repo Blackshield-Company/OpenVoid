@@ -20,6 +20,7 @@ Options :: struct {
 	network: bool,
 	readable: []string, // canonical folders in the home directory, not writable
 	git:      string, // the repository of a worktree, canonical, or ""
+	git_own:  string, // the folder in it that is only for this worktree
 }
 
 // Only these directories are searched: PATH may contain a relative entry,
@@ -85,6 +86,13 @@ make_wrapper :: proc(options: Options, allocator := context.allocator) -> (wrapp
 	trial := slice.concatenate([][]string{wrapper, {"/bin/sh", "-c", ":"}}, context.temp_allocator)
 	state, _, _, err := os.process_exec({command = trial}, context.temp_allocator)
 	return wrapper, err == nil && state.success
+}
+
+// The same as `make_wrapper` for now, in the temp allocator. Files that must be
+// hidden come and go while a session runs, and a mount needs them to be there.
+wrap :: proc(data: rawptr) -> []string {
+	bwrap, _ := find_program("bwrap", context.temp_allocator)
+	return arguments(bwrap, (^Options)(data)^, context.temp_allocator)
 }
 
 @(private)
@@ -158,17 +166,26 @@ arguments :: proc(bwrap: string, options: Options, allocator := context.allocato
 		}
 	}
 
-	// Commits in a worktree are written to the repository. What would run outside
-	// the sandbox later stays as it is: hooks, and settings that name programs.
+	// A commit in a worktree writes objects, branches and their logs to the
+	// repository. All else there stays as it is, because a lot of it could name
+	// programs that git runs outside the sandbox later: hooks, config, commondir,
+	// the repositories of submodules.
 	if options.git != "" && !permissions.within(root, options.git) {
-		add(&mounts, options.git, "--bind", options.git, options.git)
-		config := strings.concatenate({options.git, "/config"}, context.temp_allocator)
-		add(&mounts, config, "--ro-bind", config, config)
-		hooks := strings.concatenate({options.git, "/hooks"}, context.temp_allocator)
-		if os.is_directory(hooks) {
-			add(&mounts, hooks, "--ro-bind", hooks, hooks)
-		} else {
-			add(&mounts, hooks, "--tmpfs", hooks, "--remount-ro", hooks)
+		add(&mounts, options.git, "--ro-bind", options.git, options.git)
+		for name in ([]string{"objects", "refs", "logs", "reftable"}) {
+			if path := strings.concatenate({options.git, "/", name}, context.temp_allocator); os.is_directory(path) {
+				add(&mounts, path, "--bind", path, path)
+			}
+		}
+		add(&mounts, options.git_own, "--bind", options.git_own, options.git_own)
+		for path in ([]string{
+			strings.concatenate({options.git_own, "/commondir"}, context.temp_allocator),
+			strings.concatenate({options.git_own, "/gitdir"}, context.temp_allocator),
+			strings.concatenate({options.git_own, "/config.worktree"}, context.temp_allocator),
+			strings.concatenate({root, "/.git"}, context.temp_allocator),
+		}) {
+			// A missing one becomes an empty file, which git ignores.
+			add(&mounts, path, "--ro-bind", path if os.exists(path) else "/dev/null", path)
 		}
 	}
 
@@ -198,7 +215,7 @@ arguments :: proc(bwrap: string, options: Options, allocator := context.allocato
 @(private)
 find_private :: proc(found: ^[dynamic]string, folder: string, depth: int) {
 	entries, err := os.read_all_directory_by_path(folder, context.temp_allocator)
-	if err != nil || depth > 8 {
+	if err != nil || depth > 20 {
 		return
 	}
 	for entry in entries {
