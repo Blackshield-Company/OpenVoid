@@ -8,6 +8,9 @@ import "vendor:curl"
 
 import "../interrupt"
 
+// libcurl has WebSockets by default since 8.11. Older ones were rarely built with them.
+NO_WEBSOCKETS :: "the libcurl of this system was built without WebSockets, which Discord and Slack need; version 8.11 or newer has them"
+
 // A WebSocket for text messages. One thread uses it.
 Socket :: struct {
 	handle: ^curl.CURL,
@@ -38,6 +41,9 @@ socket_open :: proc(url: string, allocator := context.allocator) -> (s: Socket, 
 	curl.easy_setopt(handle, .ERRORBUFFER, rawptr(nil)) // it is on the stack
 	if code != .E_OK {
 		problem = explain(code, &error_buffer)
+		if code == .E_UNSUPPORTED_PROTOCOL {
+			problem = NO_WEBSOCKETS
+		}
 		curl.easy_cleanup(handle)
 		return
 	}

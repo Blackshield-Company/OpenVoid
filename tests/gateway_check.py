@@ -372,6 +372,18 @@ gateway = subprocess.Popen([PROGRAM, "gateway"], cwd=HOME, env=environment, stdi
 failed = []
 
 
+def has_websockets():
+    """Whether the libcurl of this system knows ws. If not, OpenVoid has to say so."""
+    import ctypes
+    curl = ctypes.CDLL("libcurl.so.4")
+    curl.curl_easy_init.restype = ctypes.c_void_p
+    handle = ctypes.c_void_p(curl.curl_easy_init())
+    return curl.curl_easy_setopt(handle, 10318, ctypes.c_char_p(b"ws")) == 0  # CURLOPT_PROTOCOLS_STR
+
+
+WEBSOCKETS = has_websockets()
+
+
 def run(check):
     try:
         check()
@@ -380,7 +392,7 @@ def run(check):
 
 
 try:
-    checks = [threading.Thread(target=run, args=(c,)) for c in (check_telegram, check_discord, check_slack, check_matrix)]
+    checks = [threading.Thread(target=run, args=(c,)) for c in ((check_telegram, check_discord, check_slack, check_matrix) if WEBSOCKETS else (check_telegram, check_matrix))]
     [c.start() for c in checks]
     [c.join() for c in checks]
     run(check_schedule)
@@ -405,6 +417,8 @@ for secret in ("telegram-secret", "discord-secret", "xoxb-secret", "xapp-secret"
 for wanted in ("the user id is 666", "the user id is @evil:x"):
     if wanted not in text:
         failed.append(wanted + " is not in the log")
+if not WEBSOCKETS and text.count("built without WebSockets") < 2:
+    failed.append("the log does not explain why Discord and Slack do not work")
 for name, left in sent.items():
     while not left.empty():
         failed.append(f"{name}: unexpected {left.get()}")

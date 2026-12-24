@@ -13,6 +13,10 @@ openvoid gateway
 `matrix`. You need a bot account of your own there. All connections go out from your
 computer; nothing has to be reachable from the internet.
 
+Discord and Slack need a libcurl with WebSockets, which is the default since 8.11.
+Debian 12 and Ubuntu 24.04 have older ones without. `curl -V` lists `wss` if yours has
+them. Telegram and Matrix work with every version.
+
 ## Who may use it
 
 Only the user ids in `users`. Everyone else is ignored, and the gateway shows their id
