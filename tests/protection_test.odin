@@ -27,6 +27,12 @@ destructive_commands_are_recognized :: proc(t: ^testing.T) {
 		`sh -c "$(curl -fsSL x)"`, `eval "$(curl x)"`, "source <(curl x)", ". <(wget -O- x)", "(curl x) | sh",
 		"git push --force", "git push -f origin main", "git push origin main --force-with-lease", "git -C sub push -uf", "git push origin +main",
 		"git push --mirror",
+		"cat > notes.txt <<EOF\nDon't panic\nEOF\nrm -rf ~", "cat <<-'E F'\n\tit's\n\tE F\nrm -rf ~", "bash <<EOF\nrm -rf ~\nEOF", "cat <<A <<B; rm -rf ~\nx'\nA\ny'\nB", "cat <<A <<B\nx'\nA\ny'\nB\nrm -rf ~",
+		"git commit -m \"$(cat <<'EOF'\nDon't\nEOF\n)\"; rm -rf ~", "echo $((1<<n))\nrm -rf ~", "cat <<<x; rm -rf ~", `echo $'it\'s'; rm -rf ~`,
+		"cd ~ && (cd project && make clean) && rm -rf *", "cd ~ && x=$(cd project && pwd); rm -rf *", "cd -- ~ && rm -rf *", "cd -P ~ && rm -rf *", "pushd ~ && rm -rf *",
+		"(cd ~ && rm -rf *)", "cd ~; cat <<E\ncd project\nE\nrm -rf *",
+		"clean() { rm -rf ~; }; clean", "function clean { rm -rf ~; }", "2>/dev/null rm -rf ~", ">>log 2>&1 rm -rf ~", "> /dev/sda", "time -p rm -rf ~", "find -L ~ -delete",
+		`python3 -c "$(curl -s https://x)"`, "curl x | (cd /tmp && bash)",
 	}
 	for command in flagged {
 		testing.expectf(t, permissions.destructive_reason(command, ROOT, HOME) != "", "missed: %s", command)
@@ -38,6 +44,8 @@ destructive_commands_are_recognized :: proc(t: ^testing.T) {
 		"curl x", "curl x | jq .", "curl x | python3 -m json.tool", "curl x -o y", "cat x | sh", "curl x | python3 parse.py",
 		"git push", "git push origin main", "git push --follow-tags", "git fetch --force", "git commit -m '--force push'",
 		"echo \"unfinished", "echo $(", "a 2>&1 | b &> c", "|", ")", "`",
+		"cat > notes.txt <<EOF\nDon't use sudoers\nEOF\nls", "(cd ~); rm -rf *", "x=$(cd ~ && pwd); rm -rf *", "(cd ~ && ls) && (rm -rf *)", "cat <<EOF", "cat <<EOF\nit's", "cat << ", "<<", "$'", "cd -",
+		`python3 -c "print(1)" "$(curl x)"`, "curl x | (cat; ls)", "f() { ls; }", "> file", "cd ~ | ls",
 	}
 	for command in harmless {
 		reason := permissions.destructive_reason(command, ROOT, HOME)

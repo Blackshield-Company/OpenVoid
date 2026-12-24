@@ -112,6 +112,20 @@ Edit :: struct {
 	loose:    bool,   // only matched when ignoring white space
 }
 
+// Whether lines end with \r\n where `old` was found at `at`.
+@(private)
+has_windows_lines :: proc(text: string, at: int, old: string) -> bool {
+	if strings.contains(old, "\n") {
+		return strings.contains(old, "\r\n")
+	}
+	end := at + len(old)
+	if next := strings.index_byte(text[end:], '\n'); next >= 0 {
+		return next > 0 && text[end + next - 1] == '\r' || next == 0 && strings.has_suffix(old, "\r")
+	}
+	before := strings.last_index_byte(text[:at], '\n')
+	return before > 0 && text[before - 1] == '\r'
+}
+
 // Works out an edit. Models often get white space slightly wrong, so when the
 // exact text is missing, whole lines are compared without it. That must match
 // in exactly one place. Everything is in the temp allocator.
@@ -126,8 +140,12 @@ find_edit :: proc(text, old, new: string, replace_all: bool) -> (edit: Edit, pro
 				count, occurrence_lines(text, old),
 			)
 		}
-		after, _ := strings.replace_all(text, old, new)
-		return {after, old, new, strings.count(text[:at], "\n") + 1, count, false}, ""
+		fitting := new
+		if strings.contains(new, "\n") && !strings.contains(new, "\r\n") && has_windows_lines(text, at, old) {
+			fitting, _ = strings.replace_all(new, "\n", "\r\n")
+		}
+		after, _ := strings.replace_all(text, old, fitting)
+		return {after, old, fitting, strings.count(text[:at], "\n") + 1, count, false}, ""
 	}
 
 	lines := strings.split(text, "\n")
@@ -162,6 +180,7 @@ find_edit :: proc(text, old, new: string, replace_all: bool) -> (edit: Edit, pro
 	}
 	b := strings.builder_make()
 	ending := "\r" if strings.has_suffix(lines[found], "\r") else ""
+	last_ending := "\r" if strings.has_suffix(lines[found + len(wanted) - 1], "\r") else "" // the file may end there
 	replacement := strings.split(strings.trim_suffix(new, "\n"), "\n")
 	if new != "" {
 		for line, i in replacement {
@@ -169,6 +188,9 @@ find_edit :: proc(text, old, new: string, replace_all: bool) -> (edit: Edit, pro
 				strings.write_byte(&b, '\n')
 			}
 			body := strings.trim_right(line, "\r")
+			if i == len(replacement) - 1 {
+				ending = last_ending
+			}
 			if strings.trim_space(body) == "" {
 				strings.write_string(&b, ending)
 				continue
@@ -303,11 +325,11 @@ read_text :: proc(path: string, limit: int) -> (data: []byte, problem: string) {
 
 @(private)
 read_bytes :: proc(path: string, limit: int) -> (data: []byte, problem: string) {
-	info, stat_err := os.stat(path, context.temp_allocator)
+	info, stat_err := os.lstat(path, context.temp_allocator)
 	if stat_err != nil {
 		return nil, fmt.tprintf("cannot read file: %s", os.error_string(stat_err))
 	}
-	// Checked before opening: opening a named pipe would block.
+	// Checked before opening, also by `lstat`: opening a named pipe would block.
 	if info.type != .Regular {
 		return nil, "not a regular file"
 	}

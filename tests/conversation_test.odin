@@ -3,6 +3,7 @@ package tests
 import "core:fmt"
 import "core:os"
 import "core:strings"
+import "core:sys/posix"
 import "core:testing"
 import "core:time"
 
@@ -183,6 +184,23 @@ undo_restores_files_of_the_last_prompt :: proc(t: ^testing.T) {
 	testing.expect_value(t, get(join(root, "a")), "1")
 	testing.expect_value(t, len(undo.undo_last(&journal)), 0)
 	testing.expect_value(t, journal.bytes, 0)
+
+	// Files that are no text come back too. What cannot be read is not replaced,
+	// and nothing waits for a named pipe.
+	BINARY :: "\x89PNG\x00\x01\xff"
+	put(t, join(root, "logo"), BINARY)
+	undo.begin_prompt(&journal)
+	testing.expect(t, !run_tool(&gate, "write_file", `{"path":"logo","content":"2"}`).failed)
+	undo.undo_last(&journal)
+	testing.expect(t, get(join(root, "logo")) == BINARY)
+	put(t, join(root, "locked"), "mine")
+	os.change_mode(join(root, "locked"), {})
+	testing.expect(t, run_tool(&gate, "write_file", `{"path":"locked","content":"2"}`).failed)
+	testing.expect(t, posix.mkfifo(strings.clone_to_cstring(join(root, "pipe"), context.temp_allocator), {.IRUSR, .IWUSR}) == .OK)
+	for tool in ([]string{"read_file", "write_file", "edit_file", "grep"}) {
+		result := run_tool(&gate, tool, `{"path":"pipe","content":"x","old_text":"a","new_text":"b","pattern":"a"}`)
+		testing.expectf(t, result.failed || tool == "grep" && result.output == "no matches\n", "%s: %s", tool, result.output)
+	}
 }
 
 @(test)

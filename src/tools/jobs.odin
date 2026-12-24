@@ -112,7 +112,7 @@ call_job :: proc(data: rawptr, name, arguments: string, allocator: runtime.Alloc
 		return read_job(job, 0, allocator)
 	}
 	seconds := 0
-	if _, given := args["wait"]; given {
+	if wait, given := args["wait"]; given && (wait.(json.Float) or_else 1) != 0 {
 		if seconds, ok = count_argument(args, "wait", 0); !ok {
 			return failure(allocator, "wait must be a positive number of seconds")
 		}

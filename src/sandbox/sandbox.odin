@@ -234,6 +234,9 @@ find_private :: proc(found: ^[dynamic]string, folder: string, depth: int) {
 // Whether a variable probably holds a secret, or leads to an agent that does.
 is_secret_variable :: proc(name, value: string) -> bool {
 	upper := strings.to_upper(name, context.temp_allocator)
+	if strings.has_prefix(upper, "GIT_AUTHOR_") {
+		return false
+	}
 	for part in ([]string{"KEY", "TOKEN", "SECRET", "PASSW", "PASSPHRASE", "CREDENTIAL", "AUTH", "COOKIE"}) {
 		if strings.contains(upper, part) {
 			return true

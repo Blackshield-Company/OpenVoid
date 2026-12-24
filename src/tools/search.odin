@@ -116,7 +116,7 @@ glob_files :: proc(gate: ^permissions.Gate, args: json.Object, allocator: runtim
 	if !ok {
 		return refusal
 	}
-	if !os.is_directory(start) {
+	if !permissions.is_directory(start) {
 		return failure(allocator, "path is not a directory")
 	}
 	base, outside := search_base(gate, start)
@@ -228,7 +228,7 @@ grep :: proc(gate: ^permissions.Gate, args: json.Object, allocator: runtime.Allo
 		return refusal
 	}
 	g.env_files = gate.full_access
-	if os.is_directory(start) {
+	if permissions.is_directory(start) {
 		base: permissions.Gate
 		base, g.outside = search_base(gate, start)
 		walk := search.Walk {
@@ -477,7 +477,7 @@ pattern_problem :: proc(pattern: string) -> string {
 }
 
 // Escapes what the library reads differently from other engines: "]" at the
-// start of a class, "{" as text, and a dash that is no range, after \w and the like or before
+// start of a class, "{" as text, "#", and a dash that is no range, after \w and the like or before
 // a backslash. The last can even stop the whole program.
 @(private)
 adapted_pattern :: proc(pattern: string) -> string {
@@ -512,6 +512,8 @@ adapted_pattern :: proc(pattern: string) -> string {
 			in_class = false
 		case c == '{' && !in_class && !is_repetition(pattern[i:]):
 			strings.write_byte(&b, '\\') // as in "struct {"
+		case c == '#' && !in_class:
+			strings.write_byte(&b, '\\') // a comment for the library
 		case c == '-' && in_class && (after_set || next == '\\'):
 			strings.write_byte(&b, '\\')
 		}

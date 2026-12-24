@@ -144,7 +144,7 @@ list_dir :: proc(gate: ^permissions.Gate, args: json.Object, allocator: runtime.
 	if !ok {
 		return refusal
 	}
-	if !os.is_directory(path) {
+	if !permissions.is_directory(path) {
 		return failure(allocator, "not a directory")
 	}
 	entries, err := os.read_all_directory_by_path(path, context.temp_allocator)
@@ -181,16 +181,19 @@ write_file :: proc(gate: ^permissions.Gate, args: json.Object, allocator: runtim
 		return failure(allocator, "missing string argument \"content\"")
 	}
 
-	info, stat_err := os.stat(path, context.temp_allocator)
-	exists := stat_err == nil
+	info, stat_err := os.lstat(path, context.temp_allocator)
+	exists := stat_err != os.General_Error.Not_Exist
+	if stat_err != nil && exists {
+		return failure(allocator, "cannot look at the file: %s", os.error_string(stat_err))
+	}
 	if exists && info.type != .Regular {
 		return failure(allocator, "not a regular file")
 	}
 
 	before := ""
 	if exists {
-		data, problem := read_text(path, MAX_EDIT_BYTES)
-		if problem != "" && problem != "file is binary" {
+		data, problem := read_bytes(path, MAX_EDIT_BYTES)
+		if problem != "" {
 			return failure(allocator, "%s", problem)
 		}
 		before = string(data)

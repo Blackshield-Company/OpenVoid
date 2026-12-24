@@ -134,6 +134,7 @@ sandbox_removes_secret_variables :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(result.output, "PLAIN_SETTING=kept"), result.output)
 
 	testing.expect(t, !sandbox.is_secret_variable("PATH", "/usr/bin"))
+	testing.expect(t, !sandbox.is_secret_variable("GIT_AUTHOR_NAME", "me") && sandbox.is_secret_variable("AUTHORIZATION", "x"))
 	testing.expect(t, !sandbox.is_secret_variable("PROXY", "http://host:80/a@b:c"))
 	testing.expect(t, sandbox.is_secret_variable("PROXY", "http://me:pw@host"))
 }

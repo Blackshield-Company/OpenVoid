@@ -100,7 +100,8 @@ post_once :: proc(server: ^Server, message: string, id: int, timeout: time.Durat
 		return nil, fmt.tprintf("cannot reach the MCP server: %s", reply.problem), false
 	}
 	server.refused = reply.status == 401
-	if id != NO_ANSWER && !server.refused && reply.type != "text/event-stream" {
+	forgotten := reply.status == 404 && server.session != "" // then the body does not matter
+	if id != NO_ANSWER && !server.refused && !forgotten && reply.type != "text/event-stream" {
 		// Also with a status that says that something is wrong.
 		if result, problem, exchange.answered = handle(server, reply.body, id); exchange.answered {
 			remember(server, reply.header, id)
@@ -116,7 +117,7 @@ post_once :: proc(server: ^Server, message: string, id: int, timeout: time.Durat
 		problem = refusal(server, reply)
 	case 404:
 		problem = "the MCP server has nothing at this address (status 404)"
-		lost = server.session != ""
+		lost = forgotten
 	case 300 ..< 400:
 		problem = fmt.tprintf("the MCP server has moved (status %d); put its new address in mcp.json", reply.status)
 	case:

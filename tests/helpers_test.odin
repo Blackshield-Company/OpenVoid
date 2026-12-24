@@ -145,6 +145,7 @@ background_commands :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(run(source, "read_command", `{"id":1,"wait":5}`), "one"))
 	testing.expect_value(t, run(source, "start_command", `{"command":"echo $$ > pid; sleep 1000 & sleep 1000"}`), "started, id 2")
 	testing.expect_value(t, run(source, "read_command", `{"id":2}`), "still running\nno new output")
+	testing.expect_value(t, run(source, "read_command", `{"id":2,"wait":0}`), "still running\nno new output")
 	testing.expect_value(t, run(source, "read_command", `{"id":3}`), "there is no background command with that id")
 	testing.expect_value(t, run(source, "stop_command", `{"id":2}`), "ended, exit code: 9\nno new output")
 

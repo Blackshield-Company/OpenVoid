@@ -29,6 +29,10 @@ edit_finds_the_place :: proc(t: ^testing.T) {
 		{"\tif x {\n\t\ty()\n\t}\n", "    if x {\n        y()\n    }", "    if x {\n        z()\n    }", false, "\tif x {\n\t\tz()\n\t}\n", ""},
 		{"a  \nb\n", "a\nb", "c", false, "c\n", ""},
 		{"a\r\nb\r\n", "a\nb\n", "c\nd\n", false, "c\r\nd\r\n", ""},
+		{"a\r\nb\r\nc\r\n", "b", "b1\nb2", false, "a\r\nb1\r\nb2\r\nc\r\n", ""},
+		{"a\r\nb", "b", "b1\nb2", false, "a\r\nb1\r\nb2", ""},
+		{"a\r\nb", "a\nb", "a\nc", false, "a\r\nc", ""},
+		{"a\r\nb\nc\n", "b\nc", "x\ny", false, "a\r\nx\ny\n", ""}, // both kinds in one file
 		{"\ta\n  a\n", " a", "b", false, "\ta\n b\n", ""}, // exact beats loose
 		{"\tq\n  q\n", "    q", "b", false, "", "ignoring white space it occurs 2 times"},
 		{"one\ntwo\nthree\n", "two\nthrex", "x", false, "", "lines 2-3, which contain:\ntwo\nthree"},

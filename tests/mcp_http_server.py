@@ -84,7 +84,7 @@ class Handler(BaseHTTPRequestHandler):
         if tool == "forget":
             if len(sessions) == 1:
                 sessions.append("gone")
-                return self.answer(404)
+                return self.answer(404, json.dumps({"jsonrpc": "2.0", "id": id, "error": {"code": -32001, "message": "Session not found"}}).encode())
             return reply(text("new session"))
         if tool == "broken":
             return self.answer(500, b"it \x1b[31mbroke\nmore", "text/plain")

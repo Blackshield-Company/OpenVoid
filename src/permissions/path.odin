@@ -2,6 +2,7 @@ package permissions
 
 import "core:os"
 import "core:strings"
+import "core:sys/linux"
 import "core:sys/posix"
 
 Path_Error :: enum {
@@ -109,7 +110,8 @@ credential_stores :: proc(home: string, allocator := context.allocator) -> []str
 // either, and for the file also its identity, which catches hard links.
 holds_credentials :: proc(gate: ^Gate, resolved: string) -> bool {
 	guard := make_guard(gate)
-	info, err := os.stat(resolved, context.temp_allocator)
+	// Not `stat`: that opens the file, and waits for ever if it is a named pipe.
+	info, err := os.lstat(resolved, context.temp_allocator)
 	return guarded(guard, resolved, info if err == nil else {})
 }
 
@@ -190,4 +192,12 @@ real_path :: proc(path: string, allocator := context.allocator) -> (resolved: st
 		return "", posix.errno()
 	}
 	return strings.clone(string(result), allocator), .NONE
+}
+
+// Follows links. `os.is_directory` opens what it looks at, which waits for ever
+// if that is a named pipe.
+is_directory :: proc(path: string) -> bool {
+	info: linux.Stat
+	name := strings.clone_to_cstring(path, context.temp_allocator)
+	return linux.stat(name, &info) == .NONE && linux.S_ISDIR(info.mode)
 }

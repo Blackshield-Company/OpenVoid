@@ -28,6 +28,7 @@ Segment :: struct {
 	words:        [dynamic]string,
 	piped:        bool, // reads the output of another command
 	substitution: bool, // contains $(...), `...` or <(...)
+	shell:        int, // which one runs it, see `split`
 }
 
 @(private = "file")
@@ -35,20 +36,26 @@ scan :: proc(command, root, home: string, depth: int, only_wipes: bool) -> strin
 	if depth > MAX_DEPTH {
 		return "it nests commands too deeply to check"
 	}
-	segments := split(command)
+	segments, parents := split(command)
 	fetches := false
-	directory := root // follows `cd`
+	directories := make([]string, len(parents), context.temp_allocator) // of each shell; they follow `cd`
+	directories[0] = root
 	for segment in segments {
+		directory := directory_of(segment.shell, parents, directories)
 		words := command_words(segment)
-		if len(words) == 0 {
+		if len(words) > 0 && (os.base(words[0]) == "cd" || os.base(words[0]) == "pushd") {
+			target := "~"
+			for word in words[1:] {
+				if len(word) < 2 || word[0] != '-' {
+					target = word
+					break
+				}
+			}
+			directories[segment.shell] = expand(target, directory, home)
 			continue
 		}
-		if os.base(words[0]) == "cd" {
-			directory = expand(words[1] if len(words) > 1 else "~", directory, home)
-			continue
-		}
-		for word, i in words {
-			if strings.has_prefix(word, ">") && (is_disk(strings.trim_left(word, ">|")) || i + 1 < len(words) && is_disk(words[i + 1])) {
+		for word, i in segment.words {
+			if strings.has_prefix(word, ">") && (is_disk(strings.trim_left(word, ">|")) || i + 1 < len(segment.words) && is_disk(segment.words[i + 1])) {
 				return "it writes directly to a disk"
 			}
 		}
@@ -78,12 +85,38 @@ scan :: proc(command, root, home: string, depth: int, only_wipes: bool) -> strin
 			}
 			name := os.base(words[start])
 			runs_text := is_shell(name) || name == "eval" || name == "source" || name == "."
+			runs_text ||= is_interpreter(name) && has_program_from_substitution(words[start:])
 			if segment.substitution && runs_text || segment.piped && runs_its_input(words[start:]) {
 				return "it runs code straight from the network"
 			}
 		}
 	}
 	return ""
+}
+
+// A subshell starts where its parent is and does not move it.
+@(private = "file")
+directory_of :: proc(shell: int, parents: []int, directories: []string) -> string {
+	if directories[shell] == "" {
+		directories[shell] = directory_of(parents[shell], parents, directories)
+	}
+	return directories[shell]
+}
+
+@(private = "file")
+is_interpreter :: proc(name: string) -> bool {
+	return strings.has_prefix(name, "python") || name == "perl" || name == "ruby" || name == "node" || name == "php"
+}
+
+// As in python3 -c "$(curl ...)", where nothing else is in the argument.
+@(private = "file")
+has_program_from_substitution :: proc(words: []string) -> bool {
+	for i in 1 ..< len(words) - 1 {
+		if words[i + 1] == "" && (words[i] == "-c" || words[i] == "-e" || words[i] == "-r") {
+			return true
+		}
+	}
+	return false
 }
 
 @(private = "file")
@@ -134,6 +167,9 @@ check :: proc(name: string, words: []string, directory, root, home: string, dept
 	case "find":
 		deletes, covers, options: bool
 		for word in arguments {
+			if !options && (word == "-L" || word == "-H" || word == "-P") {
+				continue // before the folders
+			}
 			options ||= strings.has_prefix(word, "-")
 			covers ||= !options && covers_home(word, directory, home)
 			deletes ||= word == "-delete" || os.base(word) == "rm"
@@ -295,13 +331,29 @@ may_start_command :: proc(words: []string, start: int) -> bool {
 	return false
 }
 
-// The words of a command, without leading variables and shell keywords.
+// The words of a command, without leading variables, redirections, shell
+// keywords and the name of a function that begins there.
 @(private = "file")
 command_words :: proc(segment: Segment) -> []string {
 	words := segment.words[:]
-	for word, i in words {
+	for i := 0; i < len(words); i += 1 {
+		word := words[i]
+		if i + 1 < len(words) && words[i + 1] == "{" {
+			continue
+		}
 		switch word {
-		case "if", "then", "elif", "else", "while", "until", "do", "!", "{", "time":
+		case "if", "then", "elif", "else", "while", "until", "do", "!", "{", "function":
+			continue
+		case "time":
+			if i + 1 < len(words) && words[i + 1] == "-p" {
+				i += 1
+			}
+			continue
+		case "<", ">":
+			for i + 1 < len(words) && (words[i + 1] == "<" || words[i + 1] == ">") {
+				i += 1
+			}
+			i += 1 // the file
 			continue
 		}
 		name, equals, _ := strings.partition(word, "=")
@@ -319,15 +371,29 @@ Frame :: struct {
 	word:    strings.Builder,
 	in_word: bool,
 	quote:   byte,
+	escapes: bool, // the quote is $'...'
 	closer:  byte,
+	shell:   int,
+	fed:     bool, // all of it reads the output of another command
+}
+
+// A <<WORD whose text begins after the line.
+@(private = "file")
+Heredoc :: struct {
+	word: string,
+	tabs: bool, // <<-: tabs before the text do not count
 }
 
 // Splits a command line roughly like a shell. Commands in substitutions become
-// segments of their own.
+// segments of their own. Subshells have numbers; `parents` says in which one
+// each began, and 0 is the shell itself.
 @(private = "file")
-split :: proc(s: string) -> []Segment {
+split :: proc(s: string) -> (result: []Segment, parents: []int) {
 	context.allocator = context.temp_allocator
 	segments: [dynamic]Segment
+	shells: [dynamic]int
+	append(&shells, 0)
+	heredocs: [dynamic]Heredoc
 	stack: [dynamic]Frame
 	f := Frame{word = strings.builder_make()}
 
@@ -341,11 +407,13 @@ split :: proc(s: string) -> []Segment {
 	end_segment :: proc(f: ^Frame, segments: ^[dynamic]Segment, next_is_piped := false) {
 		end_word(f)
 		append(segments, f.segment)
-		f.segment = {piped = next_is_piped}
+		f.segment = {piped = next_is_piped || f.fed, shell = f.shell}
 	}
-	enter :: proc(f: ^Frame, stack: ^[dynamic]Frame, closer: byte) {
+	enter :: proc(f: ^Frame, stack: ^[dynamic]Frame, shells: ^[dynamic]int, closer: byte, fed := false) {
 		append(stack, f^)
-		f^ = {word = strings.builder_make(), closer = closer}
+		append(shells, f.shell)
+		shell := len(shells) - 1
+		f^ = {word = strings.builder_make(), closer = closer, shell = shell, fed = fed, segment = {piped = fed, shell = shell}}
 	}
 
 	for i := 0; i < len(s); i += 1 {
@@ -354,7 +422,10 @@ split :: proc(s: string) -> []Segment {
 
 		if f.quote == '\'' {
 			if c == '\'' {
-				f.quote = 0
+				f.quote, f.escapes = 0, false
+			} else if c == '\\' && f.escapes && next != 0 {
+				strings.write_byte(&f.word, next)
+				i += 1
 			} else {
 				strings.write_byte(&f.word, c)
 			}
@@ -380,7 +451,7 @@ split :: proc(s: string) -> []Segment {
 		if c == '`' || c == '$' && next == '(' {
 			f.segment.substitution = true
 			f.in_word = true
-			enter(&f, &stack, '`' if c == '`' else ')')
+			enter(&f, &stack, &shells, '`' if c == '`' else ')')
 			i += 0 if c == '`' else 1
 			continue
 		}
@@ -397,9 +468,31 @@ split :: proc(s: string) -> []Segment {
 		case '\'', '"':
 			f.quote = c
 			f.in_word = true
+			f.escapes = c == '\'' && i > 0 && s[i - 1] == '$' && strings.has_suffix(strings.to_string(f.word), "$")
+			if f.escapes {
+				strings.pop_byte(&f.word)
+			}
 		case ' ', '\t', '\r':
 			end_word(&f)
-		case '\n', ';', ')':
+		case '\n':
+			end_segment(&f, &segments)
+			// Texts for commands come here. A quote in one is only a quote there, but
+			// what looks like a command may be one, as in bash <<EOF.
+			for each in heredocs {
+				text, length := heredoc_text(s[i + 1:], each)
+				i += length
+				inner, inner_parents := split(text)
+				offset := len(shells)
+				for parent, number in inner_parents {
+					append(&shells, f.shell if number == 0 else parent + offset)
+				}
+				for segment in inner {
+					append(&segments, segment)
+					segments[len(segments) - 1].shell += offset
+				}
+			}
+			clear(&heredocs)
+		case ';', ')':
 			end_segment(&f, &segments)
 		case '#':
 			if f.in_word {
@@ -411,7 +504,7 @@ split :: proc(s: string) -> []Segment {
 			}
 		case '(':
 			end_word(&f)
-			enter(&f, &stack, ')')
+			enter(&f, &stack, &shells, ')', fed = f.segment.piped && len(f.segment.words) == 0)
 		case '&':
 			if next == '>' || i > 0 && (s[i - 1] == '>' || s[i - 1] == '<') {
 				continue // a redirection, not a separator
@@ -433,11 +526,22 @@ split :: proc(s: string) -> []Segment {
 			end_word(&f)
 			if next == '(' {
 				f.segment.substitution = true
-				enter(&f, &stack, ')')
+				enter(&f, &stack, &shells, ')')
 				i += 1
 				continue
 			}
 			append(&f.segment.words, s[i:i + 1])
+			if c == '<' && next == '<' {
+				append(&f.segment.words, "<")
+				i += 1
+				if i + 1 < len(s) && s[i + 1] == '<' {
+					i += 1 // <<< has its text right there
+				} else if heredoc, length := heredoc_word(s[i + 1:]); heredoc.word != "" {
+					append(&f.segment.words, heredoc.word)
+					append(&heredocs, heredoc)
+					i += length
+				}
+			}
 		case:
 			strings.write_byte(&f.word, c)
 			f.in_word = true
@@ -448,5 +552,49 @@ split :: proc(s: string) -> []Segment {
 		f = pop(&stack)
 		end_segment(&f, &segments)
 	}
-	return segments[:]
+	return segments[:], shells[:]
+}
+
+// The word after "<<", which ends the text later.
+@(private = "file")
+heredoc_word :: proc(s: string) -> (heredoc: Heredoc, length: int) {
+	i := 0
+	if strings.has_prefix(s, "-") {
+		heredoc.tabs = true
+		i = 1
+	}
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+		i += 1
+	}
+	word := strings.builder_make()
+	quote: byte
+	for ; i < len(s); i += 1 {
+		c := s[i]
+		switch {
+		case c == '\n', quote == 0 && strings.contains_rune(" \t\r;&|<>()", rune(c)):
+			heredoc.word = strings.to_string(word)
+			return heredoc, i
+		case quote != 0 && c == quote:             quote = 0
+		case quote == 0 && (c == '\'' || c == '"'): quote = c
+		case quote == 0 && c == '\\':
+		case:                                      strings.write_byte(&word, c)
+		}
+	}
+	return {}, 0 // no text follows
+}
+
+// The text up to the line with the word, and the length with that line. Without
+// such a line it was something else, as in $((1 << n)).
+@(private = "file")
+heredoc_text :: proc(s: string, heredoc: Heredoc) -> (text: string, length: int) {
+	for start := 0; start < len(s); {
+		end := strings.index_byte(s[start:], '\n')
+		end = len(s) if end < 0 else start + end
+		line := s[start:end]
+		if (strings.trim_left(line, "\t") if heredoc.tabs else line) == heredoc.word {
+			return s[:start], min(end + 1, len(s))
+		}
+		start = end + 1
+	}
+	return "", 0
 }

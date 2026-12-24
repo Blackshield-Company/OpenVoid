@@ -58,7 +58,7 @@ attach :: proc(gate: ^permissions.Gate, prompt: string, allocator := context.all
 			}
 		}
 		append(&seen, full)
-		tool := "list_dir" if os.is_directory(full) else "read_file"
+		tool := "list_dir" if permissions.is_directory(full) else "read_file"
 		arguments, _ := json.marshal(struct{path: string}{path}, allocator = context.temp_allocator)
 		result := tools.execute(gate, tool, string(arguments), allocator)
 		write_attachment(&b, len(seen) == 1, path, result)

@@ -109,6 +109,8 @@ grep_finds_lines_and_respects_the_rules :: proc(t: ^testing.T) {
 		{`{"pattern":"a[x-\\]]*$","path":"a.txt"}`, "a.txt:1: alpha\na.txt:3: gamma\n"},
 		{`{"pattern":"[]é]","path":"a.txt"}`, "no matches\n"},
 		{`{"pattern":"x|{","path":"a.txt"}`, "no matches\n"},
+		{`{"pattern":"x|a#","path":"a.txt"}`, "no matches\n"},
+		{`{"pattern":"lph[#a]","path":"a.txt"}`, "a.txt:1: alpha\n"},
 		{`{"pattern":"zzz","path":"a.txt"}`, "no matches\n"},
 	}) {
 		testing.expectf(t, run_tool(&gate, "grep", c.arguments).output == c.output, "%s: %s", c.arguments, run_tool(&gate, "grep", c.arguments).output)

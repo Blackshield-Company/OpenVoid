@@ -5,7 +5,6 @@ package acp
 
 import "core:encoding/json"
 import "core:fmt"
-import "core:os"
 import "core:strings"
 import "core:sync"
 import "core:thread"
@@ -375,7 +374,7 @@ find_transcript :: proc(hub: ^Hub, id: string) -> ^Session {
 open_session :: proc(c: ^Connection, id, method: string, params: json.Object) {
 	folder, _ := textutil.string_field(params, "cwd")
 	root, exists := permissions.canonical(folder, context.temp_allocator)
-	if !strings.has_prefix(folder, "/") || !exists || !os.is_directory(root) {
+	if !strings.has_prefix(folder, "/") || !exists || !permissions.is_directory(root) {
 		fail(c, id, INVALID_PARAMS, "\"cwd\" must be the absolute path of a folder")
 		return
 	}
