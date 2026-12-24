@@ -100,12 +100,15 @@ models_fall_back :: proc(t: ^testing.T) {
 endless_thinking_is_stopped :: proc(t: ^testing.T) {
 	home, project := make_project(t)
 	testing.expect_value(t, trust.remember(home, project), "")
-	thought := event_stream(
-		fmt.tprintf(`{{"choices":[{{"delta":{{"reasoning_content":"%s THE END"}}}}]}}`, strings.repeat("hm ", 200, context.temp_allocator)),
-		`{"choices":[{"delta":{"content":"never shown"},"finish_reason":"stop"}]}`, "[DONE]",
-	)
+	think :: proc(words: int) -> string {
+		return event_stream(
+			fmt.tprintf(`{{"choices":[{{"delta":{{"reasoning_content":"%s THE END"}}}}]}}`, strings.repeat("hm ", words, context.temp_allocator)),
+			`{"choices":[{"delta":{"content":"never shown"},"finish_reason":"stop"}]}`, "[DONE]",
+		)
+	}
+	thought, shorter := think(200), think(60) // the shorter one is too long only right after the other
 	server: Fake_Server
-	server_start(t, &server, {thought, event_stream(OK_REPLY, "[DONE]"), thought, thought, thought, thought})
+	server_start(t, &server, {thought, shorter, event_stream(OK_REPLY, "[DONE]"), thought, shorter, shorter, shorter})
 	write_config(t, home, fmt.tprintf(`{{"base_url":"%s/v1","max_thinking_tokens":100}}`, server.url))
 	code, stdout, stderr := run_program(t, home, project, {}, {"run", "go"})
 	testing.expect_value(t, code, 0)
@@ -115,6 +118,6 @@ endless_thinking_is_stopped :: proc(t: ^testing.T) {
 	testing.expect_value(t, code, 1)
 	testing.expect(t, strings.contains(stderr, "only thinks"), stderr)
 	requests := server_stop(&server)
-	testing.expect_value(t, len(requests), 6)
+	testing.expect_value(t, len(requests), 7)
 	testing.expect(t, strings.contains(requests[1], "THE END") && !strings.contains(requests[1], "never shown"))
 }

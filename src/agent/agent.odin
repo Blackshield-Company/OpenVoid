@@ -69,6 +69,7 @@ Agent :: struct {
 	last_call:      string, // name and arguments
 	repeats:        int,
 	nudges:         int, // how often this prompt was cut off while it was thinking
+	stopped:        bool, // the last answer was only thoughts, cut off
 	worked:         bool,   // this prompt used a tool that can do more than read
 	prompt_at:      int, // index of the latest prompt in the history, 0 if it is gone
 	generation:     int, // changes when the history is replaced
@@ -160,7 +161,7 @@ join_images :: proc(a: ^Agent, first, second: []provider.Image) -> []provider.Im
 // Handles one user prompt. `typed` is what the user wrote, if the prompt has
 // more. The error message lives as long as the agent.
 run :: proc(a: ^Agent, prompt: string, typed := "", images: []provider.Image = nil) -> provider.Error {
-	a.last_call, a.repeats, a.nudges, a.worked = "", 0, 0, false
+	a.last_call, a.repeats, a.nudges, a.stopped, a.worked = "", 0, 0, false, false
 	if err := make_room(a); err.kind != .None {
 		return err
 	}
@@ -255,7 +256,12 @@ step :: proc(a: ^Agent) -> (done: bool, err: provider.Error) {
 	sink := provider.Sink{a.observer.data, a.observer.text, a.observer.warning}
 	message: provider.Message
 	for {
-		message, err = a.model.complete(a.model.data, {a.history[:], a.specs, a.max_thinking * BYTES_PER_TOKEN}, sink, allocator)
+		// Who was just stopped gets less, or the same thoughts begin again.
+		limit := a.max_thinking * BYTES_PER_TOKEN
+		if a.stopped {
+			limit = max(limit / 4, 1) if limit > 0 else 0
+		}
+		message, err = a.model.complete(a.model.data, {a.history[:], a.specs, limit}, sink, allocator)
 		if !provider.is_about_images(err) || !take_images_back(a) {
 			break
 		}
@@ -267,6 +273,7 @@ step :: proc(a: ^Agent) -> (done: bool, err: provider.Error) {
 		return
 	}
 	report_usage(a, message)
+	a.stopped = message.cut_off
 	if message.cut_off {
 		return false, stop_thinking(a, message.reasoning)
 	}
@@ -406,7 +413,7 @@ take_images_back :: proc(a: ^Agent) -> (any_left: bool) {
 // back; all of them would fill the context.
 @(private)
 stop_thinking :: proc(a: ^Agent, thoughts: string) -> provider.Error {
-	KEEP :: 4000
+	KEEP :: 12_000
 	a.nudges += 1
 	if a.nudges > MAX_NUDGES {
 		return {.Failed, "the model only thinks and does not act; try another model or effort, or raise max_thinking_tokens"}
