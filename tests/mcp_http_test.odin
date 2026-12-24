@@ -13,17 +13,15 @@ import "../src/mcp"
 import "../src/permissions"
 import "../src/tools"
 
-@(private = "file")
 Web_Server :: struct {
 	process: os.Process,
 	output:  ^os.File,
 	url:     string,
 }
 
-@(private = "file")
-web_server_start :: proc(t: ^testing.T, token: string) -> (s: Web_Server) {
+web_server_start :: proc(t: ^testing.T, token: string, script := "mcp_http_server.py") -> (s: Web_Server) {
 	read, write, _ := os.pipe()
-	process, err := os.process_start({command = {"/usr/bin/python3", "-I", #directory + "mcp_http_server.py", token}, stdout = write})
+	process, err := os.process_start({command = {"/usr/bin/python3", "-I", strings.concatenate({#directory, script}, context.temp_allocator), token}, stdout = write})
 	os.close(write)
 	if err != nil {
 		testing.fail_now(t, "cannot start the server")
@@ -40,7 +38,6 @@ web_server_start :: proc(t: ^testing.T, token: string) -> (s: Web_Server) {
 }
 
 // Returns the requests it got, one per line.
-@(private = "file")
 web_server_stop :: proc(s: ^Web_Server) -> string {
 	_ = os.process_kill(s.process)
 	_, _ = os.process_wait(s.process)

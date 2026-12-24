@@ -20,6 +20,9 @@ Server_Config :: struct {
 	headers: []string, // "Name: value", for the web service
 	tools:   []string, // only these are offered; nil: all
 	allow:   []string, // run without asking
+	app:     Client_App, // for a login in the browser
+	login:   Login,      // "" in `access` if there is none
+	logins:  string,     // the file that it came from
 }
 
 // Reads ~/.config/openvoid/mcp.json. Servers run with the user's full rights,
@@ -33,10 +36,12 @@ load_config :: proc(home: string, allocator := context.allocator) -> (servers: [
 	if problem != "" {
 		return
 	}
-	paths, owners := bundles.files(home, "mcp.json", allocator)
-	if len(paths) == 0 {
-		return
+	logins_file := logins_path(home, allocator)
+	logins: map[string]Login
+	if logins, problem = load_logins(logins_file, allocator); problem != "" {
+		return nil, nil, problem
 	}
+	paths, owners := bundles.files(home, "mcp.json", allocator)
 	all := slice.clone_to_dynamic(servers, allocator)
 	keys := slice.clone_to_dynamic(secrets, allocator)
 	for path, i in paths {
@@ -59,6 +64,9 @@ load_config :: proc(home: string, allocator := context.allocator) -> (servers: [
 			}
 			append(&all, server)
 		}
+	}
+	for &server in all {
+		attach_login(&server, logins, logins_file, &keys)
 	}
 	return all[:], keys[:], ""
 }
@@ -106,6 +114,11 @@ parse :: proc(path, data: string, allocator := context.allocator) -> (servers: [
 			case "allow":   server.allow, ok = string_list(field, allocator)
 			case "enabled": enabled, ok = field.(json.Boolean)
 			case "url":     server.url, ok = field.(json.String)
+			case "oauth":
+				server.app, ok = parse_app(field)
+				if len(server.app.secret) >= 8 {
+					append(&keys, server.app.secret)
+				}
 			case "headers":
 				table, is_map := field.(json.Object)
 				headers := make([dynamic]string, allocator)
@@ -153,6 +166,8 @@ parse :: proc(path, data: string, allocator := context.allocator) -> (servers: [
 			return complain(path, name, "needs a \"url\", or a \"command\": the list of the program and its arguments", allocator)
 		} else if server.headers != nil {
 			return complain(path, name, "\"headers\" are for a server with a \"url\"", allocator)
+		} else if server.app != {} {
+			return complain(path, name, "\"oauth\" is for a server with a \"url\"", allocator)
 		}
 		if enabled {
 			append(&list, server)
@@ -161,6 +176,25 @@ parse :: proc(path, data: string, allocator := context.allocator) -> (servers: [
 	// JSON objects have no order here, but the tools need a stable one.
 	slice.sort_by(list[:], proc(a, b: Server_Config) -> bool { return a.name < b.name })
 	return list[:], keys[:], ""
+}
+
+@(private)
+parse_app :: proc(value: json.Value) -> (app: Client_App, ok: bool) {
+	for key, field in value.(json.Object) or_return {
+		switch key {
+		case "client_id":     app.id = field.(json.String) or_return
+		case "client_secret": app.secret = field.(json.String) or_return
+		case "port":
+			number := field.(json.Float) or_return
+			app.port = int(number) if number >= 1 && number <= 65535 else 0
+			if json.Float(app.port) != number {
+				return
+			}
+		case:
+			return
+		}
+	}
+	return app, app.id != "" || app.secret == ""
 }
 
 // Without encryption, tokens may only go to this computer.

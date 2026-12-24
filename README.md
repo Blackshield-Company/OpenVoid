@@ -219,7 +219,8 @@ yourself, with an optional task after it.
 
 [Bundles](docs/bundles.md) are folders with skills, commands, agents, hooks and MCP
 servers; `openvoid bundle add` installs one from a folder or a git repository.
-[MCP servers](docs/mcp.md), on this computer or behind a URL, bring tools and prompts.
+[MCP servers](docs/mcp.md), on this computer or behind a URL, bring tools and prompts;
+`openvoid mcp login <server>` logs in to those that want it.
 
 [Language servers](docs/language-servers.md) tell the model about errors right after
 an edit; `clangd` works without any settings.
@@ -356,9 +357,10 @@ Missing or limited:
   against the real API.
 - Claude's thinking is not shown. A reply is
   limited to 64,000 tokens; a longer one ends in an error.
-- Tool calls run one after another. MCP servers must be local programs.
+- Tool calls run one after another.
 - The gateway for chats is tested against local copies of the four services only, not
   yet against the real ones.
+- Logins to MCP servers are tested against a local copy of such a service only.
 - Linux only.
 
 [docs/ROADMAP.md](docs/ROADMAP.md) says what comes next, and

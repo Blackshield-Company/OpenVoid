@@ -21,6 +21,7 @@ Reply :: struct {
 	retry_after: time.Duration, // 0 if the server did not say
 	type:        string, // of the content, without parameters, in lower case
 	header:      string, // the value of the header that the caller asked for
+	challenge:   string, // what a refusal says about access (WWW-Authenticate)
 }
 
 // Looks at everything received so far, each time more came. True when that is
@@ -92,6 +93,12 @@ request :: proc(
 		found: ^curl.header
 		if curl.easy_header(handle, header, 0, transmute(c.uint)curl.H_HEADER, -1, &found) == .E_OK {
 			reply.header = strings.clone(string(found.value), context.temp_allocator)
+		}
+	}
+	if status == 401 || status == 403 {
+		found: ^curl.header
+		for i := 0; curl.easy_header(handle, "WWW-Authenticate", c.size_t(i), transmute(c.uint)curl.H_HEADER, -1, &found) == .E_OK; i += 1 {
+			reply.challenge = strings.concatenate({reply.challenge, ", " if i > 0 else "", string(found.value)}, context.temp_allocator)
 		}
 	}
 	return

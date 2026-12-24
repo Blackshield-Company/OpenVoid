@@ -129,7 +129,7 @@ expand :: proc(hub: ^Hub, line: string, allocator := context.allocator) -> (text
 	if rest != "" { // more than the prompt has room for
 		fmt.sbprintf(&out, "\n\n%s", rest)
 	}
-	text = strings.clone(textutil.cut_text(strings.to_string(out), MAX_RESULT), allocator)
+	text = strings.clone(textutil.cut_text(without_login(prompt.server, strings.to_string(out)), MAX_RESULT), allocator)
 	if strings.trim_space(text) == "" {
 		problem = strings.clone("the MCP server sent an empty prompt", allocator)
 	}

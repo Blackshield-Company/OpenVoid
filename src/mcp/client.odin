@@ -48,6 +48,7 @@ Server :: struct {
 	tool_count:     int,
 	session:        string, // of a web service, on the heap
 	version:        string, // of the protocol that a web service chose, on the heap
+	refused:        bool,   // the last message, for want of access
 }
 
 // One offered tool. The strings are in the allocator given to `start`.
@@ -377,15 +378,25 @@ call :: proc(data: rawptr, name, arguments: string, allocator: runtime.Allocator
 	parameters := fmt.tprintf(`{{"name":%s,"arguments":%s}}`, quoted(tool.name), arguments)
 	result, problem := request(tool.server, "tools/call", parameters, CALL_TIMEOUT)
 	if problem != "" {
-		return failed(allocator, problem)
+		return failed(allocator, without_login(tool.server, problem))
 	}
 	text, pictures := result_text(result, allocator)
+	text = without_login(tool.server, text)
 	is_error, _ := result["isError"].(json.Boolean)
 	shown := textutil.cut_text(text, MAX_RESULT)
 	if len(shown) < len(text) {
 		return {fmt.aprintf("%s\n[truncated: first %d of %d bytes]", shown, len(shown), len(text), allocator = allocator), is_error, pictures}
 	}
 	return {strings.clone(text, allocator), is_error, pictures}
+}
+
+// The session knows only the tokens that it started with.
+@(private)
+without_login :: proc(server: ^Server, text: string) -> string {
+	if server.login.access == "" {
+		return text
+	}
+	return textutil.redact(text, {server.login.access, server.login.refresh}, context.temp_allocator)
 }
 
 @(private)

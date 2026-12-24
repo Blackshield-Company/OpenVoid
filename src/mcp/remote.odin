@@ -67,8 +67,20 @@ ask :: proc(server: ^Server, message: string, id: int, timeout: time.Duration) -
 	return
 }
 
+// Gets a new token when the old one has ended.
 @(private)
 post :: proc(server: ^Server, message: string, id: int, timeout: time.Duration) -> (result: json.Object, problem: string, lost: bool) {
+	renewed := server.login.access != "" && is_old(server.login) && renew(server)
+	result, problem, lost = post_once(server, message, id, timeout)
+	if server.refused && server.login.access != "" && !renewed && renew(server) {
+		result, problem, lost = post_once(server, message, id, timeout)
+	}
+	return
+}
+
+@(private)
+post_once :: proc(server: ^Server, message: string, id: int, timeout: time.Duration) -> (result: json.Object, problem: string, lost: bool) {
+	server.refused = false
 	exchange := Exchange{server = server, id = id, event = strings.builder_make(context.temp_allocator)}
 	reply := web.request(
 		"POST", server.url, headers_for(server), message, timeout,
@@ -87,7 +99,8 @@ post :: proc(server: ^Server, message: string, id: int, timeout: time.Duration) 
 		}
 		return nil, fmt.tprintf("cannot reach the MCP server: %s", reply.problem), false
 	}
-	if id != NO_ANSWER && reply.type != "text/event-stream" {
+	server.refused = reply.status == 401
+	if id != NO_ANSWER && !server.refused && reply.type != "text/event-stream" {
 		// Also with a status that says that something is wrong.
 		if result, problem, exchange.answered = handle(server, reply.body, id); exchange.answered {
 			remember(server, reply.header, id)
@@ -100,7 +113,7 @@ post :: proc(server: ^Server, message: string, id: int, timeout: time.Duration) 
 			problem = "the MCP server sent no answer"
 		}
 	case 401, 403:
-		problem = fmt.tprintf("the MCP server refused the access (status %d); it may need a token in \"headers\"", reply.status)
+		problem = refusal(server, reply)
 	case 404:
 		problem = "the MCP server has nothing at this address (status 404)"
 		lost = server.session != ""
@@ -115,10 +128,39 @@ post :: proc(server: ^Server, message: string, id: int, timeout: time.Duration) 
 }
 
 @(private)
+refusal :: proc(server: ^Server, reply: web.Reply) -> string {
+	advice: string
+	switch {
+	case names_header(server.headers, "Authorization"):
+		advice = "the token in \"headers\" may be wrong"
+	case reply.status == 403 && challenge_value(reply.challenge, "error") == "insufficient_scope":
+		scope := challenge_value(reply.challenge, "scope")
+		for i in 0 ..< len(scope) {
+			switch scope[i] {
+			case 'a' ..= 'z', 'A' ..= 'Z', '0' ..= '9', ' ', ':', '/', '.', '_', '-':
+			case:
+				scope = "" // the user may paste this into a shell
+			}
+			if scope == "" || len(scope) > 500 {
+				scope = ""
+				break
+			}
+		}
+		advice = strings.trim_right(fmt.tprintf("it wants more rights; run: openvoid mcp login %s %s", server.name, scope), " ")
+	case:
+		advice = fmt.tprintf("to log in, run: openvoid mcp login %s", server.name)
+	}
+	return fmt.tprintf("the MCP server refused the access (status %d); %s", reply.status, advice)
+}
+
+@(private)
 headers_for :: proc(server: ^Server) -> []string {
 	headers := make([dynamic]string, context.temp_allocator)
 	append(&headers, "Content-Type: application/json", "Accept: application/json, text/event-stream")
 	append(&headers, ..server.headers)
+	if server.login.access != "" {
+		append(&headers, fmt.tprintf("Authorization: Bearer %s", server.login.access))
+	}
 	if server.session != "" {
 		append(&headers, fmt.tprintf("Mcp-Session-Id: %s", server.session))
 	}

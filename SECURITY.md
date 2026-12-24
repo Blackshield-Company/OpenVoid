@@ -93,6 +93,12 @@ descriptions of its tools. OpenVoid's own API keys are not in its environment, a
 values from `env` that look like keys are redacted from what the model sees, and so
 are all `headers` of servers behind a URL. Those get whatever the model sends them.
 
+`openvoid mcp login` uses OAuth with PKCE. The tokens are in
+`~/.config/openvoid/mcp-logins.json`, readable only by you, and go only to the
+address that you logged in to. The browser's answer must carry a secret of that one
+login, and comes in on 127.0.0.1. Addresses for a login need `https://`; a server on
+the web cannot send OpenVoid to one on your computer without it.
+
 ### Bundles
 
 `openvoid bundle add` shows what a [bundle](docs/bundles.md) contains and asks. After

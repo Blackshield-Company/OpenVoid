@@ -19,6 +19,7 @@ Command :: enum {
 	Doctor,
 	Completion,
 	Bundle,
+	Mcp,
 	Acp,
 	Serve,
 	Serve_Token,
@@ -92,6 +93,8 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 				return parse_gateway(argv[i + 1:])
 			case args.command == .Repl && arg == "bundle" && !only_positional:
 				return parse_bundle(argv[i + 1:], allocator)
+			case args.command == .Repl && arg == "mcp" && !only_positional:
+				return parse_mcp(argv[i + 1:])
 			case args.command == .Repl && arg == "export" && !only_positional:
 				args.command = .Export
 			case args.command == .Export && args.folder == "":
@@ -257,6 +260,29 @@ parse_bundle :: proc(words: []string, allocator := context.allocator) -> (args: 
 		return
 	}
 	return {}, "use 'openvoid bundle list', 'openvoid bundle add <folder or git address>' or 'openvoid bundle remove <name>'"
+}
+
+// The words after "mcp".
+@(private)
+parse_mcp :: proc(words: []string) -> (args: Args, problem: string) {
+	usable := len(words) == 0
+	for word, i in words {
+		switch {
+		case word == "--help" || word == "-h":
+			return {command = .Help}, ""
+		case word == "" || word[0] == '-':
+			usable = false
+		case i == 0:
+			usable = (word == "list" && len(words) == 1) || (word == "logout" && len(words) == 2) || (word == "login" && len(words) >= 2)
+		}
+		if !usable {
+			break
+		}
+	}
+	if !usable {
+		return {}, "use 'openvoid mcp list', 'openvoid mcp login <server> [scopes]' or 'openvoid mcp logout <server>'"
+	}
+	return {command = .Mcp, words = words}, ""
 }
 
 // The words after "gateway".

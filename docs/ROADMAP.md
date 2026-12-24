@@ -35,7 +35,7 @@ OpenClaw and Hermes Agent. In this order:
 11. Interface: themes, key bindings, own status line, external editor, history
     search, diff view, colored source code, notifications, a menu for commands and
     files, copying with the mouse. Done.
-12. MCP over HTTP, MCP prompts, bundles of skills, commands, agents and hooks. Done.
+12. MCP over HTTP with logins in the browser, MCP prompts, bundles of skills, commands, agents and hooks. Done.
 13. A local server and the Agent Client Protocol: editors, and later the desktop
     and mobile apps, connect to it. Done; editors not yet tried by hand.
 14. Worktrees, repeated prompts, `openvoid doctor` and shell completion. Done.

@@ -51,6 +51,9 @@ Usage:
   openvoid bundle add <source>       install skills, commands, agents, hooks and MCP
                                      servers from a folder or a git repository
   openvoid bundle list               show them; 'bundle remove <name>' deletes one
+  openvoid mcp login <server>        log in to an MCP server on the web in the browser
+  openvoid mcp list                  show the servers; 'mcp logout <server>' forgets
+                                     a login
   openvoid doctor                    check the settings, the server and the sandbox
   openvoid completion <shell>        completion for bash, zsh or fish
   openvoid sessions                  show earlier sessions in this folder
@@ -187,6 +190,9 @@ run :: proc() -> int {
 	}
 	if args.command == .Bundle {
 		return bundle_command(real_home, args.words, args.assume_yes)
+	}
+	if args.command == .Mcp {
+		return mcp_command(real_home, args.words)
 	}
 	if args.command == .Gateway {
 		return gateway_command(real_home) if args.folder == "" else gateway_add(real_home, root, args.folder)
