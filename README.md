@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/banner.jpg" alt="OpenVoid: an AI coding agent for your terminal, written in Odin" width="100%">
+  <img src="docs/images/banner.png" alt="OpenVoid: an AI coding agent for your terminal, written in Odin" width="100%">
 </p>
 
 <p align="center">
