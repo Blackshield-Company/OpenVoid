@@ -816,7 +816,8 @@ loop_command :: proc(d: ^Desk, argument: string) -> string {
 		return "/loop 10m TEXT sends a prompt every ten minutes; also 1h or 1h30m, and at least 1m."
 	}
 	delete(d.repeated)
-	d.repeated, d.every, d.repeat_at = strings.clone(text), every, time.Tick{} // the first time now
+	// The first time now. An empty tick is when the computer started, which may be too recent.
+	d.repeated, d.every, d.repeat_at = strings.clone(text), every, time.tick_add(time.tick_now(), -every)
 	return fmt.tprintf("Every %s, while OpenVoid is open and has nothing else to do: %s", strings.trim_suffix(fmt.tprint(every), "0s"), d.repeated)
 }
 
