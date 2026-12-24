@@ -15,6 +15,10 @@ Style :: enum {
 	Removed,
 	Warning,
 	Error,
+	Keyword,
+	String,
+	Comment,
+	Number,
 }
 
 Segment :: struct {
@@ -23,28 +27,13 @@ Segment :: struct {
 }
 
 @(private)
-CODES := [Style]string {
-	.Plain   = "",
-	.Dim     = "\x1b[2m",
-	.Bold    = "\x1b[1m",
-	.Heading = "\x1b[1;38;5;141m",
-	.Code    = "\x1b[38;5;183m",
-	.User    = "\x1b[1;38;5;212m",
-	.Accent  = "\x1b[38;5;135m",
-	.Added   = "\x1b[38;5;114m",
-	.Removed = "\x1b[38;5;203m",
-	.Warning = "\x1b[38;5;221m",
-	.Error   = "\x1b[1;38;5;203m",
-}
-
-@(private)
 code :: proc(style: Style, color: bool) -> string {
 	if color {
-		return CODES[style]
+		return THEMES[theme].codes[style]
 	}
 	#partial switch style {
-	case .Plain, .Code, .Added, .Accent: return ""
-	case .Dim, .Removed:                 return "\x1b[2m"
+	case .Plain, .Code, .Added, .Accent, .Keyword, .String, .Number: return ""
+	case .Dim, .Removed, .Comment: return "\x1b[2m"
 	}
 	return "\x1b[1m"
 }
@@ -87,6 +76,7 @@ wrap :: proc(rows: ^[dynamic]string, segments: []Segment, width: int, first, ind
 	}
 
 	start, prefix := 0, first
+	joint := ""
 	for {
 		room := max(width - text_width(prefix.text), 2)
 		end, used, gap := start, 0, -1
@@ -122,6 +112,10 @@ wrap :: proc(rows: ^[dynamic]string, segments: []Segment, width: int, first, ind
 		if prefix.text != "" {
 			write(&b, &style, prefix.text, prefix.style, color)
 		}
+		if joint != "" {
+			write(&b, &style, "", .Plain, color)
+			strings.write_string(&b, joint)
+		}
 		for cell in cells[start:end] {
 			write(&b, &style, cell.text, cell.style, color)
 		}
@@ -129,6 +123,7 @@ wrap :: proc(rows: ^[dynamic]string, segments: []Segment, width: int, first, ind
 			strings.write_string(&b, "\x1b[0m")
 		}
 		append(rows, strings.to_string(b))
+		joint = GOES_ON_SPACE if next > end else GOES_ON
 		start, prefix = next, indent
 		if start >= len(cells) {
 			return

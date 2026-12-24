@@ -66,16 +66,22 @@ With `run`, the answer goes to stdout and everything else to stderr. Exit codes:
 | Alt-Enter, or `\` and Enter | new line |
 | Esc, Ctrl-C | stop the reply or command; prompts that waited come back for editing |
 | Shift-Tab | from asking to accepting edits to plan mode, and back |
-| Tab | complete a command, a skill or an `@path` |
+| `/`, `@` | a menu of commands or files: Up, Down, Tab takes, Enter takes and sends a command, Esc closes |
+| Ctrl-R | search your earlier prompts |
+| Ctrl-G | write the prompt in `$EDITOR` |
 | Ctrl-V | the same as `/paste`; Ctrl-Shift-V pastes text |
 | Ctrl-O | show everything: thoughts, whole results and changes |
-| Page Up, Page Down, wheel | scroll; hold Shift to select text with the mouse |
-| Up, Down | move between lines, then through earlier prompts |
+| Page Up, Page Down, wheel | scroll |
+| Mouse | drag to select and copy; two clicks take a word, three a paragraph |
+| Up, Down | move between lines, then through earlier prompts of this folder |
 | Ctrl-D, Ctrl-Z | quit, suspend |
 
 A question is answered with `y` and Enter, or with `a` for "always" where that is
 offered. Keys that you press just as it appears
 do not count, because they were meant for something else.
+
+[docs/interface.md](docs/interface.md) has more: copying, themes, your own keys and
+status line, and notifications.
 
 `--plain`, or a terminal that cannot do more, gives a simple prompt instead. There
 only Ctrl-C and a `\` at the end of a line work.
@@ -98,6 +104,8 @@ only Ctrl-C and a `\` at the end of a line work.
 | `/usage` | tokens used since the start, by model |
 | `/init` | let the model write `AGENTS.md` for this project, or improve it |
 | `/notes`, `/notes add <text>`, `/notes remove <number>` | [notes](#notes) about this project |
+| `/copy` | copy the last answer |
+| `/theme`, `/theme <name>` | list the colors, or take others |
 | `/paste` | show the model the picture in the clipboard, with your next prompt |
 | `/jobs`, `/jobs stop <number>` | list commands in the background, or end one |
 | `/skills`, `/mcp` | list skills, your own commands and agents, or MCP servers and their tools |
@@ -319,8 +327,6 @@ Missing or limited:
 - Claude's thinking is not shown. A reply is
   limited to 64,000 tokens; a longer one ends in an error.
 - Tool calls run one after another. MCP servers must be local programs.
-- The full-screen interface does not color source code, and prompts from earlier
-  sessions are in the history only with `--continue` or `--resume`.
 - Linux only.
 
 [docs/ROADMAP.md](docs/ROADMAP.md) says what comes next, and

@@ -189,7 +189,11 @@ paste never does.
 
 API keys are replaced with `[redacted]` in tool results, server errors and
 transcripts. That does not catch an encoded key. Transcripts are not encrypted
-and contain everything else the model saw.
+and contain everything else the model saw. The same holds for
+`~/.local/share/openvoid/history.jsonl`, which has the prompts you typed.
+
+What you select with the mouse goes to the clipboard, which every program of your
+desktop can read. The model cannot write to it.
 
 ### Hooks
 

@@ -13,11 +13,12 @@ Terminal :: struct {
 	active:        bool,
 }
 
-// Another screen, no wrapping, pasted text in brackets, wheel of the mouse.
+// Another screen, no wrapping, pasted text in brackets, buttons and wheel of the
+// mouse, and whether someone looks at the terminal.
 @(private)
-ENTER :: "\x1b[?1049h\x1b[?7l\x1b[?2004h\x1b[?1000h\x1b[?1006h\x1b[2J"
+ENTER :: "\x1b[?1049h\x1b[?7l\x1b[?2004h\x1b[?1002h\x1b[?1006h\x1b[?1004h\x1b[2J"
 @(private)
-LEAVE :: "\x1b[?1006l\x1b[?1000l\x1b[?2004l\x1b[?7h\x1b[0m\x1b[?25h\x1b[?1049l"
+LEAVE :: "\x1b[?1004l\x1b[?1006l\x1b[?1002l\x1b[?2004l\x1b[?7h\x1b[0m\x1b[?25h\x1b[?1049l"
 
 // For the signal handler.
 @(private)

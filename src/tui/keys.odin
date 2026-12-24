@@ -2,6 +2,7 @@
 // plain data, so it can be tested without a terminal.
 package tui
 
+import "core:strconv"
 import "core:strings"
 import "core:unicode/utf8"
 
@@ -39,17 +40,26 @@ Key_Kind :: enum {
 	Details,
 	Redraw,
 	Suspend,
+	History,
+	Open_Editor,
+	Mouse_Down, // the main button
+	Mouse_Drag,
+	Mouse_Up,
+	Focus,
+	Blur,
 }
 
 Key :: struct {
 	kind: Key_Kind,
 	text: string, // Text and Paste
+	row, column: int, // of the mouse, from 0
 }
 
 // Turns the bytes of the terminal into keys.
 Decoder :: struct {
 	buffer:  [dynamic]byte,
 	pasting: bool,
+	own:     [32]Key_Kind, // what Ctrl and a letter does instead, by its code
 }
 
 decoder_destroy :: proc(d: ^Decoder) {
@@ -87,15 +97,20 @@ decode :: proc(d: ^Decoder, data: []byte, quiet: bool) -> (key: Key, length: int
 		END :: "\x1b[201~"
 		if at := strings.index(string(data), END); at >= 0 {
 			d.pasting = false
-			return {.Paste, string(data[:at])}, at + len(END)
+			return {kind = .Paste, text = string(data[:at])}, at + len(END)
 		}
 		if len(data) > MAX_PASTE {
 			d.pasting = false
-			return {.Paste, string(data)}, len(data)
+			return {kind = .Paste, text = string(data)}, len(data)
 		}
 		return
 	}
+	if c := data[0]; c < 0x20 && d.own[c] != .Unknown {
+		return {kind = d.own[c]}, 1
+	}
 	switch c := data[0]; c {
+	case 0x07: return {kind = .Open_Editor}, 1
+	case 0x12: return {kind = .History}, 1
 	case 0x1b:
 		return decode_escape(d, data, quiet)
 	case 0x01: return {kind = .Home}, 1
@@ -132,7 +147,7 @@ decode :: proc(d: ^Decoder, data: []byte, quiet: bool) -> (key: Key, length: int
 		end += size
 	}
 	if end > 0 {
-		return {.Text, string(data[:end])}, end
+		return {kind = .Text, text = string(data[:end])}, end
 	}
 	// An unfinished character, or a byte that is none.
 	if !utf8.full_rune(data) && !quiet {
@@ -155,6 +170,9 @@ decode_escape :: proc(d: ^Decoder, data: []byte, quiet: bool) -> (key: Key, leng
 		if end == len(data) {
 			return {}, len(data) if quiet else 0
 		}
+		if data[2] == '<' {
+			return mouse(string(data[3:end]), data[end]), end + 1
+		}
 		return {kind = control_sequence(d, string(data[2:end]), data[end])}, end + 1
 	case 'O':
 		if len(data) == 2 {
@@ -172,13 +190,6 @@ decode_escape :: proc(d: ^Decoder, data: []byte, quiet: bool) -> (key: Key, leng
 
 @(private)
 control_sequence :: proc(d: ^Decoder, parameters: string, final: byte) -> Key_Kind {
-	if strings.has_prefix(parameters, "<") {
-		switch {
-		case strings.has_prefix(parameters, "<64;"): return .Wheel_Up
-		case strings.has_prefix(parameters, "<65;"): return .Wheel_Down
-		}
-		return .Unknown
-	}
 	modified := strings.contains(parameters, ";")
 	switch final {
 	case 'A': return .Up
@@ -188,6 +199,8 @@ control_sequence :: proc(d: ^Decoder, parameters: string, final: byte) -> Key_Ki
 	case 'H': return .Home
 	case 'F': return .End
 	case 'Z': return .Back_Tab
+	case 'I': return .Focus
+	case 'O': return .Blur
 	case 'u':
 		return .Newline if strings.has_prefix(parameters, "13;") else .Unknown
 	case '~':
@@ -202,4 +215,47 @@ control_sequence :: proc(d: ^Decoder, parameters: string, final: byte) -> Key_Ki
 		}
 	}
 	return .Unknown
+}
+
+// "button;column;row", from 1. Large letter: pressed, small: released.
+@(private)
+mouse :: proc(parameters: string, final: byte) -> (key: Key) {
+	numbers: [3]int
+	rest := parameters
+	for &number in numbers {
+		text, _, after := strings.partition(rest, ";")
+		number, _ = strconv.parse_int(text, 10)
+		rest = after
+	}
+	key.column, key.row = max(numbers[1] - 1, 0), max(numbers[2] - 1, 0)
+	switch numbers[0] {
+	case 0:  key.kind = .Mouse_Down if final == 'M' else .Mouse_Up
+	case 32: key.kind = .Mouse_Drag
+	case 64: key.kind = .Wheel_Up
+	case 65: key.kind = .Wheel_Down
+	}
+	return
+}
+
+// What a key in the settings can do.
+BINDABLE := [?]struct{name: string, kind: Key_Kind} {
+	{"details", .Details}, {"history", .History}, {"editor", .Open_Editor}, {"paste_image", .Paste_Image},
+	{"redraw", .Redraw}, {"suspend", .Suspend}, {"newline", .Newline}, {"mode", .Back_Tab}, {"stop", .Interrupt},
+	{"page_up", .Page_Up}, {"page_down", .Page_Down}, {"delete_word", .Delete_Word}, {"word_left", .Word_Left}, {"word_right", .Word_Right},
+}
+
+// Such as "ctrl-t" and "details". Ctrl with C, D, I, J, M and [ stays as it is:
+// they are also Enter, Tab and Escape, or the way out.
+bind :: proc(d: ^Decoder, key, action: string) -> bool {
+	letter := strings.trim_prefix(key, "ctrl-")
+	if len(letter) != 1 || len(key) != 6 || letter[0] < 'a' || letter[0] > 'z' || strings.contains("cdijm", letter) {
+		return false
+	}
+	for each in BINDABLE {
+		if each.name == action {
+			d.own[letter[0] - 'a' + 1] = each.kind
+			return true
+		}
+	}
+	return false
 }

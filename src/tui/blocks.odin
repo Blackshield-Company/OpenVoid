@@ -188,17 +188,19 @@ plain :: proc(rows: ^[dynamic]string, text: string, style: Style, mark: string, 
 @(private)
 markdown :: proc(rows: ^[dynamic]string, text: string, width: int, color: bool, allocator: runtime.Allocator) {
 	in_code := false
+	language := ""
 	rest := text
 	for line in strings.split_lines_iterator(&rest) {
 		content := strings.trim_left(line, " ")
 		indent := line[:len(line) - len(content)]
 		if strings.has_prefix(content, "```") {
 			in_code = !in_code
+			language = strings.to_lower(strings.trim_space(strings.trim_left(content, "`")), context.temp_allocator)
 			wrap(rows, {{line, .Dim}}, width, {}, {}, false, color, allocator)
 			continue
 		}
 		if in_code {
-			wrap(rows, {{line, .Code}}, width, {}, {}, false, color, allocator)
+			wrap(rows, code_styles(line, language), width, {}, {}, false, color, allocator)
 			continue
 		}
 		if level := len(content) - len(strings.trim_left(content, "#")); level > 0 && level <= 6 && strings.has_prefix(content[level:], " ") {

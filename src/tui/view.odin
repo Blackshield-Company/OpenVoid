@@ -23,6 +23,11 @@ View :: struct {
 	page:     int, // rows of the conversation on the screen
 	open:     ^Block, // where streamed text goes
 	strip:    textutil.Strip_State,
+	first:    int, // the row of the conversation at the top, below 0 if it is short
+	selection: Selection,
+	menu:     [dynamic]Menu_Item,
+	menu_at:  int,
+	menu_title: string, // literal: the prompt while something is searched, or ""
 }
 
 Frame :: struct {
@@ -36,6 +41,8 @@ view_destroy :: proc(v: ^View) {
 		block_destroy(block)
 	}
 	delete(v.blocks)
+	clear_menu(v)
+	delete(v.menu)
 	editor_destroy(&v.editor)
 	editor_destroy(&v.answer)
 	delete(v.status)
@@ -124,6 +131,7 @@ clear_blocks :: proc(v: ^View) {
 	}
 	clear(&v.blocks)
 	v.open, v.scroll, v.total = nil, 0, 0
+	clear_selection(v)
 }
 
 set_status :: proc(v: ^View, status, hint: string) {
@@ -161,7 +169,7 @@ render :: proc(v: ^View, rows, columns: int) -> (frame: Frame) {
 	out := make([dynamic]string, context.temp_allocator)
 
 	editor := &v.answer if v.asking else &v.editor
-	prompt := "> "
+	prompt := v.menu_title if v.menu_title != "" else "> "
 	if v.asking {
 		prompt = "allow? [y/N/a] " if v.offer else "allow? [y/N] "
 		if v.open_question {
@@ -170,7 +178,11 @@ render :: proc(v: ^View, rows, columns: int) -> (frame: Frame) {
 	}
 	input, cursor_row, cursor_column := editor_rows(editor, prompt, width, max(rows / 3, 1), v.color)
 
-	v.page = max(rows - len(input) - 1, 0)
+	menu: []string
+	if !v.asking {
+		menu = menu_rows(v, width, rows - len(input) - 3)
+	}
+	v.page = max(rows - len(input) - len(menu) - 1, 0)
 	total := 0
 	for block in v.blocks {
 		total += len(block_rows(block, width, v.details, v.color))
@@ -183,6 +195,7 @@ render :: proc(v: ^View, rows, columns: int) -> (frame: Frame) {
 
 	last := total - v.scroll
 	first := last - v.page
+	v.first = first
 	for _ in first ..< min(0, last) {
 		append(&out, "")
 	}
@@ -198,10 +211,19 @@ render :: proc(v: ^View, rows, columns: int) -> (frame: Frame) {
 	for len(out) < v.page {
 		inject_at(&out, 0, "")
 	}
+	if v.selection.active {
+		from, to := selection_ends(v)
+		for &row, i in out {
+			if number := first + i; number >= from.row && number <= to.row {
+				row = highlight(row, from.column if number == from.row else 0, to.column if number == to.row else max(int))
+			}
+		}
+	}
 	append(&out, status_row(v, width))
 	frame.cursor_row = len(out) + cursor_row
 	frame.cursor_column = cursor_column
 	append(&out, ..input)
+	append(&out, ..menu)
 	frame.rows = out[max(len(out) - rows, 0):]
 	frame.cursor_row = clamp(frame.cursor_row - max(len(out) - rows, 0), 0, max(rows - 1, 0))
 	return

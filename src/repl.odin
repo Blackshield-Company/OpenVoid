@@ -18,6 +18,7 @@ import "provider"
 import "skills"
 import "textutil"
 import "tools"
+import "tui"
 import "undo"
 
 REPL_HELP :: `/help     this list
@@ -40,6 +41,8 @@ REPL_HELP :: `/help     this list
 /skills   skills, your own commands (/name uses one) and your own agents
 /mcp      MCP servers and their tools
 /jobs     commands in the background; /jobs stop NUMBER ends one
+/copy     copy the last answer to the clipboard
+/theme    the colors of the full screen; /theme NAME takes another one
 /paste    show the model the picture in the clipboard, with your next prompt
 /exit     quit (also Ctrl-D)
 !command  run a command yourself; the model sees its output with your next prompt
@@ -142,6 +145,7 @@ run_line :: proc(s: ^Interactive, line: string) -> (action: Line_Action, said, p
 	case "/resume": return .Done, resume_command(s, argument), ""
 	case "/rewind": return .Done, rewind_command(s, argument), ""
 	case "/export": return .Done, export_command(s, argument), ""
+	case "/theme":  return .Done, theme_command(s.home, argument), ""
 	case "/name":   return .Done, name_command(s, argument), ""
 	}
 	switch line {
@@ -169,6 +173,8 @@ run_line :: proc(s: ^Interactive, line: string) -> (action: Line_Action, said, p
 		show_undo(&b, a, s.journal)
 	case "/paste":
 		strings.write_string(&b, paste_command(s))
+	case "/copy":
+		strings.write_string(&b, copy_command(s))
 	case "/init":
 		return .Prompt, "", INIT_PROMPT
 	case "/fork":
@@ -214,6 +220,16 @@ run_own_command :: proc(s: ^Interactive, command: string) -> string {
 	agent.tell(s.agent, fmt.tprintf("(The user ran this command: %s\n%s)", command, output))
 	state: textutil.Strip_State
 	return textutil.strip_controls(&state, output, context.temp_allocator)
+}
+
+@(private = "file")
+copy_command :: proc(s: ^Interactive) -> string {
+	#reverse for message in s.agent.history {
+		if message.role == .Assistant && strings.trim_space(message.content) != "" {
+			return "Copied." if tui.copy_text(message.content) else "This cannot be copied here."
+		}
+	}
+	return "There is no answer yet."
 }
 
 @(private = "file")

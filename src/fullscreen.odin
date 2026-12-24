@@ -69,16 +69,18 @@ Status :: struct {
 // A key within this time after a question was still meant for the text before.
 ANSWER_PAUSE :: 400 * time.Millisecond
 FRAME_TIME   :: 30 * time.Millisecond
-
-@(private = "file")
-COMMANDS := [?]string{"/clear", "/compact", "/edits", "/exit", "/export", "/effort", "/fork", "/help", "/init", "/jobs", "/mcp", "/model", "/name", "/notes", "/paste", "/plan", "/resume", "/rewind", "/skills", "/status", "/undo", "/usage"}
+// Nobody has gone elsewhere before that.
+NOTIFY_AFTER :: 5 * time.Second
 
 @(private = "file")
 KEYS :: `Enter sends, Alt-Enter or \ and Enter starts a new line
 Esc or Ctrl-C stops the reply, Ctrl-D quits
-Shift-Tab goes from asking to accepting edits to plan mode, Tab completes a command or an @path
+/ and @ show a menu: Up and Down choose, Tab takes, Enter takes and sends a command, Esc closes
+Shift-Tab goes from asking to accepting edits to plan mode
+Ctrl-R searches your earlier prompts, Ctrl-G writes the prompt in $EDITOR
 Ctrl-O shows everything: thoughts, whole results and changes
-Page Up, Page Down and the wheel scroll; hold Shift to select text
+Page Up, Page Down and the wheel scroll
+Drag with the mouse to copy, two clicks take a word, three a paragraph; /copy takes the last answer
 Up and Down go through earlier prompts`
 
 can_use_full_screen :: proc(ui: ^UI) -> bool {
@@ -224,7 +226,17 @@ Desk :: struct {
 	armed:        bool, // the question may be answered
 	touched:      time.Tick, // last key before that
 	offer:        string, // what "always" means for the question; owned
-	note:         string, // literal, until the next key
+	note:         string, // literal or in `note_buffer`, until the next key
+	note_buffer:  [96]byte,
+	files:        File_List,
+	menu_start:   int, // where the text begins that the menu replaces
+	past:         [dynamic]Past_Prompt, // owned
+	searching:    bool, // in `past`
+	before:       string, // the search; owned
+	appearance:   Appearance,
+	branch:       string, // owned
+	away:         bool, // the terminal is not in front
+	edit:         bool, // the editor outside was asked for
 }
 
 full_screen :: proc(session: ^Interactive, restored: []provider.Message) -> int {
@@ -245,11 +257,16 @@ full_screen :: proc(session: ^Interactive, restored: []provider.Message) -> int 
 	session.ui.screen = &s
 
 	d := Desk{screen = &s}
+	decoder: tui.Decoder
+	problems: string
+	d.appearance, problems = appearance_load(session.home, &decoder)
 	welcome(&d, restored)
+	if problems != "" {
+		tui.add_text(&d.view, .Error, problems)
+	}
 	worker := thread.create_and_start_with_data(&s, work)
 
 	code := 0
-	decoder: tui.Decoder
 	drawn: time.Tick
 	dirty := true
 	rows, columns := tui.terminal_size()
@@ -278,6 +295,21 @@ full_screen :: proc(session: ^Interactive, restored: []provider.Message) -> int 
 				tui.forget(&terminal)
 			} else {
 				handle_key(&d, key)
+			}
+			if d.edit {
+				d.edit = false
+				tui.terminal_leave(&terminal)
+				text, problem := edit_outside(tui.editor_text(&d.view.editor))
+				if !tui.terminal_enter(&terminal) {
+					d.quit, code = true, EXIT_FAILURE
+					break
+				}
+				if problem == "" {
+					tui.editor_set(&d.view.editor, "")
+					tui.editor_paste(&d.view.editor, text)
+				} else {
+					d.note = problem
+				}
 			}
 			dirty = true
 		}
@@ -323,6 +355,15 @@ full_screen :: proc(session: ^Interactive, restored: []provider.Message) -> int 
 	delete(d.queue)
 	delete(d.offer)
 	delete(d.model)
+	delete(d.branch)
+	delete(d.before)
+	delete(d.appearance.status)
+	for entry in d.past {
+		delete(entry.folder)
+		delete(entry.text)
+	}
+	delete(d.past)
+	file_list_destroy(&d.files)
 	tui.decoder_destroy(&decoder)
 	tui.view_destroy(&d.view)
 	posix.close(s.wake[0])
@@ -341,6 +382,16 @@ welcome :: proc(d: ^Desk, restored: []provider.Message) {
 	colors := banner.choose_colors(no_color, os.get_env("COLORTERM", context.temp_allocator), os.get_env("TERM", context.temp_allocator))
 	tui.add_banner(&d.view, banner.render(columns - 1, colors, context.temp_allocator))
 	tui.add_text(&d.view, .Info, fmt.tprintf("OpenVoid %s, model %s, workspace %s\n/help lists the commands and keys", VERSION, d.model, a.gate.root))
+
+	past := history_load(d.session.home)
+	append(&d.past, ..past)
+	delete(past)
+	for entry in d.past {
+		if entry.folder == a.gate.root {
+			tui.editor_remember(&d.view.editor, entry.text)
+		}
+	}
+	d.branch = strings.clone(git_branch(a.gate.root))
 
 	screen_history(d.screen, restored)
 	take_events(d)
@@ -372,6 +423,8 @@ take_events :: proc(d: ^Desk) -> (any: bool) {
 			d.status = event.status
 			delete(d.model)
 			d.model = strings.clone(event.text)
+			delete(d.branch)
+			d.branch = strings.clone(git_branch(d.session.agent.gate.root))
 		case .Clear:    tui.clear_blocks(&d.view)
 		case .Exit:     d.quit = true
 		case .Question:
@@ -385,11 +438,15 @@ take_events :: proc(d: ^Desk) -> (any: bool) {
 			d.view.asking, d.view.open_question, d.view.offer, d.view.scroll = true, event.failed, event.more != "", 0
 			d.armed, d.touched = false, time.tick_now()
 			tui.editor_set(&d.view.answer, "")
+			notify(d, "OpenVoid needs your answer")
 		case .Idle:
 			if d.view.asking { // stopped just before the question came
 				tui.remove_question(&d.view)
 			}
 			tui.finish_tools(&d.view)
+			if time.tick_since(d.since) > NOTIFY_AFTER {
+				notify(d, "OpenVoid is done")
+			}
 			d.busy, d.view.asking = false, false
 			interrupt.reset()
 		}
@@ -463,7 +520,27 @@ reply :: proc(d: ^Desk, answer: permissions.Answer) {
 @(private = "file")
 handle_key :: proc(d: ^Desk, key: tui.Key) {
 	view := &d.view
+	#partial switch key.kind {
+	case .Focus: d.away = false; return
+	case .Blur:  d.away = true; return
+	case .Mouse_Down:
+		d.note = ""
+		tui.mouse_down(view, key.row, key.column)
+		return
+	case .Mouse_Drag:
+		tui.mouse_drag(view, key.row, key.column)
+		return
+	case .Mouse_Up:
+		copy_to_clipboard(d, tui.mouse_up(view))
+		return
+	}
 	d.note = ""
+	if key.kind != .Wheel_Up && key.kind != .Wheel_Down {
+		tui.clear_selection(view)
+	}
+	if !view.asking && menu_key(d, key) {
+		return
+	}
 	#partial switch key.kind {
 	case .Page_Up:    tui.scroll_by(view, max(view.page - 2, 1)); return
 	case .Page_Down:  tui.scroll_by(view, -max(view.page - 2, 1)); return
@@ -520,8 +597,29 @@ handle_key :: proc(d: ^Desk, key: tui.Key) {
 		if line == "" {
 			return
 		}
+		private := text[0] == ' ' // as in a shell
 		tui.editor_remember(editor, line)
 		tui.editor_set(editor, "")
+		tui.clear_menu(view)
+		if !private && (len(d.past) == 0 || d.past[len(d.past) - 1].text != line) {
+			root := d.session.agent.gate.root
+			append(&d.past, Past_Prompt{strings.clone(root), strings.clone(line)})
+			history_add(d.session.home, root, line, d.session.agent.secrets)
+		}
+		// These are about the screen, so they need not wait.
+		if line == "/theme" || strings.has_prefix(line, "/theme ") {
+			tui.add_text(view, .Info, theme_command(d.session.home, strings.trim_space(line[len("/theme"):])))
+			tui.redraw_blocks(view)
+			return
+		}
+		if line == "/copy" {
+			if answer := tui.last_answer(view); answer != "" {
+				copy_to_clipboard(d, answer)
+			} else {
+				d.note = "there is no answer yet"
+			}
+			return
+		}
 		if line == "/exit" || line == "/quit" {
 			d.quit = true
 			return
@@ -543,46 +641,166 @@ handle_key :: proc(d: ^Desk, key: tui.Key) {
 		complete(d)
 	case .Paste_Image:
 		submit(d, "/paste")
-	case:
+	case .Open_Editor:
+		d.edit = true
+	case .History:
+		d.searching, d.view.menu_title = true, "search: "
+		delete(d.before)
+		d.before = strings.clone(tui.editor_text(editor))
+		tui.editor_set(editor, "")
+		suggest(d)
+	case .Text, .Paste, .Backspace, .Delete, .Delete_Word, .Delete_To_Start, .Delete_To_End:
 		tui.editor_key(editor, key)
+		suggest(d)
+	case:
+		if tui.editor_key(editor, key) && !d.searching {
+			tui.clear_menu(view)
+		}
 	}
 }
 
-// Completes a command or the name of a skill as far as it is clear.
+// Shows what fits at the cursor, after the text changed.
+@(private = "file")
+suggest :: proc(d: ^Desk) {
+	editor := &d.view.editor
+	if d.searching {
+		items := make([dynamic]tui.Menu_Item, context.temp_allocator)
+		seen := make(map[string]bool, context.temp_allocator)
+		#reverse for entry in d.past {
+			if !seen[entry.text] {
+				seen[entry.text] = true
+				append(&items, tui.Menu_Item{entry.text, "" if entry.folder == d.session.agent.gate.root else entry.folder, entry.text})
+			}
+		}
+		// Words are what one remembers, so letters here and there do not count.
+		typed := strings.to_lower(tui.editor_text(editor), context.temp_allocator)
+		found := make([dynamic]tui.Menu_Item, context.temp_allocator)
+		for item in items {
+			if len(found) < MENU_LIMIT && strings.contains(strings.to_lower(item.name, context.temp_allocator), typed) {
+				append(&found, item)
+			}
+		}
+		tui.set_menu(&d.view, found[:])
+		return
+	}
+	items, start := suggestions(d.session, &d.files, tui.editor_text(editor), editor.cursor, d.busy)
+	d.menu_start = start
+	tui.set_menu(&d.view, items)
+}
+
+// Puts the selected item into the text. False if it is there already.
+@(private = "file")
+accept :: proc(d: ^Desk) -> bool {
+	editor := &d.view.editor
+	item := d.view.menu[d.view.menu_at]
+	text := tui.editor_text(editor)
+	if d.searching {
+		tui.editor_set(editor, strings.clone(item.value, context.temp_allocator))
+		end_search(d)
+		return true
+	}
+	defer tui.clear_menu(&d.view)
+	if text[d.menu_start:editor.cursor] == item.value {
+		return false
+	}
+	rest := strings.clone(text[editor.cursor:], context.temp_allocator)
+	tui.editor_set(editor, fmt.tprintf("%s%s", text[:d.menu_start], item.value))
+	cursor := editor.cursor
+	tui.editor_insert(editor, rest)
+	editor.cursor = cursor
+	return true
+}
+
+@(private = "file")
+end_search :: proc(d: ^Desk) {
+	d.searching, d.view.menu_title = false, ""
+	tui.clear_menu(&d.view)
+}
+
+// The keys of the open menu. Returns false for all others.
+@(private = "file")
+menu_key :: proc(d: ^Desk, key: tui.Key) -> bool {
+	view := &d.view
+	if d.searching && (key.kind == .Escape || key.kind == .Interrupt) {
+		tui.editor_set(&view.editor, d.before)
+		end_search(d)
+		return true
+	}
+	if len(view.menu) == 0 {
+		return d.searching && (key.kind == .Enter || key.kind == .Tab || key.kind == .Up || key.kind == .Down || key.kind == .History)
+	}
+	#partial switch key.kind {
+	case .Up:       tui.move_menu(view, -1)
+	case .Down:     tui.move_menu(view, 1)
+	case .History:
+		if !d.searching {
+			return false
+		}
+		tui.move_menu(view, 1)
+	case .Escape:   tui.clear_menu(view)
+	case .Tab:
+		is_command := !d.searching && d.menu_start == 0
+		is_folder := strings.has_suffix(view.menu[view.menu_at].value, "/")
+		accept(d)
+		if is_command {
+			tui.editor_insert(&view.editor, " ")
+		}
+		if is_command || is_folder {
+			suggest(d) // what comes next
+		}
+	case .Enter:
+		if d.searching || !accept(d) {
+			if d.searching {
+				accept(d)
+				return true
+			}
+			return false // complete already, so send it
+		}
+		// A command or its choice is meant to run now; a file is a part.
+		return !strings.has_prefix(tui.editor_text(&view.editor), "/") || strings.contains(tui.editor_text(&view.editor), "@")
+	case:
+		return false
+	}
+	return true
+}
+
+@(private = "file")
+set_note :: proc(d: ^Desk, format: string, args: ..any) {
+	d.note = fmt.bprintf(d.note_buffer[:], format, ..args)
+}
+
+@(private = "file")
+copy_to_clipboard :: proc(d: ^Desk, text: string) {
+	if text == "" {
+		return
+	}
+	if tui.copy_text(text) {
+		set_note(d, "copied %d characters", strings.rune_count(text))
+	} else {
+		d.note = "cannot copy that much here"
+	}
+}
+
+@(private = "file")
+notify :: proc(d: ^Desk, text: string) {
+	if d.away && d.appearance.notify {
+		tui.notify(text)
+	}
+}
+
+// Completes a path outside the menu as far as it is clear.
 @(private = "file")
 complete :: proc(d: ^Desk) {
 	text := strings.clone(tui.editor_text(&d.view.editor), context.temp_allocator)
-	if !strings.has_prefix(text, "/") || strings.contains_any(text, " \n") {
-		// The gate's folders never change, so this thread may read them.
-		if d.view.editor.cursor == len(text) {
-			completed, matches := agent.complete_path(d.session.agent.gate, text, context.temp_allocator)
-			tui.editor_set(&d.view.editor, completed)
-			if matches > 1 {
-				d.note = "several match"
-			}
-		}
+	if d.view.editor.cursor != len(text) {
 		return
 	}
-	found, count := "", 0
-	consider :: proc(text, name: string, found: ^string, count: ^int) {
-		if strings.has_prefix(name, text) {
-			found^ = name if count^ == 0 else strings.common_prefix(found^, name)
-			count^ += 1
-		}
+	// The gate's folders never change, so this thread may read them.
+	completed, matches := agent.complete_path(d.session.agent.gate, text, context.temp_allocator)
+	if completed != text {
+		tui.editor_set(&d.view.editor, completed)
 	}
-	for name in COMMANDS {
-		consider(text, name, &found, &count)
-	}
-	for skill in d.session.library.skills { // never changes
-		consider(text, fmt.tprintf("/%s", skill.name), &found, &count)
-	}
-	for command in d.session.library.commands {
-		consider(text, fmt.tprintf("/%s", command.name), &found, &count)
-	}
-	if count > 0 {
-		tui.editor_set(&d.view.editor, found)
-	}
-	if count > 1 {
+	if matches > 1 {
 		d.note = "several match"
 	}
 }
@@ -590,29 +808,48 @@ complete :: proc(d: ^Desk) {
 @(private = "file")
 show_state :: proc(d: ^Desk) {
 	WHEEL := [?]string{"\u280b", "\u2819", "\u2839", "\u2838", "\u283c", "\u2834", "\u2826", "\u2827", "\u2807", "\u280f"}
-	b := strings.builder_make(context.temp_allocator)
+	state := "ready"
 	hint := "/help"
 	if d.view.asking {
-		strings.write_string(&b, "needs your answer")
+		state = "needs your answer"
 		hint = "y or a and Enter allows, Esc stops" if d.view.offer else "y and Enter allows, Esc stops"
 		if d.view.open_question {
 			hint = "a number or your own words, Esc stops"
 		}
 	} else if d.busy {
 		passed := time.tick_since(d.since)
-		fmt.sbprintf(&b, "%s working %ds", WHEEL[int(passed / (100 * time.Millisecond)) % len(WHEEL)], int(time.duration_seconds(passed)))
+		state = fmt.tprintf("%s working %ds", WHEEL[int(passed / (100 * time.Millisecond)) % len(WHEEL)], int(time.duration_seconds(passed)))
 		hint = "Esc stops"
-	} else {
-		strings.write_string(&b, "ready")
 	}
-	fmt.sbprintf(&b, "  %s  context %d%%", d.model, d.status.used * 100 / max(d.status.limit, 1))
+	if d.searching {
+		hint = "Enter takes it, Esc goes back"
+	}
+	mode := ""
 	if d.status.plan {
-		strings.write_string(&b, "  PLAN MODE")
+		mode = "PLAN MODE"
 	} else if d.status.full {
-		strings.write_string(&b, "  FULL ACCESS")
+		mode = "FULL ACCESS"
 	} else if d.status.edits {
-		strings.write_string(&b, "  ACCEPTS EDITS")
+		mode = "ACCEPTS EDITS"
 	}
+	template := d.appearance.status
+	// Those two are not a matter of taste.
+	if !strings.contains(template, "{state}") {
+		template = fmt.tprintf("{{state}}  %s", template)
+	}
+	if !strings.contains(template, "{mode}") {
+		template = fmt.tprintf("%s  {{mode}}", template)
+	}
+	root := d.session.agent.gate.root
+	left := fill_status(template, {
+		{"state", state},
+		{"mode", mode},
+		{"model", d.model},
+		{"context", fmt.tprint(d.status.used * 100 / max(d.status.limit, 1))},
+		{"tokens", fmt.tprint(d.status.used)},
+		{"branch", d.branch},
+		{"folder", root[strings.last_index_byte(root, '/') + 1:]},
+	})
 	d.view.queued = len(d.queue)
-	tui.set_status(&d.view, strings.to_string(b), d.note if d.note != "" else hint)
+	tui.set_status(&d.view, left, d.note if d.note != "" else hint)
 }

@@ -11,7 +11,7 @@ Rule: "as good as OpenCode" is a measured claim. Same model, same tasks, both ha
 3. Benchmark: a fixed set of real coding tasks with test-based scoring, run against OpenCode. Re-run after every milestone.
 4. MCP client.
 5. Subagents, skills, plan mode, session resume, hooks.
-6. Full TUI: done, except coloring of source code.
+6. Full TUI: done.
 
 ## What is left until the CLI is finished
 
@@ -33,7 +33,8 @@ OpenClaw and Hermes Agent. In this order:
 9. Pictures in prompts, from the clipboard, `read_file` and MCP tools. Done.
 10. Code intelligence: errors from language servers after an edit. Done.
 11. Interface: themes, key bindings, own status line, external editor, history
-    search, diff view, colored source code, notifications.
+    search, diff view, colored source code, notifications, a menu for commands and
+    files, copying with the mouse. Done.
 12. MCP over HTTP, MCP prompts, bundles of skills, commands, agents and hooks.
 13. A local server and the Agent Client Protocol: editors, and later the desktop
     and mobile apps, connect to it.
