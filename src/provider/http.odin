@@ -2,6 +2,7 @@ package provider
 
 import "base:runtime"
 import "core:c"
+import "core:fmt"
 import "core:strings"
 import "core:time"
 import "vendor:curl"
@@ -9,8 +10,11 @@ import "vendor:curl"
 import "../interrupt"
 
 CONNECT_TIMEOUT_SECONDS :: 10
-// llama-swap may load a model before the first byte, so be patient.
-STALL_TIMEOUT_SECONDS :: 600
+// So long a request may go without news from the model. Be patient: llama-swap may
+// load a model first, and some servers send a long tool call only when it is whole.
+MAX_SILENCE :: 600 * time.Second
+// After so long the user hears that OpenVoid is waiting.
+SILENCE_NOTICE :: 60 * time.Second
 MAX_ERROR_BODY :: 4096
 
 // How a request ended. Strings are in the temp allocator.
@@ -21,6 +25,23 @@ Http_Reply :: struct {
 	body:         string,        // start of the body when the status is not 200
 	retry_after:  time.Duration, // 0 if the server did not say
 	should_retry: Maybe(bool),   // the x-should-retry header
+	silent:       bool,          // stopped after `Watch.limit`
+}
+
+// Notices a model that says nothing. Bytes are not enough to tell: servers send
+// comments or empty events to keep a connection open, for ever if need be.
+@(private)
+Watch :: struct {
+	limit: time.Duration,
+	sink:  Sink,
+	news:  time.Tick, // when the model last said something
+	told:  bool,      // the user knows about this silence
+	over:  bool,
+}
+
+@(private)
+watch_news :: proc(w: ^Watch) {
+	w.news, w.told = time.tick_now(), false
 }
 
 @(private)
@@ -31,12 +52,14 @@ Transfer :: struct {
 	user:       rawptr,
 	handler:    SSE_Handler,
 	error_body: [dynamic]byte,
+	watch:      ^Watch,
 }
 
 // Sends JSON and passes the events of a 200 response to `handler`. Redirects
-// are not followed, so headers with a key only go to the host in `url`.
+// are not followed, so headers with a key only go to the host in `url`. The handler
+// calls `watch_news` when an event has something from the model.
 @(private)
-post :: proc(url: string, headers: []string, body: []byte, user: rawptr, handler: SSE_Handler) -> (reply: Http_Reply) {
+post :: proc(url: string, headers: []string, body: []byte, watch: ^Watch, user: rawptr, handler: SSE_Handler) -> (reply: Http_Reply) {
 	handle := curl.easy_init()
 	if handle == nil {
 		reply.problem = "cannot initialise libcurl"
@@ -58,7 +81,9 @@ post :: proc(url: string, headers: []string, body: []byte, user: rawptr, handler
 		user       = user,
 		handler    = handler,
 		error_body = make([dynamic]byte, context.allocator),
+		watch      = watch,
 	}
+	watch_news(watch)
 	defer delete(transfer.error_body)
 	sse_init(&transfer.parser)
 	defer sse_destroy(&transfer.parser)
@@ -71,13 +96,12 @@ post :: proc(url: string, headers: []string, body: []byte, user: rawptr, handler
 	curl.easy_setopt(handle, .POSTFIELDS, raw_data(body))
 	curl.easy_setopt(handle, .POSTFIELDSIZE, c.long(len(body)))
 	curl.easy_setopt(handle, .CONNECTTIMEOUT, c.long(CONNECT_TIMEOUT_SECONDS))
-	curl.easy_setopt(handle, .LOW_SPEED_LIMIT, c.long(1))
-	curl.easy_setopt(handle, .LOW_SPEED_TIME, c.long(STALL_TIMEOUT_SECONDS))
 	curl.easy_setopt(handle, .ERRORBUFFER, &error_buffer[0])
 	curl.easy_setopt(handle, .WRITEFUNCTION, curl.write_callback(on_body))
 	curl.easy_setopt(handle, .WRITEDATA, &transfer)
 	curl.easy_setopt(handle, .NOPROGRESS, c.long(0))
 	curl.easy_setopt(handle, .XFERINFOFUNCTION, curl.xferinfo_callback(on_progress))
+	curl.easy_setopt(handle, .XFERINFODATA, &transfer)
 
 	if code := curl.easy_perform(handle); code != .E_OK {
 		detail := string(cstring(&error_buffer[0]))
@@ -85,6 +109,10 @@ post :: proc(url: string, headers: []string, body: []byte, user: rawptr, handler
 			detail = string(curl.easy_strerror(code))
 		}
 		reply.problem = strings.clone(detail, context.temp_allocator)
+		if watch.over {
+			reply.silent = true
+			reply.problem = fmt.tprintf("the model has sent nothing for %.0f seconds", time.duration_seconds(watch.limit))
+		}
 	}
 
 	reply.status = int(response_status(handle))
@@ -121,10 +149,28 @@ on_body :: proc "c" (buffer: [^]byte, size, count: c.size_t, user: rawptr) -> c.
 	return total
 }
 
-// A non-zero result aborts the transfer.
+// curl calls this about once per second, also when nothing arrives. A non-zero
+// result aborts the transfer.
 @(private)
-on_progress :: proc "c" (_: rawptr, _, _, _, _: curl.off_t) -> c.int {
-	return 1 if interrupt.requested() else 0
+on_progress :: proc "c" (user: rawptr, _, _, _, _: curl.off_t) -> c.int {
+	if interrupt.requested() {
+		return 1
+	}
+	transfer := (^Transfer)(user)
+	context = transfer.ctx
+	watch := transfer.watch
+	silence := time.tick_since(watch.news)
+	if silence > watch.limit {
+		watch.over = true
+		return 1
+	}
+	if silence > SILENCE_NOTICE && !watch.told {
+		watch.told = true
+		if watch.sink.warn != nil {
+			watch.sink.warn(watch.sink.data, fmt.tprintf("the model has sent nothing for %.0f seconds; still waiting", time.duration_seconds(silence)))
+		}
+	}
+	return 0
 }
 
 @(private)

@@ -16,12 +16,13 @@ Fake_Server :: struct {
 	url:      string,
 	replies:  []string, // whole HTTP responses; further requests get a 500
 	piece:    int,      // bytes per send; 0 sends everything at once
+	hold:     string,   // sent again and again after a reply that ends with it
 	requests: [dynamic]string,
 	thread:   ^thread.Thread,
 }
 
 // Must not be moved while it runs.
-server_start :: proc(t: ^testing.T, s: ^Fake_Server, replies: []string, piece := 0) {
+server_start :: proc(t: ^testing.T, s: ^Fake_Server, replies: []string, piece := 0, hold := "") {
 	socket, err := net.listen_tcp({net.IP4_Loopback, 0})
 	if err != nil {
 		testing.fail_now(t, "cannot listen on 127.0.0.1")
@@ -32,6 +33,7 @@ server_start :: proc(t: ^testing.T, s: ^Fake_Server, replies: []string, piece :=
 		url      = fmt.tprintf("http://127.0.0.1:%d", endpoint.port),
 		replies  = replies,
 		piece    = piece,
+		hold     = hold,
 		requests = make([dynamic]string, runtime.heap_allocator()),
 	}
 	s.thread = thread.create_and_start_with_poly_data(s, serve)
@@ -76,6 +78,15 @@ serve :: proc(s: ^Fake_Server) {
 			}
 			if s.piece > 0 {
 				time.sleep(100 * time.Microsecond)
+			}
+		}
+		if s.hold != "" && strings.has_suffix(reply, s.hold) {
+			// Until the client gives up, but never for long.
+			for _ in 0 ..< 200 {
+				if _, send_err := net.send_tcp(client, transmute([]byte)s.hold); send_err != nil {
+					break
+				}
+				time.sleep(50 * time.Millisecond)
 			}
 		}
 	}

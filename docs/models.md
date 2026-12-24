@@ -36,6 +36,12 @@ in `fallback`, then the next, and says so. **The conversation then goes to that
 server too.** It stays there until you use `/model`. Thoughts of the first model are
 not passed on.
 
+## A model that goes quiet
+
+Some servers keep a connection open although nothing comes from the model any more.
+After a minute without a word OpenVoid says that it is waiting. After ten minutes it
+stops the request and sends it once more, unless an answer had already begun.
+
 ## Thinking without end
 
 A model can get lost in thought for many minutes. After `max_thinking_tokens`, 24000

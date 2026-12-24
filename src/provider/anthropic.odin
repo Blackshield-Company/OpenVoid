@@ -20,11 +20,12 @@ Anthropic :: struct {
 	api_key:   string,
 	effort:    string, // "" leaves it to the model
 	backoff:   time.Duration,
+	silence:   time.Duration, // see `MAX_SILENCE`
 	allocator: runtime.Allocator,
 }
 
 // `base_url` comes without /v1. `backoff` is the wait before the first retry.
-anthropic_make :: proc(base_url, model, api_key: string, effort := "", backoff := FIRST_BACKOFF, allocator := context.allocator) -> Provider {
+anthropic_make :: proc(base_url, model, api_key: string, effort := "", backoff := FIRST_BACKOFF, silence := MAX_SILENCE, allocator := context.allocator) -> Provider {
 	p := new(Anthropic, allocator)
 	p^ = {
 		url       = strings.concatenate({base_url, "/v1/messages"}, allocator),
@@ -32,6 +33,7 @@ anthropic_make :: proc(base_url, model, api_key: string, effort := "", backoff :
 		api_key   = strings.clone(api_key, allocator),
 		effort    = strings.clone(effort, allocator),
 		backoff   = backoff,
+		silence   = silence,
 		allocator = allocator,
 	}
 	return {data = p, complete = anthropic_complete, destroy = anthropic_destroy}
@@ -71,7 +73,8 @@ anthropic_attempt :: proc(p: ^Anthropic, body: []byte, sink: Sink, allocator: ru
 		"anthropic-version: " + ANTHROPIC_VERSION,
 		fmt.tprintf("x-api-key: %s", p.api_key),
 	}
-	reply := post(p.url, headers, body, &assembler, proc(user: rawptr, data: string) -> bool {
+	assembler.watch = {limit = p.silence, sink = sink}
+	reply := post(p.url, headers, body, &assembler.watch, &assembler, proc(user: rawptr, data: string) -> bool {
 		return anthropic_apply((^Anthropic_Assembler)(user), data)
 	})
 
@@ -79,7 +82,7 @@ anthropic_attempt :: proc(p: ^Anthropic, body: []byte, sink: Sink, allocator: ru
 		return {}, http_failure(reply)
 	}
 	if reply.problem != "" && strings.builder_len(assembler.problem) == 0 {
-		return {}, {message = fmt.tprintf("request failed: %s", reply.problem)}
+		return {}, {message = fmt.tprintf("request failed: %s", reply.problem), silent = reply.silent, retry = reply.silent && !assembler.emitted}
 	}
 	problem: string
 	message, problem = anthropic_finish(&assembler, allocator)

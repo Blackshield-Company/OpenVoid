@@ -11,6 +11,8 @@ import "../interrupt"
 import "../textutil"
 
 MAX_RETRIES :: 4
+// Each silent request has already cost the user `MAX_SILENCE`.
+MAX_SILENT_RETRIES :: 1
 // A longer retry-after is reported instead of waited for.
 MAX_RETRY_AFTER :: 120 * time.Second
 FIRST_BACKOFF   :: 500 * time.Millisecond
@@ -33,14 +35,15 @@ with_retries :: proc(data: rawptr, body: []byte, sink: Sink, api_key: string, ba
 		}
 
 		// Servers may echo the key back in an error.
+		most := MAX_SILENT_RETRIES if failure.silent else MAX_RETRIES
 		text := textutil.redact(failure.message, {api_key}, context.temp_allocator)
 		switch {
 		case !failure.retry:
 			return {}, {.Failed, strings.clone(text, allocator)}
 		case failure.retry_after > MAX_RETRY_AFTER:
 			return {}, {.Failed, fmt.aprintf("%s (the server asks to wait %d seconds)", text, int(time.duration_seconds(failure.retry_after)), allocator = allocator)}
-		case retries == MAX_RETRIES:
-			return {}, {.Failed, fmt.aprintf("%s (gave up after %d retries)", text, MAX_RETRIES, allocator = allocator)}
+		case retries >= most:
+			return {}, {.Failed, fmt.aprintf("%s (gave up after %d retries)", text, retries, allocator = allocator)}
 		}
 
 		wait := failure.retry_after
@@ -50,7 +53,7 @@ with_retries :: proc(data: rawptr, body: []byte, sink: Sink, api_key: string, ba
 			wait -= time.Duration(f64(wait) * 0.25 * rand.float64())
 		}
 		if sink.warn != nil {
-			sink.warn(sink.data, fmt.tprintf("%s; retry %d of %d in %.1f s", text, retries + 1, MAX_RETRIES, time.duration_seconds(wait)))
+			sink.warn(sink.data, fmt.tprintf("%s; retry %d of %d in %.1f s", text, retries + 1, most, time.duration_seconds(wait)))
 		}
 		if !pause(wait) {
 			return {}, {.Interrupted, strings.clone("interrupted", allocator)}
@@ -78,6 +81,7 @@ Failure :: struct {
 	message:     string,
 	retry:       bool,
 	retry_after: time.Duration,
+	silent:      bool, // the model said nothing for too long
 }
 
 @(private)

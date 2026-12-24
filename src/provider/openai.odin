@@ -16,11 +16,12 @@ OpenAI :: struct {
 	api_key:   string,
 	effort:    string, // "" leaves it to the server
 	backoff:   time.Duration,
+	silence:   time.Duration, // see `MAX_SILENCE`
 	max_thinking: int, // of the request that is running
 	allocator: runtime.Allocator,
 }
 
-openai_make :: proc(base_url, model, api_key: string, effort := "", backoff := FIRST_BACKOFF, allocator := context.allocator) -> Provider {
+openai_make :: proc(base_url, model, api_key: string, effort := "", backoff := FIRST_BACKOFF, silence := MAX_SILENCE, allocator := context.allocator) -> Provider {
 	o := new(OpenAI, allocator)
 	o^ = {
 		url       = strings.concatenate({base_url, "/chat/completions"}, allocator),
@@ -28,6 +29,7 @@ openai_make :: proc(base_url, model, api_key: string, effort := "", backoff := F
 		api_key   = strings.clone(api_key, allocator),
 		effort    = strings.clone(effort, allocator),
 		backoff   = backoff,
+		silence   = silence,
 		allocator = allocator,
 	}
 	return {data = o, complete = openai_complete, destroy = openai_destroy}
@@ -65,7 +67,8 @@ openai_attempt :: proc(data: rawptr, body: []byte, sink: Sink, allocator: runtim
 	assembler_init(&assembler, sink)
 	defer assembler_destroy(&assembler)
 	assembler.max_thinking = o.max_thinking
-	reply := post(o.url, headers, body, &assembler, proc(user: rawptr, data: string) -> bool {
+	assembler.watch = {limit = o.silence, sink = sink}
+	reply := post(o.url, headers, body, &assembler.watch, &assembler, proc(user: rawptr, data: string) -> bool {
 		return assembler_apply((^Assembler)(user), data)
 	})
 
@@ -74,7 +77,8 @@ openai_attempt :: proc(data: rawptr, body: []byte, sink: Sink, allocator: runtim
 	}
 	// An assembler problem also aborts the transfer; its message says more.
 	if reply.problem != "" && strings.builder_len(assembler.problem) == 0 && !assembler.cut_off {
-		return {}, {message = fmt.tprintf("request failed: %s", reply.problem)}
+		// A retry would repeat text that the user has already seen.
+		return {}, {message = fmt.tprintf("request failed: %s", reply.problem), silent = reply.silent, retry = reply.silent && strings.builder_len(assembler.content) == 0}
 	}
 	err: Error
 	message, err = assembler_finish(&assembler, allocator)

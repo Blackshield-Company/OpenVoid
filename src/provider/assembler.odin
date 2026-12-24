@@ -20,6 +20,7 @@ Assembler :: struct {
 	problem:       strings.Builder, // set when the stream reported or caused an error
 	max_thinking:  int,             // see `Request`
 	cut_off:       bool,
+	watch:         Watch,
 	sink:          Sink,
 	allocator:     runtime.Allocator,
 }
@@ -96,10 +97,12 @@ assembler_apply :: proc(a: ^Assembler, data: string) -> bool {
 	choice, _ := choices[0].(json.Object)
 	if _, has_reason := textutil.string_field(choice, "finish_reason"); has_reason {
 		a.finished = true
+		watch_news(&a.watch)
 	}
 	delta, _ := choice["delta"].(json.Object)
 
 	if text, has_text := textutil.string_field(delta, "reasoning_content"); has_text && text != "" {
+		watch_news(&a.watch)
 		strings.write_string(&a.reasoning, text)
 		emit(a, .Reasoning, text)
 		if a.max_thinking > 0 && strings.builder_len(a.reasoning) > a.max_thinking && strings.builder_len(a.content) == 0 && len(a.calls) == 0 {
@@ -108,11 +111,15 @@ assembler_apply :: proc(a: ^Assembler, data: string) -> bool {
 		}
 	}
 	if text, has_text := textutil.string_field(delta, "content"); has_text && text != "" {
+		watch_news(&a.watch)
 		strings.write_string(&a.content, text)
 		emit(a, .Answer, text)
 	}
 
 	fragments, _ := delta["tool_calls"].(json.Array)
+	if len(fragments) > 0 {
+		watch_news(&a.watch)
+	}
 	for value in fragments {
 		fragment, _ := value.(json.Object)
 		call := call_for_fragment(a, fragment)

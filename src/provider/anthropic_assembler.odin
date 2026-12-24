@@ -17,6 +17,7 @@ Anthropic_Assembler :: struct {
 	problem:     strings.Builder, // set when the stream reported or caused an error
 	busy:        bool,            // the problem is overload or a rate limit
 	emitted:     bool,            // the sink got text
+	watch:       Watch,
 	sink:        Sink,
 	allocator:   runtime.Allocator,
 }
@@ -75,6 +76,9 @@ anthropic_apply :: proc(a: ^Anthropic_Assembler, data: string) -> bool {
 
 	// The API may add event types, so unknown ones are skipped.
 	type, _ := textutil.string_field(event, "type")
+	if type != "ping" {
+		watch_news(&a.watch)
+	}
 	switch type {
 	case "message_start":
 		message, _ := event["message"].(json.Object)
