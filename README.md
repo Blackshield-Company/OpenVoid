@@ -25,7 +25,7 @@ It is young: it works and has more than 200 automatic tests, but some parts have
 ## Quick start
 
 **1. Get it.** Download the program for 64-bit x86 Linux from the
-[latest release](https://github.com/synthalorian/OpenVoid/releases/latest), then:
+[latest release](https://github.com/Blackshield-Company/OpenVoid/releases/latest), then:
 
 ```sh
 tar xzf openvoid-*-linux-x86_64.tar.gz
@@ -43,7 +43,7 @@ libcurl 7.85 or newer and zlib with their development files, and `setsid` from
 util-linux.
 
 ```sh
-git clone https://github.com/synthalorian/OpenVoid
+git clone https://github.com/Blackshield-Company/OpenVoid
 cd OpenVoid
 ./build.sh build
 install -Dm755 build/openvoid ~/.local/bin/openvoid

@@ -6,7 +6,7 @@ page says what protects you, and what does not.
 ## Reporting a problem
 
 Please report a way around these protections in private: "Report a vulnerability" on the
-[Security page](https://github.com/synthalorian/OpenVoid/security) of the repository.
+[Security page](https://github.com/Blackshield-Company/OpenVoid/security) of the repository.
 Leave real keys and private files out of the report.
 
 ## What can go wrong
