@@ -1,7 +1,6 @@
 package agent
 
 import "base:runtime"
-import "core:fmt"
 import "core:mem/virtual"
 import "core:strings"
 
@@ -17,6 +16,12 @@ COMPACT_PROMPT :: "The conversation is about to be shortened: everything above w
 	"Write a summary that lets you go on without it. Do not call tools. Include: what the user wants, with all requirements and " +
 	"decisions; what is done, with file paths and names; what you learned about the code that is needed later; what failed and why; " +
 	"the exact state now; and the next steps. Be complete but brief, and do not invent anything."
+
+// Around the parts of the message that takes the place of a conversation.
+@(private)
+SUMMARY :: "Summary of the conversation so far:\n\n"
+@(private)
+REQUEST :: "\n\nThe latest message from the user, word for word:\n\n"
 
 // Size of the current model's context.
 context_limit :: proc(a: ^Agent) -> int {
@@ -92,10 +97,13 @@ compact :: proc(a: ^Agent) -> (err: provider.Error) {
 			break
 		}
 	}
-	text := fmt.tprintf(
-		"Summary of the conversation so far:\n\n%s\n\nThe latest message from the user, word for word:\n\n%s",
-		reply.content, request,
-	)
+	// A summary has the request in it; the older summary itself is not wanted again.
+	if strings.has_prefix(request, SUMMARY) {
+		if at := strings.last_index(request, REQUEST); at >= 0 {
+			request = request[at + len(REQUEST):]
+		}
+	}
+	text := strings.concatenate({SUMMARY, reply.content, REQUEST, request}, context.temp_allocator)
 	if start_over(a, {{role = .User, content = text}}) != nil {
 		return {.Failed, "out of memory"}
 	}

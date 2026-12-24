@@ -168,7 +168,7 @@ anthropic_encode :: proc(model: string, request: Request, allocator := context.a
 	open_role := ""
 	for message in request.messages {
 		// An empty reply has no blocks, which the API does not accept.
-		if message.role == .System || message.role == .Assistant && message.native == "" && message.content == "" && len(message.tool_calls) == 0 {
+		if message.role == .System || message.role == .Assistant && message.native == "" && strings.trim_space(message.content) == "" && len(message.tool_calls) == 0 {
 			continue
 		}
 		role := "assistant" if message.role == .Assistant else "user"
@@ -194,7 +194,7 @@ anthropic_encode :: proc(model: string, request: Request, allocator := context.a
 			write_text_block(&b, message.content)
 		case .Tool:
 			strings.write_string(&b, `{"type":"tool_result","tool_use_id":`)
-			write_json_string(&b, message.tool_call_id)
+			write_call_id(&b, message.tool_call_id)
 			if len(message.images) > 0 {
 				strings.write_string(&b, `,"content":[`)
 				write_images(&b, message.images)
@@ -216,21 +216,37 @@ anthropic_encode :: proc(model: string, request: Request, allocator := context.a
 // one from a transcript. The arguments are known to be JSON objects.
 @(private)
 write_plain_reply :: proc(b: ^strings.Builder, message: Message) {
-	if message.content != "" {
+	// The API refuses text that is only white space.
+	has_text := strings.trim_space(message.content) != ""
+	if has_text {
 		write_text_block(b, message.content)
 	}
 	for call, i in message.tool_calls {
-		if i > 0 || message.content != "" {
+		if i > 0 || has_text {
 			strings.write_byte(b, ',')
 		}
 		strings.write_string(b, `{"type":"tool_use","id":`)
-		write_json_string(b, call.id)
+		write_call_id(b, call.id)
 		strings.write_string(b, `,"name":`)
 		write_json_string(b, call.name)
 		strings.write_string(b, `,"input":`)
 		strings.write_string(b, call.arguments)
 		strings.write_byte(b, '}')
 	}
+}
+
+// Other servers give ids such as "functions.read_file:0"; the API takes only
+// letters, digits, "_" and "-".
+@(private)
+write_call_id :: proc(b: ^strings.Builder, id: string) {
+	strings.write_byte(b, '"')
+	for c in transmute([]byte)id {
+		switch c {
+		case 'a' ..= 'z', 'A' ..= 'Z', '0' ..= '9', '_', '-': strings.write_byte(b, c)
+		case: strings.write_byte(b, '_')
+		}
+	}
+	strings.write_byte(b, '"')
 }
 
 // Each followed by a comma: text comes after them.

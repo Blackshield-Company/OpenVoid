@@ -115,11 +115,29 @@ assembler_accepts_tool_calls_without_index :: proc(t: ^testing.T) {
 	}
 }
 
+// Some servers number every call 0. One that only changes the id goes on with the call.
+@(test)
+assembler_accepts_the_same_index_for_all_calls :: proc(t: ^testing.T) {
+	message, err := assemble({
+		`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"one","arguments":"{"}}]}}]}`,
+		`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a2","function":{"arguments":"}"}}]}}]}`,
+		`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"b","function":{"name":"two","arguments":"{"}}]}}]}`,
+		`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"}"}}]},"finish_reason":"tool_calls"}]}`,
+	})
+	testing.expect_value(t, err.kind, provider.Error_Kind.None)
+	if testing.expect_value(t, len(message.tool_calls), 2) {
+		testing.expect_value(t, message.tool_calls[0], provider.Tool_Call{"a", "one", "{}"})
+		testing.expect_value(t, message.tool_calls[1], provider.Tool_Call{"b", "two", "{}"})
+	}
+}
+
 @(test)
 assembler_reports_broken_streams :: proc(t: ^testing.T) {
 	cases := [][]string {
 		{},
 		{`{"choices":[{"delta":{"content":"cut o"}}]}`},
+		{`{"choices":[{"delta":{"content":"cut o"},"finish_reason":"length"}]}`, `[DONE]`},
+		{`{"choices":[{"delta":{"content":"cut o"},"finish_reason":"content_filter"}]}`, `[DONE]`},
 		{`not json`},
 		{`{"error":{"message":"model crashed"}}`, `[DONE]`},
 		{`{"choices":[{"delta":{"tool_calls":[{"index":9,"function":{"name":"x"}}]}}]}`, `[DONE]`},
@@ -129,7 +147,7 @@ assembler_reports_broken_streams :: proc(t: ^testing.T) {
 		_, err := assemble(events)
 		testing.expectf(t, err.kind == .Failed, "accepted %v", events)
 	}
-	_, err := assemble(cases[3])
+	_, err := assemble(cases[5])
 	testing.expect(t, strings.contains(err.message, "model crashed"))
 }
 

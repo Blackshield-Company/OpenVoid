@@ -99,9 +99,13 @@ decode :: proc(d: ^Decoder, data: []byte, quiet: bool) -> (key: Key, length: int
 			d.pasting = false
 			return {kind = .Paste, text = string(data[:at])}, at + len(END)
 		}
+		// In pieces, but still a paste: as keys, its lines would be sent and run.
 		if len(data) > MAX_PASTE {
-			d.pasting = false
-			return {kind = .Paste, text = string(data)}, len(data)
+			end := len(data) - (len(END) - 1)
+			for i := 0; i < 3 && data[end] & 0xc0 == 0x80; i += 1 {
+				end -= 1
+			}
+			return {kind = .Paste, text = string(data[:end])}, end
 		}
 		return
 	}

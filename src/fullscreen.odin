@@ -69,6 +69,8 @@ Status :: struct {
 // A key within this time after a question was still meant for the text before.
 ANSWER_PAUSE :: 400 * time.Millisecond
 FRAME_TIME   :: 30 * time.Millisecond
+// A key can arrive in pieces, above all over a network.
+REST_OF_KEY  :: 30 * time.Millisecond
 // Nobody has gone elsewhere before that.
 NOTIFY_AFTER :: 5 * time.Second
 
@@ -270,7 +272,7 @@ full_screen :: proc(session: ^Interactive, restored: []provider.Message) -> int 
 	worker := thread.create_and_start_with_data(&s, work)
 
 	code := 0
-	drawn: time.Tick
+	drawn, heard: time.Tick
 	dirty := true
 	rows, columns := tui.terminal_size()
 	for !d.quit {
@@ -290,8 +292,13 @@ full_screen :: proc(session: ^Interactive, restored: []provider.Message) -> int 
 			code = EXIT_FAILURE
 			break
 		}
+		if typed {
+			heard = time.tick_now()
+		}
+		// The wait also ends for a word of the model. That does not make it quiet.
+		quiet := time.tick_since(heard) > REST_OF_KEY
 		for {
-			key := tui.next_key(&decoder, !typed) or_break
+			key := tui.next_key(&decoder, quiet) or_break
 			if key.kind == .Suspend {
 				tui.suspend(&terminal)
 			} else if key.kind == .Redraw {
@@ -308,6 +315,7 @@ full_screen :: proc(session: ^Interactive, restored: []provider.Message) -> int 
 					break
 				}
 				if problem == "" {
+					tui.clear_menu(&d.view)
 					tui.editor_set(&d.view.editor, "")
 					tui.editor_paste(&d.view.editor, text)
 				} else {
@@ -496,6 +504,7 @@ submit :: proc(d: ^Desk, line: string) {
 @(private = "file")
 stop_reply :: proc(d: ^Desk) {
 	interrupt.request()
+	tui.clear_menu(&d.view)
 	reply(d, .No)
 	// Whoever stops the model wants to say something else first.
 	if len(d.queue) > 0 {
@@ -564,6 +573,7 @@ handle_key :: proc(d: ^Desk, key: tui.Key) {
 			}
 			tui.editor_remember(&view.editor, strings.trim_space(tui.editor_text(&view.editor)))
 			tui.editor_set(&view.editor, "")
+			tui.clear_menu(view)
 		}
 		return
 	}

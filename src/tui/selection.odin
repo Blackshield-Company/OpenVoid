@@ -103,7 +103,12 @@ selected_text :: proc(v: ^View) -> string {
 		} else if number > max(from.row, 0) {
 			strings.write_byte(&b, '\n')
 		}
-		strings.write_string(&b, strings.trim_right(plain_part(row, start, end), " "))
+		part := plain_part(row, start, end)
+		// A long line of code is broken anywhere, also after a space.
+		if number == to.row || number + 1 >= v.total || !strings.contains(row_at(v, number + 1), GOES_ON) {
+			part = strings.trim_right(part, " ")
+		}
+		strings.write_string(&b, part)
 	}
 	return strings.trim_right(strings.to_string(b), "\n")
 }

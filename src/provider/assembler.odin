@@ -17,6 +17,7 @@ Assembler :: struct {
 	usage:         Usage,
 	done:          bool,            // saw [DONE]
 	finished:      bool,            // saw a finish_reason
+	cut:           string,          // why the reply is not whole, for people
 	problem:       strings.Builder, // set when the stream reported or caused an error
 	max_thinking:  int,             // see `Request`
 	cut_off:       bool,
@@ -27,6 +28,7 @@ Assembler :: struct {
 
 @(private)
 Partial_Call :: struct {
+	index:     int, // the server's
 	id:        strings.Builder,
 	name:      strings.Builder,
 	arguments: strings.Builder,
@@ -95,8 +97,12 @@ assembler_apply :: proc(a: ^Assembler, data: string) -> bool {
 		return true
 	}
 	choice, _ := choices[0].(json.Object)
-	if _, has_reason := textutil.string_field(choice, "finish_reason"); has_reason {
+	if reason, has_reason := textutil.string_field(choice, "finish_reason"); has_reason {
 		a.finished = true
+		switch reason {
+		case "length":         a.cut = "the reply was cut off because it reached the server's limit of tokens"
+		case "content_filter": a.cut = "the server's content filter stopped the reply"
+		}
 		watch_news(&a.watch)
 	}
 	delta, _ := choice["delta"].(json.Object)
@@ -149,6 +155,9 @@ assembler_finish :: proc(a: ^Assembler, allocator := context.allocator) -> (mess
 	if !a.done && !a.finished && !a.cut_off {
 		return {}, {.Failed, strings.clone("the stream ended before the reply was complete", allocator)}
 	}
+	if a.cut != "" && !a.cut_off {
+		return {}, {.Failed, strings.clone(a.cut, allocator)}
+	}
 
 	message.role = .Assistant
 	message.usage = a.usage
@@ -173,31 +182,43 @@ assembler_finish :: proc(a: ^Assembler, allocator := context.allocator) -> (mess
 }
 
 // Fragments are matched by index. Some servers leave it out; then a fragment
-// with an id starts a new call and one without continues the last.
+// with an id starts a new call and one without continues the last. Others send
+// 0 for every call; then another id with a name starts a new one.
 @(private)
 call_for_fragment :: proc(a: ^Assembler, fragment: json.Object) -> ^Partial_Call {
-	index: int
+	id, _ := textutil.string_field(fragment, "id")
+	index := len(a.calls)
 	if number, has_index := fragment["index"].(json.Float); has_index {
 		if number < 0 || number >= MAX_TOOL_CALLS {
 			return nil
 		}
 		index = int(number)
-	} else {
-		id, _ := textutil.string_field(fragment, "id")
-		index = len(a.calls) if id != "" else max(len(a.calls) - 1, 0)
+		function, _ := fragment["function"].(json.Object)
+		name, _ := textutil.string_field(function, "name")
+		#reverse for &call in a.calls {
+			if call.index != index {
+				continue
+			}
+			own := strings.to_string(call.id)
+			if id == "" || own == "" || id == own || name == "" {
+				return &call
+			}
+			break
+		}
+	} else if id == "" && len(a.calls) > 0 {
+		return &a.calls[len(a.calls) - 1]
 	}
 
-	if index > len(a.calls) || index >= MAX_TOOL_CALLS {
+	if index > len(a.calls) || len(a.calls) >= MAX_TOOL_CALLS {
 		return nil
 	}
-	if index == len(a.calls) {
-		append(&a.calls, Partial_Call {
-			id        = strings.builder_make(a.allocator),
-			name      = strings.builder_make(a.allocator),
-			arguments = strings.builder_make(a.allocator),
-		})
-	}
-	return &a.calls[index]
+	append(&a.calls, Partial_Call {
+		index     = index,
+		id        = strings.builder_make(a.allocator),
+		name      = strings.builder_make(a.allocator),
+		arguments = strings.builder_make(a.allocator),
+	})
+	return &a.calls[len(a.calls) - 1]
 }
 
 @(private)

@@ -38,6 +38,12 @@ agent_shortens_a_long_conversation :: proc(t: ^testing.T) {
 		testing.expect(t, strings.contains(script.seen[0].content, "You are OpenVoid"))
 	}
 
+	// The next summary has the task again, but not the older summary.
+	script.replies = {{role = .Assistant, content = "NEWER"}}
+	testing.expect_value(t, agent.compact(&a).kind, provider.Error_Kind.None)
+	again := a.history[1].content
+	testing.expect(t, strings.contains(again, "NEWER") && strings.has_suffix(again, "\n\nthe task") && !strings.contains(again, "SUMMARY"), again)
+
 	// Without a usable summary nothing is lost.
 	script.replies = {{role = .Assistant, content = " "}}
 	before := len(a.history)
@@ -138,6 +144,12 @@ session_rebuilds_a_valid_conversation :: proc(t: ^testing.T) {
 	testing.expect(t, ok)
 	testing.expect(t, strings.contains(string(body), `{"role":"assistant","content":[{"type":"tool_use","id":"a","name":"x","input":{"k":1}},{"type":"tool_use","id":"b","name":"y","input":{}}]}`), string(body))
 	testing.expect(t, strings.contains(string(body), `{"type":"text","text":"end"},{"type":"tool_use","id":"c"`), string(body))
+	// Ids of other servers, and text that is only white space.
+	body, ok = provider.anthropic_encode("m", {messages = {
+		{role = .User, content = "go"}, {role = .Assistant, content = "\n\n", tool_calls = {{"functions.x:0", "x", "{}"}}}, {role = .Tool, content = "r", tool_call_id = "functions.x:0"},
+		{role = .Assistant, content = "\n"}, {role = .User, content = "on"},
+	}}, context.temp_allocator)
+	testing.expect(t, strings.contains(string(body), `{"role":"assistant","content":[{"type":"tool_use","id":"functions_x_0","name":"x","input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"functions_x_0","content":"r"},{"type":"text","text":"on"`), string(body))
 }
 
 @(test)
@@ -305,6 +317,67 @@ full_screen_goes_back :: proc(t: ^testing.T) {
 	testing.expect(t, code == 0, screen)
 	if testing.expect_value(t, len(requests), 3) {
 		testing.expect(t, strings.contains(requests[2], "ONE") && strings.contains(requests[2], "TWOx") && strings.count(requests[2], "TWO") == 1, requests[2])
+	}
+}
+
+// Files the user kept in one rewind stay as they are in the next.
+@(test)
+rewind_leaves_kept_files_alone :: proc(t: ^testing.T) {
+	home, project := make_project(t)
+	write_call :: proc(path: string) -> string {
+		CALL :: `{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"write_file","arguments":"{\"path\":\"%s\",\"content\":\"new\"}"}}]},"finish_reason":"tool_calls"}]}`
+		text, _ := strings.replace(CALL, "%s", path, 1, context.temp_allocator)
+		return text
+	}
+	reply := event_stream(OK_REPLY, "[DONE]")
+	server: Fake_Server
+	server_start(t, &server, {
+		reply, event_stream(write_call("kept"), "[DONE]"), reply,
+		event_stream(write_call("gone"), "[DONE]"), reply,
+	})
+	code, screen := converse(t, home, project, {}, {"--trust", "--yes", "--base-url", fmt.tprintf("%s/v1", server.url)}, {
+		{"\n> ", "ONE\n"}, {"fine", "TWO\n"}, {"fine", "/rewind 2\n"}, {"number or text> ", "2\n"}, {"Back to before", "THREE\n"},
+		{"fine", "/rewind 2\n"}, {"number or text> ", "1\n"}, {"Back to before", "/exit\n"},
+	})
+	server_stop(&server)
+	testing.expect(t, code == 0, screen)
+	testing.expect(t, os.exists(join(project, "kept")) && !os.exists(join(project, "gone")), screen)
+}
+
+// Ctrl-C empties the editor, so the open menu has nothing to act on.
+@(test)
+full_screen_closes_the_menu_with_the_text :: proc(t: ^testing.T) {
+	home, project := make_project(t)
+	put(t, join(project, "notes.txt"), "x")
+	testing.expect_value(t, trust.remember(home, project), "")
+	reply := event_stream(OK_REPLY, "[DONE]")
+	server: Fake_Server
+	server_start(t, &server, {reply})
+	code, screen := converse(t, home, project, {}, {"--base-url", fmt.tprintf("%s/v1", server.url)}, {
+		{"ready", "please look at @not"}, {"notes.txt", "\x03\t"}, {"", "/ini"}, {"/init", "\x03\r"}, {"", "ONE\r"}, {"fine", ""}, {"", "\x04"},
+	}, 100, full = true)
+	requests := server_stop(&server)
+	testing.expect(t, code == 0, screen)
+	if testing.expect_value(t, len(requests), 1) {
+		testing.expect(t, strings.contains(requests[0], `"ONE"`), requests[0])
+	}
+}
+
+// The one used last comes first, and a first prompt with much text is found too.
+@(test)
+sessions_are_listed_by_their_last_use :: proc(t: ^testing.T) {
+	home := make_dir(t)
+	folder := join(home, ".local/share/openvoid/sessions")
+	testing.expect_value(t, os.mkdir_all(folder), nil)
+	START :: `{"type":"start","workspace":"/w"}` + "\n" + `{"type":"message","role":"user","content":"`
+	put(t, join(folder, "20260102T000000Z-1.jsonl"), strings.concatenate({START, "newer\"}\n"}, context.temp_allocator))
+	put(t, join(folder, "20260101T000000Z-1.jsonl"), strings.concatenate({START, strings.repeat("long ", 80000, context.temp_allocator), "\"}\n"}, context.temp_allocator))
+	past := time.time_add(time.now(), -time.Hour)
+	testing.expect_value(t, os.change_times(join(folder, "20260102T000000Z-1.jsonl"), past, past), nil)
+	all := session.list(home, "/w", 10, context.temp_allocator)
+	if testing.expect_value(t, len(all), 2) {
+		testing.expect(t, strings.has_prefix(all[0].title, "long long") && len(all[0].title) == 300, all[0].title)
+		testing.expect_value(t, all[1].title, "newer")
 	}
 }
 

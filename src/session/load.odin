@@ -1,5 +1,6 @@
 package session
 
+import "base:runtime"
 import "core:encoding/json"
 import "core:fmt"
 import "core:os"
@@ -27,14 +28,17 @@ directory :: proc(home: string) -> string {
 }
 
 // The transcripts of a workspace, or with "" of all, that contain a prompt,
-// newest first.
+// the one used last first.
 list :: proc(home, workspace: string, limit: int, allocator := context.allocator) -> []Summary {
 	result := make([dynamic]Summary, allocator)
 	entries, err := os.read_all_directory_by_path(directory(home), context.temp_allocator)
 	if err != nil {
 		return result[:]
 	}
-	slice.sort_by(entries, proc(a, b: os.File_Info) -> bool { return a.name > b.name })
+	slice.sort_by(entries, proc(a, b: os.File_Info) -> bool {
+		x, y := time.to_unix_nanoseconds(a.modification_time), time.to_unix_nanoseconds(b.modification_time)
+		return x > y || x == y && a.name > b.name
+	})
 	for entry in entries {
 		if len(result) >= limit {
 			break
@@ -53,20 +57,34 @@ list :: proc(home, workspace: string, limit: int, allocator := context.allocator
 	return result[:]
 }
 
-// Reads the start of a transcript only; some are long.
+// Reads the start of a transcript only; some are long. If the first prompt is
+// long too, with files in it, it reads more.
 @(private)
 summarize :: proc(path: string, allocator := context.allocator) -> (summary: Summary, ok: bool) {
+	for size := 256 * 1024; size <= MAX_SESSION_BYTES; size *= 8 {
+		more: bool
+		if summary, ok, more = summarize_start(path, size, allocator); !more {
+			break
+		}
+	}
+	return
+}
+
+@(private)
+summarize_start :: proc(path: string, size: int, allocator: runtime.Allocator) -> (summary: Summary, ok, more: bool) {
 	file, err := os.open(path)
 	if err != nil {
 		return
 	}
 	defer os.close(file)
-	buffer := make([]byte, 256 * 1024, context.temp_allocator)
+	buffer := make([]byte, size)
+	defer delete(buffer)
 	count, _ := os.read_full(file, buffer)
 	text := string(buffer[:count])
 	for line in strings.split_lines_iterator(&text) {
 		record, valid := textutil.parse_object(line, context.temp_allocator)
 		if !valid {
+			more = count == size && text == ""
 			break
 		}
 		type, _ := textutil.string_field(record, "type")
@@ -79,11 +97,11 @@ summarize :: proc(path: string, allocator := context.allocator) -> (summary: Sum
 			if !typed {
 				content, _ = textutil.string_field(record, "content")
 			}
-			summary.title = strings.clone(content, allocator)
-			return summary, true
+			summary.title = strings.clone(strings.cut(content, 0, 300), allocator)
+			return summary, true, false
 		}
 	}
-	return summary, summary.workspace != ""
+	return summary, summary.workspace != "", more
 }
 
 // Reads the conversation of a transcript, without the system prompt. `problem`

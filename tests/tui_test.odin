@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:testing"
+import "core:unicode/utf8"
 
 import "../src/textutil"
 import "../src/trust"
@@ -419,4 +420,55 @@ tui_gives_text_to_programs :: proc(t: ^testing.T) {
 	testing.expect(t, string(written) == long)
 	testing.expect(t, !tui.pipe_to({"false"}, "x"))
 	testing.expect(t, !tui.pipe_to({"no-such-program"}, "x"))
+}
+
+// The rest of a huge paste must not become keys: its lines would be sent and run.
+@(test)
+tui_keeps_a_huge_paste_together :: proc(t: ^testing.T) {
+	d: tui.Decoder
+	defer tui.decoder_destroy(&d)
+	text := strings.concatenate({strings.repeat("zwölf\r", tui.MAX_PASTE / 5, context.temp_allocator), "!touch x\r"}, context.temp_allocator)
+	stream := strings.concatenate({"\x1b[200~", text, "\x1b[201~a"}, context.temp_allocator)
+	pasted := strings.builder_make(context.temp_allocator)
+	others := 0
+	for start := 0; start < len(stream); start += 65521 {
+		tui.feed(&d, transmute([]byte)stream[start:min(start + 65521, len(stream))])
+		for {
+			key := tui.next_key(&d, false) or_break
+			if key.kind == .Paste {
+				testing.expect(t, utf8.valid_string(key.text))
+				strings.write_string(&pasted, key.text)
+			} else {
+				others += 1
+				testing.expect_value(t, key.text, "a")
+			}
+		}
+	}
+	testing.expect(t, strings.to_string(pasted) == text)
+	testing.expect_value(t, others, 1)
+}
+
+// Code breaks at any place. A space there belongs to it.
+@(test)
+tui_copies_broken_code_unchanged :: proc(t: ^testing.T) {
+	v: tui.View
+	defer tui.view_destroy(&v)
+	v.color = true
+	CODE :: "echo hell world and more words"
+	tui.add_text(&v, .Answer, "```\n" + CODE + "\n```")
+	for columns in 10 ..= 40 {
+		tui.clear_selection(&v)
+		shown := tui.render(&v, 20, columns).rows
+		for row, i in shown {
+			plain := bare(row)
+			if at := strings.index(plain, "echo"); at >= 0 {
+				for _ in 0 ..< 3 {
+					tui.mouse_down(&v, i, tui.text_width(plain[:at]))
+					tui.mouse_up(&v)
+				}
+				testing.expect_value(t, strings.trim_space(tui.selected_text(&v)), CODE)
+				break
+			}
+		}
+	}
 }

@@ -169,6 +169,12 @@ rewind_command :: proc(s: ^Interactive, argument: string) -> string {
 	}
 	s.draft = strings.clone(agent.typed_part(a.history[at]), context.temp_allocator)
 	agent.rewind(a, at)
+	// What is taken back must not count for a later prompt in the same place.
+	for i := len(s.marks) - 1; i >= 0; i -= 1 {
+		if s.marks[i].generation == a.generation && s.marks[i].at >= at {
+			ordered_remove(&s.marks, i)
+		}
+	}
 	if !restore {
 		agent.tell(a, "(The user went back to this point of the conversation. Files may have changed since.)")
 	}
