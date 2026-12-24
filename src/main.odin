@@ -28,7 +28,7 @@ import "trust"
 import "undo"
 import "websearch"
 
-VERSION :: "0.1.0"
+VERSION :: "0.1.1"
 
 EXIT_FAILURE     :: 1
 EXIT_USAGE       :: 2
