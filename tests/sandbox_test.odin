@@ -76,8 +76,10 @@ sandbox_keeps_the_system_read_only :: proc(t: ^testing.T) {
 	testing.expect_value(t, os.symlink(join(box.outside, "file"), join(box.root, "link")), nil)
 	mark := fmt.tprintf("/tmp/openvoid-test-%d", os.get_pid())
 	result := in_box(&box, fmt.tprintf(
-		"echo x > link && echo ESCAPED; echo x > %s/new && echo ESCAPED; rm -f %s/file && echo ESCAPED; mount -o remount,rw / && echo ESCAPED; " +
-		"ls -A /tmp; ls -A /run | grep -vxE 'systemd|current-system|NetworkManager|resolvconf' && echo ESCAPED; echo x > %s; true",
+		"echo x > link && echo ESCAPED; echo x > %s/new && echo ESCAPED; rm -f %s/file && echo ESCAPED; " +
+		// Before mount, because some versions of it make /run/mount.
+		"ls -A /tmp; ls -A /run | grep -vxE 'systemd|current-system|NetworkManager|resolvconf' && echo ESCAPED; " +
+		"mount -o remount,rw / && echo ESCAPED; echo x > %s; true",
 		box.outside, box.outside, mark,
 	))
 	testing.expect(t, !strings.contains(result.output, "ESCAPED"), result.output)
