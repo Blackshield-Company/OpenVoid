@@ -436,6 +436,10 @@ run :: proc() -> int {
 	book: notes.Book
 	notes.init(&book, &gate, real_home, cfg.secrets, startup)
 	instructions = strings.concatenate({instructions, skills.summary(&library, startup), notes.summary(&book, startup)}, startup)
+	if worktree.root != "" && gate.isolation == .Sandboxed {
+		instructions = strings.concatenate({instructions, "\n\nThis folder is a git worktree. Commits, branches and stashes work. When git says that it cannot create " +
+			"packed-refs.lock, that is harmless: the command worked if its exit code is 0. Branches cannot be deleted from here."}, startup)
+	}
 	instructions = textutil.redact(instructions, cfg.secrets, startup)
 	for source in sources {
 		ui_notice(&ui, fmt.tprintf("instructions from %s", source))

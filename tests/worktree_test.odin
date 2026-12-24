@@ -43,6 +43,7 @@ worktrees_keep_work_apart :: proc(t: ^testing.T) {
 	if testing.expect_value(t, len(requests), 3) {
 		testing.expect(t, strings.contains(requests[1], "end") && !strings.contains(requests[1], `one\n`), requests[1])
 		testing.expect(t, strings.contains(requests[2], tree), "the model does not know where it is")
+		testing.expect(t, strings.contains(requests[2], "packed-refs.lock"))
 	}
 }
 
