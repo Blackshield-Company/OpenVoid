@@ -12,6 +12,7 @@ FILES := [?]File {
 	{"/app.js", "text/javascript; charset=utf-8", #load("app.js", string)},
 	{"/app.css", "text/css; charset=utf-8", #load("app.css", string)},
 	{"/manifest.json", "application/manifest+json", #load("manifest.json", string)},
+	{"/worker.js", "text/javascript; charset=utf-8", #load("worker.js", string)},
 	{"/icon.svg", "image/svg+xml", #load("icon.svg", string)},
 }
 

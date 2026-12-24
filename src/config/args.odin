@@ -23,6 +23,8 @@ Command :: enum {
 	Acp,
 	Serve,
 	App,
+	App_Install,
+	Phone,
 	Serve_Token,
 }
 
@@ -46,7 +48,7 @@ Args :: struct {
 	full_access, no_full_access: bool, // for this session, whatever config.json says
 	allow, deny:  []string, // rules, see `permissions.parse_rule`
 	no_network: bool,   // for commands
-	folder:     string, // of `trust remove`; the session of `export`; the channel of `gateway add`; a shell
+	folder:     string, // of `trust remove`; the session of `export`; the channel of `gateway add`; a shell; the address for a phone
 	words:      []string, // after `bundle`
 	worktree:   string, // the name of one, "" for the current folder
 	port:       string, // of `serve` and `app`
@@ -88,6 +90,12 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 				args.command = .App
 			case args.command == .Serve && arg == "token":
 				args.command = .Serve_Token
+			case args.command == .Serve && arg == "phone":
+				args.command = .Phone
+			case args.command == .Phone && args.folder == "":
+				args.folder = arg
+			case args.command == .App && arg == "install":
+				args.command = .App_Install
 			case args.command == .Repl && arg == "doctor" && !only_positional:
 				args.command = .Doctor
 			case args.command == .Repl && arg == "completion" && !only_positional:
@@ -203,7 +211,7 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 	if args.worktree != "" && args.command != .Repl && args.command != .Run && args.command != .Stdio {
 		return {}, "--worktree is for sessions and 'openvoid run'"
 	}
-	if args.port != "" && args.command != .Serve && args.command != .App {
+	if args.port != "" && args.command != .Serve && args.command != .App && args.command != .Phone {
 		return {}, "--port is for 'openvoid serve' and 'openvoid app'"
 	}
 	if (args.command == .Acp || args.command == .Serve || args.command == .App) && (args.resume != "" || args.plain) {

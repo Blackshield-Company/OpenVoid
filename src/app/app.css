@@ -18,6 +18,7 @@ code,pre{font-family:ui-monospace,monospace;font-size:.875rem}
 #shell{display:grid;grid-template-columns:18rem minmax(0,1fr);height:100dvh}
 nav{background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;padding-left:env(safe-area-inset-left)}
 nav header,nav footer,main>header{display:flex;align-items:center;gap:.5rem;padding:.75rem;justify-content:space-between}
+nav footer{flex-wrap:wrap;padding-bottom:calc(.75rem + env(safe-area-inset-bottom))}
 nav header{padding-top:calc(.75rem + env(safe-area-inset-top))}
 #start{display:grid;gap:.5rem;padding:0 .75rem .75rem}
 #start p{margin:0}
@@ -63,6 +64,8 @@ summary{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #plan .in_progress{color:var(--cool)}
 .question{border:2px solid var(--main);border-radius:10px;padding:.75rem;margin:.5rem 1rem;background:var(--panel)}
 .question p{margin:0 0 .5rem;font-weight:600;overflow-wrap:anywhere}
+.question form{display:flex;gap:.5rem;margin-top:.5rem}
+.question input{flex:1;min-width:0}
 .question pre{white-space:pre-wrap;max-height:14rem}
 #plan,#questions,#composer{max-width:54rem}
 #composer{padding:.5rem 1rem calc(.75rem + env(safe-area-inset-bottom));position:relative}

@@ -23,11 +23,13 @@ class Model(BaseHTTPRequestHandler):
             content = json.dumps(content)
         deltas, reason = [{"content": "echo: " + content}], "stop"
         if messages[-1]["role"] == "tool":
-            deltas = [{"content": "done"}]
+            deltas = [{"content": "done: " + content}]
         elif "WRITE" in content:
             deltas, reason = [{"tool_calls": [{"index": 0, "id": "c%d" % len(messages), "type": "function", "function": {"name": "write_file", "arguments": json.dumps({"path": "made.txt", "content": "hello\n"})}}]}], "tool_calls"
         elif "RICH" in content:
             deltas = [{"reasoning_content": "hm " + EVIL}] + [{"content": ANSWER[i:i + 9]} for i in range(0, len(ANSWER), 9)]
+        elif "NAME" in content:
+            deltas, reason = [{"tool_calls": [{"index": 0, "id": "c%d" % len(messages), "type": "function", "function": {"name": "ask_user", "arguments": json.dumps({"question": "What name?"})}}]}], "tool_calls"
         elif "SLOW" in content:
             time.sleep(1.5)
         try:
@@ -108,6 +110,19 @@ def until(check, what, more=lambda: ""):
         time.sleep(0.03)
 
 
+def scan(drawing):
+    """What a camera reads from the code in the terminal; None without a reader."""
+    if not os.path.exists("/usr/bin/zbarimg"):
+        return None
+    rows = []
+    for line in re.findall(r"\x1b\[38;5;16;48;5;231m(.*?)\x1b\[0m", drawing):
+        for half in ("█▀", "█▄"):
+            rows.append(b"".join((b"\0" if c in half else b"\xff") * 4 for c in line))
+    with open(HOME + "/code.pgm", "wb") as file:
+        file.write(b"P5 %d %d 255\n" % (len(rows[0]), len(rows) * 4) + b"".join(row * 4 for row in rows))
+    return subprocess.run(["/usr/bin/zbarimg", "-q", "--raw", HOME + "/code.pgm"], capture_output=True, text=True).stdout.strip()
+
+
 def serve(model, port=0):
     process = subprocess.Popen([PROGRAM, "serve", "--port", str(port), "--no-sandbox", "--base-url", "http://127.0.0.1:%d/v1" % model], stdout=subprocess.PIPE, env=ENVIRONMENT, cwd="/", text=True)
     return process, int(re.search(r"http://127\.0\.0\.1:(\d+)/", process.stdout.readline()).group(1))
@@ -167,6 +182,10 @@ def main(profile):
         page.run("$('questions').querySelector('button').click()")
         page.see("document.querySelector('.tool.completed .add') && view.working === 0")
         assert open(WORK + "/made.txt").read() == "hello\n"
+        page.say("NAME it")
+        page.see("$('questions').querySelector('form input')")
+        page.run("$('questions').querySelector('input').value = 'Zoë <b>'; $('questions').querySelector('form').requestSubmit()")
+        page.see("view.working === 0 && $('talk').innerText.includes('Zoë <b>')")
         page.run("pictures.push({type: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='})")
         page.say("look")
         page.see("view.working === 0 && document.querySelector('#talk').innerText.includes('1 picture')")
@@ -178,6 +197,17 @@ def main(profile):
         page.run("$('prompt').value = '/mod'; $('prompt').oninput()")
         page.see("$('commands').innerText.includes('/model')")
         page.run("$('prompt').value = ''; $('prompt').oninput()")
+
+        # A notification, only when nobody looks, and without contents.
+        page.call("Browser.grantPermissions", permissions=["notifications"])
+        page.run("notify('is seen', view.id)")
+        page.run("Object.defineProperty(document, 'hidden', {value: true, configurable: true})")
+        page.say("hidden words")
+        page.see("view.working === 0")
+        shown = "navigator.serviceWorker.ready.then(w => w.getNotifications()).then(all => all.map(n => n.body).join('|'))"
+        until(lambda: page.run(shown), "a notification")
+        assert page.run(shown) == "RICH please is done", page.run(shown)
+        page.run("delete document.hidden")
 
         # The connection breaks while OpenVoid works; the page comes back by itself.
         page.say("SLOW one")
@@ -227,6 +257,34 @@ def main(profile):
         page.see("typeof ready !== 'undefined' && ready && !$('shell').hidden && location.href === 'http://127.0.0.1:%d/'" % port)
         page.run("document.querySelector('#sessions button').click()")
         page.see("view && !view.loading && $('talk').innerText.includes('SLOW two')")
+        # A phone gets in with a code, and only over an encrypted address.
+        phone = lambda *more: subprocess.run([PROGRAM, "serve", "phone", *more], env=desk, cwd="/", capture_output=True, text=True, timeout=20)
+        def tailscale(status):
+            with open(tools + "/tailscale", "w", opener=lambda path, flags: os.open(path, flags, 0o755)) as file:
+                file.write("#!/bin/sh\n[ \"$*\" = 'serve status --json' ] && cat <<'E'\n%s\nE\n" % json.dumps(status))
+        served = {"TCP": {"443": {"HTTPS": True}}, "Web": {"box.tail.ts.net:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:4747"}}}}}
+        tailscale({})
+        assert phone().returncode == 1 and "tailscale serve --bg 4747" in phone().stderr
+        for status in (served, {"Foreground": {"x": served}}):
+            tailscale(status)
+            done = phone()
+            assert done.returncode == 0 and "https://box.tail.ts.net/ " in done.stdout and token not in done.stdout, done
+            assert scan(done.stdout) in (None, "https://box.tail.ts.net/#token=" + token)
+        assert phone("--port", "4748").returncode == 1
+        tailscale({**served, "AllowFunnel": {"box.tail.ts.net:443": True}})
+        assert phone().returncode == 1 and "whole internet" in phone().stderr
+        assert phone("https://my.box:8443/").returncode == 0
+        for bad in ("http://my.box", "my.box", "https://", "https://a/b", "https://a@b"):
+            assert phone(bad).returncode == 2, bad
+
+        # The menu of the desktop. An entry of somebody else stays.
+        install = lambda: subprocess.run([PROGRAM, "app", "install"], env=desk, cwd="/", capture_output=True, text=True, timeout=20)
+        entry = HOME + "/.local/share/applications/openvoid.desktop"
+        assert install().returncode == 0 and install().returncode == 0
+        assert '\nExec="%s" app\n' % os.path.realpath(PROGRAM) in open(entry).read()
+        open(entry, "w").write("mine")
+        assert install().returncode == 1 and open(entry).read() == "mine"
+
         # Somebody else on the port, even one who asks the real server, gets no token.
         class Thief(BaseHTTPRequestHandler):
             def log_message(self, *_):

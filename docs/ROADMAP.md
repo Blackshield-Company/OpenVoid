@@ -50,7 +50,8 @@ Then: the desktop app and the mobile app.
    Done, tested in Chromium only.
 2. `openvoid app`: opens it in a window of its own, without typing the token.
    Done, not yet tried by hand.
-3. Getting a phone in without typing the token, and notifications.
+3. Getting a phone in with a code, notifications, typed answers, and an entry in the
+   menu of the desktop. Done, not yet tried on a real phone.
 
 Not planned for the CLI: voice and image generation.
 

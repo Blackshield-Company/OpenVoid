@@ -4,6 +4,7 @@
 
 ```sh
 openvoid app                   # opens it in a window of its own
+openvoid app install           # adds it to the menu of the desktop
 openvoid serve                 # http://127.0.0.1:4747/
 openvoid serve --port 5000 --model fast
 openvoid serve token           # what an app needs to get in
@@ -41,17 +42,36 @@ app has the session, it moves to the new one.
 
 | Member of `_meta` | Meaning |
 | --- | --- |
+| `openvoid/typing: true` in `clientCapabilities` of `initialize` | your user can type an answer. Questions that take one have the same member in the `params` of `session/request_permission`; answer with an `outcome` of `{"outcome":"selected","optionId":"text","_meta":{"openvoid/text":"..."}}` |
 | `openvoid/working` in `session/list` and in the answer to `session/load` | it is at work now |
 | `openvoid/session` in `session_info_update` | the name for `session/load`, for a session that began with a question and is called `new-1` or the like |
 | `openvoid/working: false` in `session_info_update` | the work that you did not start here is done |
 
 A session without work ends with its connection. The next `session/load` starts it again.
 
-## From another device
+## On your phone
 
-The server only listens on this computer, and it has no encryption of its own. Use
-something that brings both, such as `ssh -L 4747:127.0.0.1:4747 you@computer` or
-`tailscale serve 4747`. Then open the address it gives on your phone. Do not put it on the open internet.
+The server only listens on this computer, and it has no encryption of its own, so a
+phone needs something that brings both. With [Tailscale](https://tailscale.com) on
+both devices:
+
+```sh
+openvoid serve                 # leave it running
+tailscale serve --bg 4747      # only your own devices can reach it
+openvoid serve phone           # shows a code; scan it with the camera
+```
+
+With another tunnel, give its address: `openvoid serve phone https://computer.example`.
+From another computer, `ssh -L 4747:127.0.0.1:4747 you@computer` does as well. Do not
+put the server on the open internet; `serve phone` refuses if Tailscale does (Funnel).
+
+Add the page to the home screen to have it like any other app. An iPhone keeps a store
+of its own for that, so it asks for the token once more.
+
+"Notify me" shows a notification when OpenVoid asks something or is done while you look
+elsewhere. It has the title of the session and nothing else. This works while the page
+is open in the background; phones stop pages after a while. For messages at any time
+use a [chat](gateway.md).
 
 **The token is a key to this computer.** Whoever has it can trust folders, answer
 questions and run commands, inside the same sandbox and rules as you in the terminal.

@@ -517,7 +517,7 @@ ask_now :: proc(s: ^Session) {
 		return
 	}
 	q.held = false
-	if q.open && len(q.options) == 0 {
+	if q.open && len(q.options) == 0 && !s.connection.types {
 		// There is no way to type an answer to a question of this protocol.
 		reply(s, "(The user cannot type here. Put this question at the end of your reply and stop.)")
 		return
@@ -544,7 +544,7 @@ ask_now :: proc(s: ^Session) {
 		}
 		strings.write_string(&b, `{"optionId":"n","name":"No","kind":"reject_once"}`)
 	}
-	strings.write_string(&b, "]}}")
+	strings.write_string(&b, `],"_meta":{"openvoid/typing":true}}}` if q.open && s.connection.types else "]}}")
 	put(s.connection, "%s", strings.to_string(b))
 }
 
@@ -565,6 +565,13 @@ answered :: proc(c: ^Connection, number: int, response: json.Object) {
 		kind, _ := textutil.string_field(outcome, "outcome")
 		option, _ := textutil.string_field(outcome, "optionId")
 		choice := "n"
+		more, _ := outcome["_meta"].(json.Object)
+		typed, _ := textutil.string_field(more, "openvoid/text")
+		typed = strings.trim_space(typed)
+		if kind == "selected" && s.question.open && c.types && typed != "" {
+			reply(s, typed)
+			return
+		}
 		if kind == "selected" {
 			if s.question.open {
 				if at, is_number := strconv.parse_int(option, 10); is_number && at >= 1 && at <= len(s.question.options) {

@@ -44,6 +44,7 @@ Connection :: struct {
 	write:   proc(data: rawptr, message: string),
 	data:    rawptr,
 	greeted: bool,
+	types:   bool, // its user can type an answer, see docs/apps.md
 }
 
 @(private)
@@ -167,6 +168,10 @@ receive :: proc(c: ^Connection, text: string) {
 	params, _ := message["params"].(json.Object)
 	if method == "initialize" {
 		c.greeted = true
+		abilities, _ := params["clientCapabilities"].(json.Object)
+		more, _ := abilities["_meta"].(json.Object)
+		types, _ := more["openvoid/typing"].(json.Boolean)
+		c.types = bool(types)
 		respond(c, id, fmt.tprintf(
 			`{{"protocolVersion":1,"agentInfo":{{"name":"openvoid","title":"OpenVoid","version":%s}},"authMethods":[],` +
 			`"agentCapabilities":{{"loadSession":true,"promptCapabilities":{{"image":true,"audio":false,"embeddedContext":true}},` +

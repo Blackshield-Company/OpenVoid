@@ -69,7 +69,7 @@ function connect() {
     refused = 0;
     $("login").hidden = true;
     $("shell").hidden = false;
-    await ask("initialize", { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: "openvoid-app", version: "1" } });
+    await ask("initialize", { protocolVersion: 1, clientCapabilities: { _meta: { "openvoid/typing": true } }, clientInfo: { name: "openvoid-app", version: "1" } });
     ready = true;
     status("");
     refresh();
@@ -356,6 +356,7 @@ function update(change) {
       }
       if (meta["openvoid/working"] === false) {
         working(0);
+        notify("is done", view.id);
         refresh();
       }
     }
@@ -400,6 +401,7 @@ const asking = new Set(); // sessions that wait for an answer but are not on the
 
 function question(message) {
   const { sessionId, toolCall, options } = message.params;
+  notify("asks a question", sessionId);
   if (!view || !view.names.has(sessionId)) {
     asking.add(sessionId); // it asks again when it is opened
     refresh();
@@ -420,12 +422,48 @@ function question(message) {
     row.append(button);
   }
   card.append(row);
+  if (message.params._meta && message.params._meta["openvoid/typing"]) {
+    const field = make("input");
+    field.setAttribute("aria-label", "Your answer");
+    field.placeholder = "Your answer";
+    const form = make("form", "", field, make("button", "", "Answer"));
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      const text = field.value.trim();
+      if (text) card.answer({ outcome: "selected", optionId: "text", _meta: { "openvoid/text": text } });
+    };
+    card.append(form);
+  }
   // A tap that was meant for something else must not answer.
   for (const button of row.children) button.disabled = true;
   setTimeout(() => { for (const button of row.children) button.disabled = false; }, 400);
   $("questions").append(card);
   titleBar();
   bottom();
+}
+
+// --------------------------------------------------------------- notifications
+
+// The computer and the phone may show them on a locked screen, so they only have
+// the title of the session.
+async function notify(what, id) {
+  if (!document.hidden || !("Notification" in window) || Notification.permission !== "granted") return;
+  const button = [...$("sessions").querySelectorAll("button")].find((each) => each.dataset.id === id);
+  const title = view && view.names.has(id) ? view.title : button ? button.title : "A session";
+  const worker = await navigator.serviceWorker.ready;
+  worker.showNotification("OpenVoid", { body: title + " " + what, tag: id, data: id, icon: "/icon.svg" });
+}
+
+if ("serviceWorker" in navigator && "Notification" in window) {
+  navigator.serviceWorker.register("/worker.js").then(() => ($("notify").hidden = Notification.permission !== "default"), () => {});
+  navigator.serviceWorker.onmessage = (event) => {
+    const button = [...$("sessions").querySelectorAll("button")].find((each) => each.dataset.id === event.data.open);
+    if (button) button.click();
+  };
+  $("notify").onclick = async () => {
+    await Notification.requestPermission();
+    $("notify").hidden = Notification.permission !== "default";
+  };
 }
 
 // ------------------------------------------------------------------ the prompt
@@ -481,6 +519,7 @@ $("composer").onsubmit = async (event) => {
   try {
     const result = await ask("session/prompt", { sessionId: mine.id, prompt });
     if (here() && result.stopReason === "cancelled") note("Stopped.");
+    else notify("is done", mine.id);
   } catch (error) {
     if (here() && ready) note(error.message);
   }

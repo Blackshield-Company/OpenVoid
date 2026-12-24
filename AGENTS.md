@@ -34,6 +34,7 @@
 - `src/userfile`: writes OpenVoid's own files in `~/.config/openvoid`
 - `src/app`: the page that `openvoid serve` delivers, compiled into the program; no
   library, no build step, and text from outside only as text nodes
+- `src/qr`: draws a text as a QR code
 - `src/banner`: the start banner; `banner.txt` is finished art, do not redraw it
 - `src/session`: transcripts
 - `src/interrupt`: the Ctrl-C flag

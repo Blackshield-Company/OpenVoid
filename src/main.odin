@@ -44,11 +44,13 @@ Usage:
                                      and out, see docs/scripts.md
   openvoid acp [options]             work in an editor that speaks the Agent Client
                                      Protocol, see docs/editors.md
-  openvoid app [--port N] [options]  open OpenVoid in a window of its own
+  openvoid app [--port N] [options]  open OpenVoid in a window of its own; 'app
+                                     install' adds it to the menu of the desktop
   openvoid serve [--port N] [options]
                                      OpenVoid in the browser, also on your phone, and
                                      for other apps, see docs/apps.md; 'serve token'
                                      shows the token
+  openvoid serve phone [address]     show a code that lets a phone in
   openvoid gateway                   answer in Telegram, Discord, Slack and Matrix
   openvoid gateway add <channel>     set one of them up
   openvoid bundle add <source>       install skills, commands, agents, hooks and MCP
@@ -181,6 +183,12 @@ run :: proc() -> int {
 	}
 	if args.command == .Serve || args.command == .App {
 		return serve_command(real_home, args.port, args.full_access, args.command == .App)
+	}
+	if args.command == .Phone {
+		return phone_command(real_home, args.port, args.folder)
+	}
+	if args.command == .App_Install {
+		return install_app(real_home)
 	}
 	if args.command == .Serve_Token {
 		token, token_problem := server_token(real_home)
