@@ -20,6 +20,9 @@ def reply_of_model(messages):
         name = text.split("TOUCH ")[1].split()[0]
         call = {"index": 0, "id": "c1", "type": "function", "function": {"name": "run_command", "arguments": json.dumps({"command": "touch " + name})}}
         return {"tool_calls": [call]}, "tool_calls"
+    if "CHOOSE" in text:
+        call = {"index": 0, "id": "c1", "type": "function", "function": {"name": "ask_user", "arguments": json.dumps({"question": "Which?", "options": ["red", "blue"]})}}
+        return {"tool_calls": [call]}, "tool_calls"
     if "LONG" in text:
         return {"content": "word " * 1500}, "stop"
     if "SLOW" in text:
@@ -159,7 +162,12 @@ class Handler(BaseHTTPRequestHandler):
         threading.Thread(target=receive, daemon=True).start()
         number = 1
         if name == "discord":
+            before = len(notes)
             frame({"op": 10, "d": {"heartbeat_interval": 300}})
+            if refused:
+                until(lambda: any(n[0] == name and n[1]["op"] == 6 for n in notes[before:] if isinstance(n, tuple)))
+                refused.pop()
+                return
             until(lambda: any(n[0] == name and n[1]["op"] in (2, 6) for n in notes if isinstance(n, tuple)))
             frame({"op": 0, "s": 1, "t": "READY", "d": {"session_id": "ds", "resume_gateway_url": BASE.replace("http", "ws") + "/ws/discord", "user": {"id": "77", "username": "bot"}}})
         while True:
@@ -171,7 +179,7 @@ class Handler(BaseHTTPRequestHandler):
                 if name == "discord":
                     frame({"op": 0, "s": number, "t": "MESSAGE_CREATE", "d": message})
                 else:
-                    frame({"envelope_id": f"e{number}", "type": "events_api", "payload": {"event": message}})
+                    frame({"envelope_id": f"e{number}", "type": "events_api", "retry_attempt": message.pop("again", 0), "payload": {"event_id": message.pop("event_id", f"E{number}"), "event": message}})
             except OSError:
                 return
 
@@ -192,6 +200,9 @@ def telegram(text, user=5_000_000_001, chat=None, **more):
     kind = "private" if chat is None else "group"
     message = {"from": {"id": user, "username": "name"}, "chat": {"id": chat or user, "type": kind}, "date": int(time.time()), "text": text}
     inbox["telegram"].put((next(updates), {**message, **more}))
+
+
+refused = []  # one entry: Discord does not resume the next connection
 
 
 def discord(text, user="42", **more):
@@ -327,6 +338,17 @@ def check_discord():
     expect("discord", "new conversation")
     discord("fresh")
     expect("discord", "echo: fresh #2")
+    discord("CHOOSE")
+    expect("discord", "Which?\n1: red\n2: blue")
+    discord("2")
+    expect("discord", "blue")
+    # If Discord does not resume, a new connection takes its place.
+    count = sum(isinstance(n, tuple) and n[0] == "discord" and n[1]["op"] == 2 for n in notes)
+    refused.append(True)
+    inbox["discord"].put(None)
+    until(lambda: sum(isinstance(n, tuple) and n[0] == "discord" and n[1]["op"] == 2 for n in notes) > count, 25)
+    discord("new line")
+    expect("discord", "echo: new line")
 
 
 def check_slack():
@@ -336,6 +358,12 @@ def check_slack():
     expect("slack", "echo: a &lt;b&gt; &amp; c #2", "D1")
     slack("<@UBOT> in a channel", type="app_mention", channel_type="channel", channel="C9")
     expect("slack", "echo: in a channel #2", "C9")
+    # Links as they were typed. What Slack repeats counts once, but it does count.
+    slack("see <https://x.org/a?b=1&amp;c=2> <http://x.org|x.org> <mailto:a@x.org|a@x.org> <#C1|general>", event_id="one", again=1)
+    expect("slack", "echo: see https://x.org/a?b=1&amp;c=2 x.org a@x.org &lt;#C1|general&gt; #4", "D1")
+    slack("again", event_id="one", again=2)
+    slack("last")
+    expect("slack", "echo: last #6", "D1")
     until(lambda: any(isinstance(n, tuple) and n[0] == "slack" and n[1].get("envelope_id") for n in notes))
 
 

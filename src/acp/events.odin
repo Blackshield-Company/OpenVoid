@@ -43,7 +43,7 @@ listen :: proc(data: rawptr) {
 		delete(name)
 	}
 	delete(s.state.models)
-	for text in ([]string{s.id, s.real_id, s.folder, s.opening, s.state.mode, s.state.model, s.state.effort, s.commands, s.configuring}) {
+	for text in ([]string{s.id, s.real_id, s.known, s.folder, s.opening, s.state.mode, s.state.model, s.state.effort, s.commands, s.configuring}) {
 		delete(text)
 	}
 	delete(s.work)
@@ -146,10 +146,10 @@ hear :: proc(data: rawptr, event: json.Object) {
 // To come back to it, an app needs the one in the list.
 @(private)
 tell_name :: proc(s: ^Session) {
-	if s.named || s.connection == nil || s.opening != "" || s.real_id == "" || s.id == s.real_id {
+	if s.connection == nil || s.opening != "" || s.real_id == "" || s.real_id == (s.known if s.known != "" else s.id) {
 		return
 	}
-	s.named = true
+	set(&s.known, s.real_id)
 	update(s, fmt.tprintf(`"session_info_update","_meta":{{"openvoid/session":%s}}`, quoted(s.real_id)))
 }
 

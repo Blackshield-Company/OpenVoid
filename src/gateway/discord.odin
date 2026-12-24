@@ -110,6 +110,7 @@ discord_connection :: proc(c: ^Channel) -> (problem: string, final: bool) {
 	beat: time.Duration // 0: not told yet
 	last_beat: time.Tick
 	answered := true
+	resuming := false // and nothing says yet that it worked
 	opened := time.tick_now()
 	for {
 		free_all(context.temp_allocator)
@@ -128,7 +129,11 @@ discord_connection :: proc(c: ^Channel) -> (problem: string, final: bool) {
 		switch result {
 		case .Closed:
 			// The reason is in a close code that curl does not give out, so a wrong
-			// token shows in the next request.
+			// token shows in the next request. It may also refuse to resume, for ever.
+			if resuming {
+				set(&c.resume, "")
+				set(&c.address, "")
+			}
 			return "the connection was closed", false
 		case .Nothing:
 			if interrupt.requested() {
@@ -147,6 +152,7 @@ discord_connection :: proc(c: ^Channel) -> (problem: string, final: bool) {
 		data, _ := event["d"].(json.Object)
 		switch int(event["op"].(json.Float) or_else -1) {
 		case 0:
+			resuming = false
 			type, _ := textutil.string_field(event, "t")
 			switch type {
 			case "READY":
@@ -177,6 +183,7 @@ discord_connection :: proc(c: ^Channel) -> (problem: string, final: bool) {
 			last_beat = time.tick_now()
 			token := c.settings.values["token"]
 			if c.resume != "" {
+				resuming = true
 				discord_say(&socket, 6, struct{token, session_id: string, seq: i64}{token, c.resume, c.sequence})
 			} else {
 				Properties :: struct {

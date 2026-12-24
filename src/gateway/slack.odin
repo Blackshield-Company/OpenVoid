@@ -2,6 +2,7 @@ package gateway
 
 import "core:encoding/json"
 import "core:fmt"
+import "core:slice"
 import "core:strings"
 import "core:time"
 
@@ -129,11 +130,15 @@ slack_connection :: proc(c: ^Channel) -> (problem: string) {
 		case "disconnect": // they say so before they do it
 			return ""
 		case "events_api":
-			// A repetition means that the first answer was late, not lost.
-			if attempt, _ := envelope["retry_attempt"].(json.Float); attempt > 0 {
-				continue
-			}
+			// Slack repeats what it thinks was lost. Often only the answer was late.
 			payload, _ := envelope["payload"].(json.Object)
+			if event_id, _ := textutil.string_field(payload, "event_id"); event_id != "" {
+				if slice.contains(c.handled[:], event_id) {
+					continue
+				}
+				set(&c.handled[c.next], event_id)
+				c.next = (c.next + 1) % len(c.handled)
+			}
 			event, _ := payload["event"].(json.Object)
 			slack_event(c, event)
 		}
@@ -155,8 +160,38 @@ slack_event :: proc(c: ^Channel, event: json.Object) {
 	chat, _ := textutil.string_field(event, "channel")
 	text, _ := textutil.string_field(event, "text")
 	text, _ = strings.remove_all(text, fmt.tprintf("<@%s>", c.me), context.temp_allocator)
+	text = without_links(text)
 	for pair in ([][2]string{{"&lt;", "<"}, {"&gt;", ">"}, {"&amp;", "&"}}) {
 		text, _ = strings.replace_all(text, pair[0], pair[1], context.temp_allocator)
 	}
 	receive(c, chat, user, "someone", text)
+}
+
+// Slack writes a link as <https://x>, or <http://x.org|x.org> if the user typed
+// only "x.org". Gives back what was typed.
+@(private)
+without_links :: proc(text: string) -> string {
+	b := strings.builder_make(context.temp_allocator)
+	rest := text
+	for {
+		start := strings.index_byte(rest, '<')
+		length := strings.index_byte(rest[max(start, 0):], '>')
+		if start < 0 || length < 0 {
+			break
+		}
+		url, _, label := strings.partition(rest[start + 1:start + length], "|")
+		strings.write_string(&b, rest[:start])
+		switch {
+		case strings.has_prefix(url, "mailto:"):
+			strings.write_string(&b, url[len("mailto:"):])
+		case strings.has_prefix(url, "http://") || strings.has_prefix(url, "https://"):
+			_, _, bare := strings.partition(url, "://")
+			strings.write_string(&b, label if label != "" && strings.trim_right(bare, "/") == label else url)
+		case: // a name of a person or a channel
+			strings.write_string(&b, rest[start:start + length + 1])
+		}
+		rest = rest[start + length + 1:]
+	}
+	strings.write_string(&b, rest)
+	return strings.to_string(b)
 }

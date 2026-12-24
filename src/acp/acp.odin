@@ -35,7 +35,6 @@ Hub :: struct {
 	sessions:  [dynamic]^Session,
 	running:   int, // processes
 	asked:     int, // the number of the last question
-	created:   int,
 }
 
 // One editor or app.
@@ -54,7 +53,7 @@ Session :: struct {
 	child:      client.Client,
 	id:         string, // for the editor
 	real_id:    string, // of the transcript, "" until it starts
-	named:      bool, // the app knows `real_id`
+	known:      string, // the name of the transcript that the app was told, "" if it was told none
 	folder:     string,
 	opening:    string, // id of the request that opened it, as JSON; "" when it is answered
 	fresh:      bool, // opened with session/new
@@ -360,6 +359,18 @@ find_any :: proc(hub: ^Hub, id: string) -> ^Session {
 	return nil
 }
 
+// The session with this transcript. One that has gone on to another, with /fork
+// or /resume, keeps its first name for the app but is not meant.
+@(private)
+find_transcript :: proc(hub: ^Hub, id: string) -> ^Session {
+	for s in hub.sessions {
+		if id != "" && (s.real_id if s.real_id != "" else s.id) == id {
+			return s
+		}
+	}
+	return nil
+}
+
 @(private)
 open_session :: proc(c: ^Connection, id, method: string, params: json.Object) {
 	folder, _ := textutil.string_field(params, "cwd")
@@ -380,7 +391,7 @@ open_session :: proc(c: ^Connection, id, method: string, params: json.Object) {
 	wanted := ""
 	if method != "session/new" {
 		wanted, _ = textutil.string_field(params, "sessionId")
-		if old := find_any(hub, wanted); old != nil && old.folder == root {
+		if old := find_transcript(hub, wanted); old != nil && old.folder == root {
 			if len(old.work) > 0 {
 				take_over(c, old, wanted, id, method == "session/load")
 				return
@@ -392,6 +403,8 @@ open_session :: proc(c: ^Connection, id, method: string, params: json.Object) {
 				taken(old)
 			}
 			end(old)
+		} else if other := find_any(hub, wanted); other != nil {
+			set(&other.id, other.real_id) // it went on to another transcript
 		}
 		found := false
 		for each in session.list(hub.home, root, max(int), context.temp_allocator) {
@@ -412,10 +425,8 @@ open_session :: proc(c: ^Connection, id, method: string, params: json.Object) {
 	s := new(Session)
 	s.hub, s.connection, s.child, s.folder = hub, c, child, strings.clone(root)
 	s.opening, s.fresh = strings.clone(id), method == "session/new"
-	if s.fresh {
-		hub.created += 1
-	}
-	s.id = strings.clone(wanted if wanted != "" else fmt.tprintf("new-%d", hub.created))
+	// Never used again, also not after a restart: an app may still have the old one.
+	s.id = strings.clone(wanted if wanted != "" else fmt.tprintf("new-%d", time.to_unix_nanoseconds(time.now())))
 	append(&hub.sessions, s)
 	hub.running += 1
 	client.send(&s.child, {type = "setup", servers = servers, history = method == "session/load"})
@@ -442,7 +453,7 @@ take_over :: proc(c: ^Connection, s: ^Session, wanted, id: string, history: bool
 	}
 	s.connection = c
 	set(&s.id, wanted) // the name this connection knows
-	s.named = false
+	set(&s.known, "")
 	if s.question.number > 0 {
 		s.question.held = true
 	}
@@ -545,7 +556,7 @@ list_sessions :: proc(c: ^Connection, id: string, params: json.Object) {
 		if strings.rune_count(title) > 100 {
 			title = strings.cut(title, 0, 100)
 		}
-		at_work := find_any(c.hub, each.id)
+		at_work := find_transcript(c.hub, each.id)
 		working := at_work != nil && len(at_work.work) > 0
 		updated, _ := time.time_to_rfc3339(each.updated, allocator = context.temp_allocator)
 		fmt.sbprintf(&b, `{{"sessionId":%s,"cwd":%s,"title":%s,"updatedAt":%s,"_meta":{{"openvoid/working":%t,"openvoid/asks":%t}}}},`, quoted(each.id), quoted(each.workspace), quoted(title), quoted(updated), working, working && at_work.question.number > 0)

@@ -39,6 +39,8 @@ Channel :: struct {
 	resume:   string, // of the connection, for Discord
 	address:  string,
 	sequence: i64,
+	handled:  [64]string, // ids of the last events, for Slack
+	next:     int, // place in `handled`
 }
 
 Chat :: struct {
@@ -402,6 +404,10 @@ hear :: proc(data: rawptr, object: json.Object) {
 			chat.open = bool(object["open"].(json.Boolean) or_else false)
 			chat.asking = true
 			message = text
+			options, _ := object["options"].(json.Array)
+			for option, i in options {
+				message = fmt.tprintf("%s\n%d: %s", message, i + 1, option.(json.String) or_else "")
+			}
 			if !chat.open {
 				message = fmt.tprintf("%s\n\nAnswer yes or no%s", text, fmt.tprintf(", or always: %s", always) if always != "" else ".")
 			}

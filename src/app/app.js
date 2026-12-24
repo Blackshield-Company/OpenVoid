@@ -198,7 +198,7 @@ async function refresh() {
   const before = new Set(asking);
   asking.clear();
   for (const each of sessions) {
-    if (each._meta["openvoid/asks"] && !(view && view.names.has(each.sessionId))) asking.add(each.sessionId);
+    if (each._meta["openvoid/asks"] && !(view && view.id === each.sessionId)) asking.add(each.sessionId);
     if (!folders.has(each.cwd)) folders.set(each.cwd, []);
     folders.get(each.cwd).push(each);
   }
@@ -215,9 +215,9 @@ async function refresh() {
       const button = make("button", working ? "working" : "", make("span", "", title), make("small", "", asks ? "❓ waits for your answer" : working ? "working" : ago(each.updatedAt)));
       button.title = title;
       button.dataset.id = each.sessionId;
-      button.onclick = () => (view && view.names.has(each.sessionId) && !view.lost ? menu(false) : load(each.sessionId, each.cwd, title));
+      button.onclick = () => (view && view.id === each.sessionId && !view.lost ? menu(false) : load(each.sessionId, each.cwd, title));
       list.push(button);
-      if (view && view.names.has(each.sessionId) && each.title) $("title").textContent = view.title = title;
+      if (view && view.id === each.sessionId && each.title) $("title").textContent = view.title = title;
     }
   }
   if (!list.length) list.push(make("p", "dim", "There are no sessions yet."));
@@ -228,11 +228,11 @@ async function refresh() {
 }
 
 function mark() {
-  for (const button of $("sessions").querySelectorAll("button")) button.setAttribute("aria-current", String(!!view && view.names.has(button.dataset.id)));
+  for (const button of $("sessions").querySelectorAll("button")) button.setAttribute("aria-current", String(!!view && view.id === button.dataset.id));
 }
 
 function show(id, folder, title) {
-  const draft = view && view.names.has(id) ? $("prompt").value : "";
+  const draft = view && view.id === id ? $("prompt").value : "";
   view = { id, names: new Set([id]), folder, title, working: 0, block: null, tools: new Map(), commands: [], loading: false, empty: false, lost: false, taken: false };
   $("title").textContent = title;
   $("where").textContent = folder;
@@ -259,7 +259,7 @@ function leave() {
 }
 
 async function load(id, folder, title) {
-  if (view && !view.names.has(id)) leave();
+  if (view && view.id !== id) leave();
   const mine = show(id, folder, title);
   mine.loading = true;
   try {

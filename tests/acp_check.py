@@ -435,7 +435,7 @@ def main():
 
     # A folder that is not trusted: nothing happens before the first yes.
     new = editor.ask("session/new", cwd=WORK, mcpServers=[])
-    assert new["sessionId"] == "new-1" and new["modes"] is None, new
+    assert new["sessionId"].startswith("new-") and new["modes"] is None, new
     assert editor.requests.empty() and not asked
     number = editor.prompt(new["sessionId"], "hello")
     assert "trust" in editor.permit("n")["toolCall"]["title"]
@@ -446,6 +446,24 @@ def main():
     assert editor.wait(number)["result"]["stopReason"] == "end_turn"
     editor.until("config_option_update")
     assert "echo: hello" in editor.said(new["sessionId"])
+
+    # Each time the session goes on in another transcript, an app hears its name.
+    # The first one can be opened again, while the other goes on.
+    names = lambda: [u["update"]["_meta"]["openvoid/session"] for u in editor.updates if "openvoid/session" in u["update"].get("_meta", {})]
+    for word in ("second", "third"):
+        assert "error" not in editor.wait(editor.prompt(new["sessionId"], "/fork"))
+        assert "error" not in editor.wait(editor.prompt(new["sessionId"], word))
+    first, second, third = names()
+    assert len({first, second, third}) == 3
+    slow = editor.prompt(new["sessionId"], "PARTS of the third")
+    editor.until("agent_message_chunk", lambda u: "p0" in u["content"]["text"])
+    editor.updates.clear()
+    editor.ask("session/load", sessionId=first, cwd=WORK, mcpServers=[])
+    assert "hello" in editor.said(first) and "second" not in editor.said(first), editor.updates
+    assert "error" not in editor.wait(slow)
+    editor.ask("session/close", sessionId=first)
+    editor.ask("session/close", sessionId=third)
+    new = editor.ask("session/new", cwd=WORK, mcpServers=[])
 
     process2 = subprocess.Popen([PROGRAM, "--no-sandbox", "acp", "--base-url", "http://127.0.0.1:%d/v1" % server.server_port], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         env={"HOME": HOME, "PATH": "/usr/bin:/bin"}, cwd="/", text=True, bufsize=1)
