@@ -203,6 +203,10 @@ OpenVoid looks in `~/.config/openvoid/skills`, and in `.agents/skills` and
 sees the descriptions and loads a skill when it needs it. `/name` loads one
 yourself, with an optional task after it.
 
+[Bundles](docs/bundles.md) are folders with skills, commands, agents, hooks and MCP
+servers; `openvoid bundle add` installs one from a folder or a git repository.
+[MCP servers](docs/mcp.md), on this computer or behind a URL, bring tools and prompts.
+
 [Language servers](docs/language-servers.md) tell the model about errors right after
 an edit; `clangd` works without any settings.
 

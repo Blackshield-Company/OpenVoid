@@ -19,18 +19,30 @@ Reply :: struct {
 	body:        string,
 	problem:     string,
 	retry_after: time.Duration, // 0 if the server did not say
+	type:        string, // of the content, without parameters, in lower case
+	header:      string, // the value of the header that the caller asked for
 }
+
+// Looks at everything received so far, each time more came. True when that is
+// enough: the rest is not waited for.
+Watch :: proc(data: rawptr, body: string) -> (enough: bool)
 
 @(private)
 Collected :: struct {
 	ctx:   runtime.Context,
 	body:  [dynamic]byte,
 	large: bool,
+	watch: Watch,
+	data:  rawptr,
+	done:  bool, // the watcher has seen enough
 }
 
 // Does not follow redirects, so headers with a token only go to that host. Ends
-// early after Ctrl-C.
-request :: proc(method, url: string, headers: []string = {}, body := "", timeout := 30 * time.Second) -> (reply: Reply) {
+// early after Ctrl-C, unless it is `final`: a last word to a server.
+request :: proc(
+	method, url: string, headers: []string = {}, body := "", timeout := 30 * time.Second,
+	header: cstring = nil, watch: Watch = nil, data: rawptr = nil, final := false,
+) -> (reply: Reply) {
 	handle := curl.easy_init()
 	if handle == nil {
 		reply.problem = "cannot initialise libcurl"
@@ -40,7 +52,7 @@ request :: proc(method, url: string, headers: []string = {}, body := "", timeout
 	list := header_list(headers)
 	defer curl.slist_free_all(list)
 
-	collected := Collected{ctx = context, body = make([dynamic]byte, context.temp_allocator)}
+	collected := Collected{ctx = context, body = make([dynamic]byte, context.temp_allocator), watch = watch, data = data}
 	error_buffer: [curl.ERROR_SIZE]byte
 	curl.easy_setopt(handle, .URL, strings.clone_to_cstring(url, context.temp_allocator))
 	curl.easy_setopt(handle, .PROTOCOLS_STR, cstring("http,https"))
@@ -56,11 +68,13 @@ request :: proc(method, url: string, headers: []string = {}, body := "", timeout
 	curl.easy_setopt(handle, .ERRORBUFFER, &error_buffer[0])
 	curl.easy_setopt(handle, .WRITEFUNCTION, curl.write_callback(on_body))
 	curl.easy_setopt(handle, .WRITEDATA, &collected)
-	curl.easy_setopt(handle, .NOPROGRESS, c.long(0))
-	curl.easy_setopt(handle, .XFERINFOFUNCTION, curl.xferinfo_callback(on_progress))
+	if !final {
+		curl.easy_setopt(handle, .NOPROGRESS, c.long(0))
+		curl.easy_setopt(handle, .XFERINFOFUNCTION, curl.xferinfo_callback(on_progress))
+	}
 
 	code := curl.easy_perform(handle)
-	if code != .E_OK {
+	if code != .E_OK && !collected.done {
 		reply.problem = "the answer is too large" if collected.large else explain(code, &error_buffer)
 		return
 	}
@@ -70,6 +84,16 @@ request :: proc(method, url: string, headers: []string = {}, body := "", timeout
 	curl.easy_getinfo(handle, .RETRY_AFTER, &seconds)
 	reply.status, reply.body = int(status), string(collected.body[:])
 	reply.retry_after = time.Duration(max(seconds, 0)) * time.Second
+	type: cstring
+	curl.easy_getinfo(handle, .CONTENT_TYPE, &type)
+	plain, _, _ := strings.partition(string(type), ";")
+	reply.type = strings.to_lower(strings.trim_space(plain), context.temp_allocator)
+	if header != nil {
+		found: ^curl.header
+		if curl.easy_header(handle, header, 0, transmute(c.uint)curl.H_HEADER, -1, &found) == .E_OK {
+			reply.header = strings.clone(string(found.value), context.temp_allocator)
+		}
+	}
 	return
 }
 
@@ -96,6 +120,10 @@ on_body :: proc "c" (buffer: [^]byte, size, count: c.size_t, user: rawptr) -> c.
 		return c.size_t(curl.WRITEFUNC_ERROR)
 	}
 	append(&collected.body, ..buffer[:size * count])
+	if collected.watch != nil && collected.watch(collected.data, string(collected.body[:])) {
+		collected.done = true
+		return c.size_t(curl.WRITEFUNC_ERROR)
+	}
 	return size * count
 }
 

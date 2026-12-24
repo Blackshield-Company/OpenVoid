@@ -18,6 +18,7 @@ Command :: enum {
 	Gateway,
 	Doctor,
 	Completion,
+	Bundle,
 }
 
 LATEST :: "latest"
@@ -41,6 +42,7 @@ Args :: struct {
 	allow, deny:  []string, // rules, see `permissions.parse_rule`
 	no_network: bool,   // for commands
 	folder:     string, // of `trust remove`; the session of `export`; the channel of `gateway add`; a shell
+	words:      []string, // after `bundle`
 	no_mcp:     bool,
 	plain:      bool,
 	output:     Output,
@@ -76,6 +78,8 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 				return {command = .Completion, folder = argv[i + 1] if i + 1 < len(argv) else ""}, ""
 			case args.command == .Repl && arg == "gateway" && !only_positional:
 				return parse_gateway(argv[i + 1:])
+			case args.command == .Repl && arg == "bundle" && !only_positional:
+				return parse_bundle(argv[i + 1:], allocator)
 			case args.command == .Repl && arg == "export" && !only_positional:
 				args.command = .Export
 			case args.command == .Export && args.folder == "":
@@ -203,6 +207,28 @@ parse_auth :: proc(words: []string) -> (args: Args, problem: string) {
 		}
 	}
 	return {}, "use 'openvoid auth login anthropic' or 'openvoid auth logout anthropic'; the key is asked for, never an argument"
+}
+
+// The words after "bundle".
+@(private)
+parse_bundle :: proc(words: []string, allocator := context.allocator) -> (args: Args, problem: string) {
+	args.command = .Bundle
+	rest := make([dynamic]string, allocator)
+	for word in words {
+		switch word {
+		case "--help", "-h": return {command = .Help}, ""
+		case "--yes", "-y":  args.assume_yes = true
+		case:                append(&rest, word)
+		}
+	}
+	args.words = rest[:]
+	switch {
+	case len(rest) == 0, len(rest) == 1 && rest[0] == "list":
+		return
+	case len(rest) == 2 && (rest[0] == "add" || rest[0] == "remove") && rest[1] != "" && rest[1][0] != '-':
+		return
+	}
+	return {}, "use 'openvoid bundle list', 'openvoid bundle add <folder or git address>' or 'openvoid bundle remove <name>'"
 }
 
 // The words after "gateway".

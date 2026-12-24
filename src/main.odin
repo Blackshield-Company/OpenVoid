@@ -8,6 +8,7 @@ import "core:strings"
 import "core:time"
 
 import "agent"
+import "bundles"
 import "config"
 import "credentials"
 import "hooks"
@@ -42,6 +43,9 @@ Usage:
                                      and out, see docs/scripts.md
   openvoid gateway                   answer in Telegram, Discord, Slack and Matrix
   openvoid gateway add <channel>     set one of them up
+  openvoid bundle add <source>       install skills, commands, agents, hooks and MCP
+                                     servers from a folder or a git repository
+  openvoid bundle list               show them; 'bundle remove <name>' deletes one
   openvoid doctor                    check the settings, the server and the sandbox
   openvoid completion <shell>        completion for bash, zsh or fish
   openvoid sessions                  show earlier sessions in this folder
@@ -157,6 +161,9 @@ run :: proc() -> int {
 	}
 	if args.command == .Doctor {
 		return doctor(real_home, root, args.flags)
+	}
+	if args.command == .Bundle {
+		return bundle_command(real_home, args.words, args.assume_yes)
 	}
 	if args.command == .Gateway {
 		return gateway_command(real_home) if args.folder == "" else gateway_add(real_home, root, args.folder)
@@ -278,7 +285,7 @@ run :: proc() -> int {
 		// First, so that the trial run of the sandbox includes it.
 		sockets_isolated := sandbox.isolate_abstract_sockets()
 		sandboxed: bool
-		gate.wrapper, sandboxed = sandbox.make_wrapper({root, real_home, gate.stores, !args.no_network}, startup)
+		gate.wrapper, sandboxed = sandbox.make_wrapper({root, real_home, gate.stores, !args.no_network, skill_folders(real_home, startup)}, startup)
 		if sandboxed {
 			gate.isolation = .Sandboxed
 			if !sockets_isolated && !args.no_network {
@@ -393,8 +400,19 @@ run :: proc() -> int {
 		if expanded, is_skill := skills.expand(&library, prompt, startup); is_skill {
 			prompt = expanded
 		}
+		from_server := false
+		if typed == prompt {
+			text, problem, is_prompt := mcp.expand(&hub, prompt, startup)
+			if problem != "" {
+				ui_error(&ui, problem)
+				return EXIT_FAILURE
+			}
+			if is_prompt {
+				prompt, from_server = textutil.redact(text, cfg.secrets, startup), true
+			}
+		}
 		pictures: []provider.Image
-		if args.prompt != "-" { // piped text is data
+		if args.prompt != "-" && !from_server { // piped text is data
 			prompt, pictures = agent.attach(&gate, prompt, startup, typed = typed == prompt)
 		}
 		if ui.output == .Stream_Json {
@@ -595,4 +613,16 @@ report :: proc(ui: ^UI, err: provider.Error) -> int {
 		ui_error(ui, err.message)
 	}
 	return EXIT_FAILURE
+}
+
+// What commands in the sandbox may read, so that the scripts of skills work.
+skill_folders :: proc(home: string, allocator := context.allocator) -> []string {
+	folders := make([dynamic]string, allocator)
+	if own, ok := permissions.canonical(fmt.tprintf("%s/.config/openvoid/skills", home), allocator); ok {
+		append(&folders, own)
+	}
+	for bundle in bundles.list(home, allocator) {
+		append(&folders, bundle.directory)
+	}
+	return folders[:]
 }

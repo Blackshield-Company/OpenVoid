@@ -18,6 +18,7 @@ Options :: struct {
 	home:    string,   // canonical home directory
 	stores:  []string, // credential stores, hidden even inside the workspace
 	network: bool,
+	readable: []string, // canonical folders in the home directory, not writable
 }
 
 // Only these directories are searched: PATH may contain a relative entry,
@@ -143,6 +144,19 @@ arguments :: proc(bwrap: string, options: Options, allocator := context.allocato
 		}
 	}
 
+	for folder in options.readable {
+		// A workspace around them keeps them hidden with the stores.
+		if permissions.within(root, folder) || !permissions.within(home, folder) {
+			continue
+		}
+		add(&mounts, folder, "--ro-bind", folder, folder)
+		private := make([dynamic]string, context.temp_allocator)
+		find_private(&private, folder, 0)
+		for file in private {
+			add(&mounts, file, "--ro-bind", "/dev/null", file)
+		}
+	}
+
 	// A mount hides earlier ones below it, so parents go first. For equal
 	// targets the later one counts: the workspace over an empty directory.
 	slice.stable_sort_by(mounts[:], proc(a, b: Mount) -> bool { return len(a.target) < len(b.target) })
@@ -163,6 +177,26 @@ arguments :: proc(bwrap: string, options: Options, allocator := context.allocato
 	}
 	append(&result, "--chdir", strings.clone(root, allocator), "--")
 	return result[:]
+}
+
+// Files that may hold keys: .env, and the settings of MCP servers.
+@(private)
+find_private :: proc(found: ^[dynamic]string, folder: string, depth: int) {
+	entries, err := os.read_all_directory_by_path(folder, context.temp_allocator)
+	if err != nil || depth > 8 {
+		return
+	}
+	for entry in entries {
+		path := strings.concatenate({folder, "/", entry.name}, context.temp_allocator)
+		#partial switch entry.type {
+		case .Directory:
+			find_private(found, path, depth + 1)
+		case .Regular:
+			if permissions.is_env_file(path) || entry.name == "mcp.json" || entry.name == ".mcp.json" {
+				append(found, path)
+			}
+		}
+	}
 }
 
 // Whether a variable probably holds a secret, or leads to an agent that does.

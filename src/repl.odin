@@ -202,6 +202,14 @@ run_line :: proc(s: ^Interactive, line: string) -> (action: Line_Action, said, p
 			prompt, s.images = agent.attach(a.gate, expanded, context.temp_allocator)
 			return .Prompt, "", prompt
 		}
+		// Files that a server names in its text are not attached.
+		if text, problem, is_prompt := mcp.expand(s.hub, line, context.temp_allocator); is_prompt {
+			if problem != "" {
+				ui_error(s.ui, problem)
+				return .Done, "", ""
+			}
+			return .Prompt, "", textutil.redact(text, a.secrets, context.temp_allocator)
+		}
 		// A path such as /etc/hosts is no command.
 		if line[0] != '/' || strings.contains_any(line[1:], "/ \n") {
 			prompt, s.images = agent.attach(a.gate, line, context.temp_allocator, typed = true)
@@ -400,6 +408,11 @@ show_servers :: proc(out: ^strings.Builder, hub: ^mcp.Hub) {
 		for tool in hub.tools {
 			if tool.server == &server {
 				fmt.sbprintfln(out, "  %s%s", tool.name, "" if !tool.free else "  (runs without asking)")
+			}
+		}
+		for &prompt in hub.prompts {
+			if prompt.server == &server {
+				fmt.sbprintfln(out, "  %s", textutil.printable_line(mcp.usage(&prompt), context.temp_allocator))
 			}
 		}
 	}

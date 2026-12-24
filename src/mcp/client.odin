@@ -30,6 +30,12 @@ MAX_ERROR_TAIL   :: 4096
 MAX_TOOL_PAGES   :: 50
 PREFIX           :: "mcp__"
 
+@(private)
+INITIALIZE :: `{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"` + PROTOCOL_VERSION +
+	`","capabilities":{},"clientInfo":{"name":"openvoid","version":"0"}}}`
+@(private)
+INITIALIZED :: `{"jsonrpc":"2.0","method":"notifications/initialized"}`
+
 Server :: struct {
 	using settings: Server_Config,
 	process:        os.Process,
@@ -40,6 +46,8 @@ Server :: struct {
 	next_id:        int,
 	alive:          bool,
 	tool_count:     int,
+	session:        string, // of a web service, on the heap
+	version:        string, // of the protocol that a web service chose, on the heap
 }
 
 // One offered tool. The strings are in the allocator given to `start`.
@@ -53,6 +61,7 @@ Tool :: struct {
 Hub :: struct {
 	servers: []Server,
 	tools:   [dynamic]Tool,
+	prompts: []Prompt,
 	gate:    ^permissions.Gate,
 }
 
@@ -68,28 +77,31 @@ start :: proc(hub: ^Hub, servers: []Server_Config, gate: ^permissions.Gate, warn
 	hub.gate = gate
 	hub.servers = make([]Server, len(servers), allocator)
 	hub.tools = make([dynamic]Tool, allocator)
+	prompts := make([dynamic]Prompt, allocator)
 	// All at once: they get ready while the first ones answer.
 	problems := make([]string, len(servers), context.temp_allocator)
 	for settings, i in servers {
 		server := &hub.servers[i]
 		server.settings = settings
+		if is_remote(server) {
+			server.alive = true
+			continue
+		}
 		problems[i] = launch(server)
 		if problems[i] == "" {
-			send(server, fmt.tprintf(
-				`{{"jsonrpc":"2.0","id":0,"method":"initialize","params":{{"protocolVersion":"%s","capabilities":{{}},"clientInfo":{{"name":"openvoid","version":"0"}}}}}}`,
-				PROTOCOL_VERSION,
-			), START_TIMEOUT)
+			send(server, INITIALIZE, START_TIMEOUT)
 		}
 	}
 	for &server, i in hub.servers {
 		if problems[i] == "" {
-			problems[i] = greet(hub, &server, warn, data, allocator)
+			problems[i] = greet(hub, &server, &prompts, warn, data, allocator)
 		}
 		if problems[i] != "" {
 			stop(&server)
 			warn(data, fmt.tprintf("MCP server %s is not available: %s", server.name, problems[i]))
 		}
 	}
+	hub.prompts = prompts[:]
 	// A server may have failed after some of its tools were listed.
 	#reverse for tool, i in hub.tools {
 		if !tool.server.alive {
@@ -190,6 +202,10 @@ sets :: proc(env: [][2]string, name: string) -> bool {
 
 @(private)
 stop :: proc(server: ^Server) {
+	if is_remote(server) {
+		leave(server)
+		return
+	}
 	if server.input == nil {
 		return
 	}
@@ -208,38 +224,42 @@ stop :: proc(server: ^Server) {
 }
 
 @(private)
-greet :: proc(hub: ^Hub, server: ^Server, warn: proc(data: rawptr, message: string), data: rawptr, allocator: runtime.Allocator) -> (problem: string) {
+greet :: proc(hub: ^Hub, server: ^Server, prompts: ^[dynamic]Prompt, warn: proc(data: rawptr, message: string), data: rawptr, allocator: runtime.Allocator) -> (problem: string) {
 	server.next_id = 1
-	_, problem = receive(server, 0, START_TIMEOUT)
+	hello: json.Object
+	if is_remote(server) {
+		hello, problem = introduce(server)
+	} else {
+		hello, problem = receive(server, 0, START_TIMEOUT)
+	}
 	if problem != "" {
 		return
 	}
-	if problem = send(server, `{"jsonrpc":"2.0","method":"notifications/initialized"}`, START_TIMEOUT); problem != "" {
+	if problem = send(server, INITIALIZED, START_TIMEOUT); problem != "" {
 		return
 	}
 
-	cursor := ""
-	for _ in 0 ..< MAX_TOOL_PAGES {
-		parameters := "{}"
-		if cursor != "" {
-			parameters = fmt.tprintf(`{{"cursor":%s}}`, quoted(cursor))
-		}
-		result: json.Object
-		result, problem = request(server, "tools/list", parameters, START_TIMEOUT)
+	abilities, _ := hello["capabilities"].(json.Object)
+	// Some servers have tools and do not say so.
+	if "tools" in abilities || !("prompts" in abilities) {
+		entries: []json.Object
+		entries, problem = list_all(server, "tools")
 		if problem != "" {
 			return
 		}
-		list, _ := result["tools"].(json.Array)
-		for value in list {
-			entry, _ := value.(json.Object)
+		for entry in entries {
 			if complaint := offer(hub, server, entry, allocator); complaint != "" {
 				warn(data, fmt.tprintf("MCP server %s: %s", server.name, complaint))
 			}
 		}
-		more: bool
-		cursor, more = textutil.string_field(result, "nextCursor")
-		if !more || cursor == "" {
-			break
+	}
+	if "prompts" in abilities {
+		entries, prompts_problem := list_all(server, "prompts")
+		if prompts_problem != "" {
+			warn(data, fmt.tprintf("MCP server %s: no prompts: %s", server.name, prompts_problem))
+		}
+		for entry in entries {
+			add_prompt(prompts, server, entry, allocator)
 		}
 	}
 	for wanted in server.tools {
@@ -248,6 +268,35 @@ greet :: proc(hub: ^Hub, server: ^Server, warn: proc(data: rawptr, message: stri
 		}
 	}
 	return ""
+}
+
+// All pages of "tools" or "prompts", in the temp allocator.
+@(private)
+list_all :: proc(server: ^Server, what: string) -> (entries: []json.Object, problem: string) {
+	found := make([dynamic]json.Object, context.temp_allocator)
+	cursor := ""
+	for _ in 0 ..< MAX_TOOL_PAGES {
+		parameters := "{}"
+		if cursor != "" {
+			parameters = fmt.tprintf(`{{"cursor":%s}}`, quoted(cursor))
+		}
+		result: json.Object
+		result, problem = request(server, fmt.tprintf("%s/list", what), parameters, START_TIMEOUT)
+		if problem != "" {
+			return
+		}
+		list, _ := result[what].(json.Array)
+		for value in list {
+			entry, _ := value.(json.Object)
+			append(&found, entry)
+		}
+		more: bool
+		cursor, more = textutil.string_field(result, "nextCursor")
+		if !more || cursor == "" {
+			break
+		}
+	}
+	return found[:], ""
 }
 
 @(private)
@@ -313,7 +362,11 @@ call :: proc(data: rawptr, name, arguments: string, allocator: runtime.Allocator
 	}
 	effect := permissions.judge(hub.gate, name, arguments)
 	if hub.gate.read_only || !tool.free || effect == .Ask || effect == .Deny {
-		question := fmt.tprintf("Call %s of the MCP server %s? It runs outside the sandbox.\n%s", tool.name, tool.server.name, arguments)
+		place := "It runs outside the sandbox."
+		if is_remote(tool.server) {
+			place = fmt.tprintf("This goes to %s.", host_of(tool.server.url))
+		}
+		question := fmt.tprintf("Call %s of the MCP server %s? %s\n%s", tool.name, tool.server.name, place, arguments)
 		if denied, allowed := tools.approve(hub.gate, name, arguments, question, allocator); !allowed {
 			return denied
 		}
@@ -379,7 +432,11 @@ result_text :: proc(result: json.Object, allocator: runtime.Allocator) -> (outpu
 request :: proc(server: ^Server, method, parameters: string, timeout: time.Duration) -> (result: json.Object, problem: string) {
 	id := server.next_id
 	server.next_id += 1
-	problem = send(server, fmt.tprintf(`{{"jsonrpc":"2.0","id":%d,"method":"%s","params":%s}}`, id, method, parameters), timeout)
+	message := fmt.tprintf(`{{"jsonrpc":"2.0","id":%d,"method":"%s","params":%s}}`, id, method, parameters)
+	if is_remote(server) {
+		return ask(server, message, id, timeout)
+	}
+	problem = send(server, message, timeout)
 	if problem != "" {
 		return
 	}
@@ -390,6 +447,10 @@ request :: proc(server: ^Server, method, parameters: string, timeout: time.Durat
 // where JSON does not allow them anyway.
 @(private)
 send :: proc(server: ^Server, message: string, timeout: time.Duration) -> (problem: string) {
+	if is_remote(server) {
+		_, problem, _ = post(server, message, NO_ANSWER, timeout)
+		return
+	}
 	flat, _ := strings.replace_all(message, "\n", " ", context.temp_allocator)
 	flat, _ = strings.replace_all(flat, "\r", " ", context.temp_allocator)
 	line := transmute([]byte)strings.concatenate({flat, "\n"}, context.temp_allocator)

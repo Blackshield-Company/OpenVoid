@@ -60,6 +60,9 @@ suggestions :: proc(s: ^Interactive, files: ^File_List, text: string, cursor: in
 		for skill in s.library.skills {
 			append(&all, named_item(skill.name, skill.description))
 		}
+		for prompt in s.hub.prompts {
+			append(&all, named_item(prompt.command, prompt.description))
+		}
 		return tui.rank(word, all[:], MENU_LIMIT), start
 	}
 	if strings.has_prefix(word, "@") {

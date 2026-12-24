@@ -2,6 +2,7 @@
 
 Hooks are your own commands that OpenVoid runs at certain moments. List them in
 `~/.config/openvoid/hooks.json`; a project cannot have any.
+[Bundles](bundles.md) can bring some along.
 
 ```json
 {

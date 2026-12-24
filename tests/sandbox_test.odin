@@ -15,6 +15,7 @@ import "../src/tools"
 Box :: struct {
 	home, root, outside: string,
 	gate:                permissions.Gate,
+	readable:            []string,
 }
 
 make_box :: proc(t: ^testing.T, root := "project", network := true) -> (box: Box) {
@@ -32,7 +33,7 @@ make_box :: proc(t: ^testing.T, root := "project", network := true) -> (box: Box
 
 enclose :: proc(t: ^testing.T, box: ^Box, network := true) {
 	stores := permissions.credential_stores(box.home, context.temp_allocator)
-	wrapper, ok := sandbox.make_wrapper({box.root, box.home, stores, network}, context.temp_allocator)
+	wrapper, ok := sandbox.make_wrapper({box.root, box.home, stores, network, box.readable}, context.temp_allocator)
 	if !ok {
 		testing.fail_now(t, "bubblewrap does not work here")
 	}
@@ -184,4 +185,22 @@ sandbox_works_for_broad_workspaces :: proc(t: ^testing.T) {
 		testing.expect(t, strings.has_prefix(result.output, fmt.tprintf("exit code: 0\n%s\n", root)), result.output)
 		testing.expect(t, !strings.contains(result.output, "PRIVATE"), result.output)
 	}
+}
+
+@(test)
+sandbox_shows_the_scripts_of_skills :: proc(t: ^testing.T) {
+	box := make_box(t)
+	folder := join(box.home, ".config/openvoid/bundles/one")
+	testing.expect_value(t, os.mkdir_all(join(folder, "skills/a")), nil)
+	put(t, join(folder, "skills/a/run.sh"), "echo works")
+	put(t, join(folder, "skills/a/.env"), "PRIVATE")
+	put(t, join(folder, "mcp.json"), "PRIVATE")
+	put(t, join(box.home, ".config/openvoid/config.json"), "PRIVATE")
+	box.readable = {folder}
+	enclose(t, &box)
+	result := in_box(&box, fmt.tprintf(
+		"cd %s; sh skills/a/run.sh; echo x > skills/a/run.sh; cat skills/a/.env mcp.json ../../config.json; ls -A ../..", folder))
+	testing.expect(t, strings.contains(result.output, "works"), result.output)
+	testing.expect(t, !strings.contains(result.output, "PRIVATE"), result.output)
+	testing.expect_value(t, get(join(folder, "skills/a/run.sh")), "echo works")
 }

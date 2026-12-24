@@ -4,6 +4,7 @@ import "base:runtime"
 import "core:fmt"
 import "core:strings"
 
+import "../bundles"
 import "../permissions"
 
 MAX_AGENTS :: 30
@@ -18,10 +19,13 @@ Agent :: struct {
 }
 
 @(private)
-load_agents :: proc(gate: ^permissions.Gate, home: string, allocator: runtime.Allocator) -> []Agent {
+load_agents :: proc(gate: ^permissions.Gate, home: string, installed: []bundles.Bundle, allocator: runtime.Allocator) -> []Agent {
 	found := make([dynamic]Agent, allocator)
 	if own, ok := permissions.canonical(fmt.tprintf("%s/.config/openvoid/agents", home), context.temp_allocator); ok {
 		add_agents(&found, own, allocator)
+	}
+	for bundle in installed {
+		add_agents(&found, fmt.tprintf("%s/agents", bundle.directory), allocator)
 	}
 	for parent in ([]string{".agents/agents", ".claude/agents", ".opencode/agents", ".opencode/agent"}) {
 		if path, err := permissions.resolve(gate, parent, context.temp_allocator); err == .None {

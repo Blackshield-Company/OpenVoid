@@ -5,6 +5,7 @@ import "core:fmt"
 import "core:strconv"
 import "core:strings"
 
+import "../bundles"
 import "../permissions"
 import "../textutil"
 
@@ -16,13 +17,15 @@ Command :: struct {
 	directory, file:   string,
 }
 
-// Finds the user's commands and those of the project, which must be trusted.
-// The user's win when names are the same.
+// Finds the commands in the same places as the skills.
 @(private)
-load_commands :: proc(gate: ^permissions.Gate, home: string, allocator: runtime.Allocator) -> []Command {
+load_commands :: proc(gate: ^permissions.Gate, home: string, installed: []bundles.Bundle, allocator: runtime.Allocator) -> []Command {
 	found := make([dynamic]Command, allocator)
 	if own, ok := permissions.canonical(fmt.tprintf("%s/.config/openvoid/commands", home), context.temp_allocator); ok {
 		add_commands(&found, own, allocator)
+	}
+	for bundle in installed {
+		add_commands(&found, fmt.tprintf("%s/commands", bundle.directory), allocator)
 	}
 	for parent in ([]string{".agents/commands", ".claude/commands", ".opencode/commands", ".opencode/command"}) {
 		if path, err := permissions.resolve(gate, parent, context.temp_allocator); err == .None {

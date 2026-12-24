@@ -9,6 +9,7 @@ import "core:os"
 import "core:slice"
 import "core:strings"
 
+import "../bundles"
 import "../permissions"
 import "../provider"
 import "../textutil"
@@ -39,16 +40,14 @@ SPECS := [1]provider.Tool_Spec {
 	},
 }
 
-// Finds the user's skills and those of the project, which must be trusted. The
-// user's win when names are the same.
+// Finds the user's skills, those of the bundles and those of the project, which
+// must be trusted. The first of them wins when names are the same.
 load :: proc(gate: ^permissions.Gate, home: string, allocator := context.allocator) -> (library: Library) {
 	found := make([dynamic]Skill, allocator)
-	own := fmt.tprintf("%s/.config/openvoid/skills", home)
-	for name in folders(own) {
-		// The user's own links may lead anywhere.
-		if directory, ok := permissions.canonical(fmt.tprintf("%s/%s", own, name), context.temp_allocator); ok {
-			add(&found, name, directory, allocator)
-		}
+	installed := bundles.list(home, context.temp_allocator)
+	add_own(&found, fmt.tprintf("%s/.config/openvoid/skills", home), allocator)
+	for bundle in installed {
+		add_own(&found, fmt.tprintf("%s/skills", bundle.directory), allocator)
 	}
 	for parent in ([]string{".agents/skills", ".claude/skills"}) {
 		path, err := permissions.resolve(gate, parent, context.temp_allocator)
@@ -64,9 +63,30 @@ load :: proc(gate: ^permissions.Gate, home: string, allocator := context.allocat
 	}
 	slice.sort_by(found[:], proc(a, b: Skill) -> bool { return a.name < b.name })
 	library.skills = found[:]
-	library.commands = load_commands(gate, home, allocator)
-	library.agents = load_agents(gate, home, allocator)
+	library.commands = load_commands(gate, home, installed, allocator)
+	library.agents = load_agents(gate, home, installed, allocator)
 	return
+}
+
+// Only what is in one bundle.
+load_folder :: proc(directory: string, allocator := context.allocator) -> (library: Library) {
+	found := make([dynamic]Skill, allocator)
+	commands := make([dynamic]Command, allocator)
+	agents := make([dynamic]Agent, allocator)
+	add_own(&found, fmt.tprintf("%s/skills", directory), allocator)
+	add_commands(&commands, fmt.tprintf("%s/commands", directory), allocator)
+	add_agents(&agents, fmt.tprintf("%s/agents", directory), allocator)
+	return {skills = found[:], commands = commands[:], agents = agents[:]}
+}
+
+// The user's own links may lead anywhere.
+@(private)
+add_own :: proc(found: ^[dynamic]Skill, parent: string, allocator: runtime.Allocator) {
+	for name in folders(parent) {
+		if directory, ok := permissions.canonical(fmt.tprintf("%s/%s", parent, name), context.temp_allocator); ok {
+			add(found, name, directory, allocator)
+		}
+	}
 }
 
 find :: proc(library: ^Library, name: string) -> ^Skill {
@@ -112,7 +132,7 @@ expand :: proc(library: ^Library, line: string, allocator := context.allocator) 
 	if problem != "" {
 		return
 	}
-	text = textutil.redact(text, library.secrets, context.temp_allocator)
+	text = textutil.redact(with_place(skill, text), library.secrets, context.temp_allocator)
 	if rest == "" {
 		return fmt.aprintf("Use the skill %s:\n\n%s", name, text, allocator = allocator), true
 	}
@@ -143,7 +163,16 @@ call :: proc(data: rawptr, name, arguments: string, allocator: runtime.Allocator
 	if problem != "" {
 		return {output = strings.clone(problem, allocator), failed = true}
 	}
-	return {output = strings.clone(text, allocator)}
+	return {output = strings.clone(with_place(skill, text) if file == "SKILL.md" else text, allocator)}
+}
+
+// The instructions of a skill may tell the model to run a script in it.
+@(private)
+with_place :: proc(skill: ^Skill, text: string) -> string {
+	if len(folders(skill.directory)) < 2 {
+		return text
+	}
+	return fmt.tprintf("(The files of this skill are in %s. Commands can read and run them there.)\n\n%s", skill.directory, text)
 }
 
 // In the temp allocator. Nothing outside the skill's folder can be read.

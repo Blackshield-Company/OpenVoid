@@ -69,7 +69,7 @@ doctor :: proc(home, root: string, flags: config.Overrides) -> int {
 	// The sandbox, as a session in this folder would have it.
 	if _, found := sandbox.find_program("bwrap", context.temp_allocator); !found {
 		tell(&r, .Note, "sandbox: bubblewrap (bwrap) is not installed, so each command needs your approval")
-	} else if _, works := sandbox.make_wrapper({root, home, permissions.credential_stores(home), true}); works {
+	} else if _, works := sandbox.make_wrapper({root, home, permissions.credential_stores(home), true, skill_folders(home)}); works {
 		tell(&r, .Good, "sandbox: works")
 	} else {
 		tell(&r, .Note, "sandbox: bubblewrap does not work here, so each command needs your approval")
@@ -90,6 +90,10 @@ doctor :: proc(home, root: string, flags: config.Overrides) -> int {
 		tell(&r, .Bad, "%s", servers_problem)
 	}
 	for server in servers {
+		if server.url != "" {
+			tell(&r, .Good, "MCP server %s: a web service, not tried", server.name)
+			continue
+		}
 		check_program(&r, fmt.tprintf("MCP server %s", server.name), server.command[0], .Bad)
 	}
 	languages, languages_problem := lsp.load_config(home)
@@ -205,7 +209,9 @@ completion_script :: proc(shell: string) -> int {
 	--output) COMPREPLY=($(compgen -W "text json stream-json" -- "$word")); return ;;
 	--effort) COMPREPLY=($(compgen -W "low medium high xhigh max" -- "$word")); return ;;
 	--provider) COMPREPLY=($(compgen -W "openai anthropic" -- "$word")); return ;;
-	add) COMPREPLY=($(compgen -W "telegram discord slack matrix" -- "$word")); return ;;
+	gateway) COMPREPLY=($(compgen -W "add" -- "$word")); return ;;
+	add) [[ "${{COMP_WORDS[1]}" == gateway ]] && COMPREPLY=($(compgen -W "telegram discord slack matrix" -- "$word")); return ;;
+	bundle) COMPREPLY=($(compgen -W "add list remove" -- "$word")); return ;;
 	completion) COMPREPLY=($(compgen -W "bash zsh fish" -- "$word")); return ;;
 	auth) COMPREPLY=($(compgen -W "login logout" -- "$word")); return ;;
 	trust) COMPREPLY=($(compgen -W "list remove" -- "$word")); return ;;
@@ -224,6 +230,7 @@ complete -o default -F _openvoid openvoid`, flags, names)
 complete -c openvoid -l effort -x -a 'low medium high xhigh max'
 complete -c openvoid -l provider -x -a 'openai anthropic'
 complete -c openvoid -n '__fish_seen_subcommand_from gateway' -a 'add telegram discord slack matrix'
+complete -c openvoid -n '__fish_seen_subcommand_from bundle' -F -a 'add list remove'
 complete -c openvoid -n '__fish_seen_subcommand_from completion' -a 'bash zsh fish'
 complete -c openvoid -n '__fish_seen_subcommand_from auth' -a 'login logout anthropic'
 complete -c openvoid -n '__fish_seen_subcommand_from trust' -a 'list remove'`)

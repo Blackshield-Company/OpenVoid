@@ -90,7 +90,13 @@ Servers run outside the sandbox with your full rights, and only you can add them
 OpenVoid asks before each call unless you put the tool in `allow` or pass `--yes`.
 A server can put text in front of the model, both in its answers and in the
 descriptions of its tools. OpenVoid's own API keys are not in its environment, and
-values from `env` that look like keys are redacted from what the model sees.
+values from `env` that look like keys are redacted from what the model sees, and so
+are all `headers` of servers behind a URL. Those get whatever the model sends them.
+
+### Bundles
+
+`openvoid bundle add` shows what a [bundle](docs/bundles.md) contains and asks. After
+that, its hooks and MCP servers count as yours. Nobody checks them for you.
 
 Other secrets in the workspace are read without asking.
 
@@ -101,7 +107,8 @@ Commands run in [bubblewrap](https://github.com/containers/bubblewrap):
 - The workspace is writable. `/tmp` is private and empty for each command. The
   rest of the system is read-only.
 - Your home directory outside the workspace is hidden, and so are the credential
-  stores listed above and `/run` with its sockets.
+  stores listed above and `/run` with its sockets. Your own skills and your bundles
+  can be read, without their `.env` files and `mcp.json`.
 - Other processes are invisible, and a command leaves none behind. One that the
   model starts in the background runs until it ends, is stopped, or OpenVoid ends.
 - Variables that look like secrets are removed, by name (`TOKEN`, `KEY`, ...) or

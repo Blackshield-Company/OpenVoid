@@ -9,6 +9,7 @@ import "core:path/slashpath"
 import "core:strings"
 import "core:time"
 
+import "../bundles"
 import "../permissions"
 import "../provider"
 import "../textutil"
@@ -32,10 +33,31 @@ Hook :: struct {
 	sandbox: bool,
 }
 
-// Reads ~/.config/openvoid/hooks.json. A project cannot have hooks, because
-// they run without a question. `problem` is empty on success.
+// Reads ~/.config/openvoid/hooks.json and those of the bundles. A project cannot
+// have hooks, because they run without a question. `problem` is empty on success.
 load_config :: proc(home: string, allocator := context.allocator) -> (hooks: []Hook, problem: string) {
-	path := fmt.aprintf("%s/.config/openvoid/hooks.json", home, allocator = allocator)
+	all := make([dynamic]Hook, allocator)
+	own: []Hook
+	if own, problem = load_file(fmt.aprintf("%s/.config/openvoid/hooks.json", home, allocator = allocator), allocator); problem != "" {
+		return
+	}
+	append(&all, ..own)
+	paths, owners := bundles.files(home, "hooks.json", allocator)
+	for path, i in paths {
+		more: []Hook
+		if more, problem = load_file(path, allocator); problem != "" {
+			return
+		}
+		for &hook in more {
+			hook.command = bundles.fill_in(hook.command, owners[i], allocator)
+		}
+		append(&all, ..more)
+	}
+	return all[:], ""
+}
+
+// None if there is no such file.
+load_file :: proc(path: string, allocator := context.allocator) -> (hooks: []Hook, problem: string) {
 	data, err := os.read_entire_file(path, allocator)
 	if err == .Not_Exist {
 		return
