@@ -24,27 +24,32 @@ INVALID_PARAMS   :: -32602
 INTERNAL         :: -32603
 UNKNOWN_SESSION  :: -32002
 
-// One editor or app. It must stay where it is, and its sessions keep it in use
-// until `wait_for_sessions`.
-Connection :: struct {
+// What all connections share. It must stay where it is.
+Hub :: struct {
 	program:   string, // openvoid itself
 	options:   []string, // for each session
 	version:   string,
 	home:      string,
-	write:     proc(data: rawptr, message: string), // called under the mutex
-	data:      rawptr,
-	mutex:     sync.Mutex, // for everything below, and all of the sessions
-	greeted:   bool,
-	gone:      bool, // nobody listens any more
+	patient:   bool, // work goes on without a connection, and its questions wait for one
+	mutex:     sync.Mutex, // for everything below, the sessions, and writing to connections
 	sessions:  [dynamic]^Session,
 	running:   int, // processes
 	asked:     int, // the number of the last question
 	created:   int,
 }
 
+// One editor or app.
+Connection :: struct {
+	hub:     ^Hub,
+	write:   proc(data: rawptr, message: string),
+	data:    rawptr,
+	greeted: bool,
+}
+
 @(private)
 Session :: struct {
-	connection: ^Connection,
+	hub:        ^Hub,
+	connection: ^Connection, // nil: nobody listens
 	child:      client.Client,
 	id:         string, // for the editor
 	real_id:    string, // of the transcript, "" until it starts
@@ -103,7 +108,7 @@ quoted :: proc(text: string) -> string {
 
 @(private)
 put :: proc(c: ^Connection, format: string, args: ..any) {
-	if !c.gone {
+	if c != nil {
 		c.write(c.data, fmt.tprintf(format, ..args))
 	}
 }
@@ -140,7 +145,7 @@ chunk :: proc(s: ^Session, kind, text: string) {
 // One message of the editor.
 receive :: proc(c: ^Connection, text: string) {
 	message, ok := textutil.parse_object(text, context.temp_allocator)
-	sync.guard(&c.mutex)
+	sync.guard(&c.hub.mutex)
 	if !ok {
 		put(c, `{{"jsonrpc":"2.0","id":null,"error":{{"code":-32700,"message":"this is not a JSON object"}}}}`)
 		return
@@ -164,7 +169,7 @@ receive :: proc(c: ^Connection, text: string) {
 			`{{"protocolVersion":1,"agentInfo":{{"name":"openvoid","title":"OpenVoid","version":%s}},"authMethods":[],` +
 			`"agentCapabilities":{{"loadSession":true,"promptCapabilities":{{"image":true,"audio":false,"embeddedContext":true}},` +
 			`"mcpCapabilities":{{"http":true,"sse":false}},"sessionCapabilities":{{"list":{{}},"resume":{{}},"close":{{}},"title":{{}}}}}}}}`,
-			quoted(c.version),
+			quoted(c.hub.version),
 		))
 		return
 	}
@@ -181,9 +186,9 @@ receive :: proc(c: ^Connection, text: string) {
 		return
 	case "$/cancel_request":
 		data, _ := json.marshal(textutil.whole_numbers(params["requestId"]), {}, context.temp_allocator)
-		for s in c.sessions {
+		for s in c.hub.sessions {
 			for work, i in s.work {
-				if work.request == string(data) {
+				if s.connection == c && work.request == string(data) {
 					cancel(s, i)
 					return
 				}
@@ -273,42 +278,62 @@ receive :: proc(c: ^Connection, text: string) {
 @(private)
 EFFORTS :: " default low medium high xhigh max "
 
-// Nobody listens any more. Work that has begun is finished, and what would need
-// an answer is refused.
+// Nobody listens to this connection any more, and it can be freed then. Work that
+// has begun is finished. A question waits for somebody else, or is refused.
 hang_up :: proc(c: ^Connection) {
-	sync.guard(&c.mutex)
-	c.gone = true
-	#reverse for s in c.sessions {
-		if len(s.work) == 0 {
-			end(s)
-		} else if s.question.number > 0 {
-			reply(s, "n")
+	sync.guard(&c.hub.mutex)
+	#reverse for s in c.hub.sessions {
+		if s.connection == c {
+			leave(s)
+			if len(s.work) == 0 {
+				end(s)
+			} else if s.question.number > 0 {
+				s.question.held = true
+				if !c.hub.patient {
+					reply(s, "n")
+				}
+			}
 		}
 	}
 }
 
-// After `hang_up`. The connection can be freed then.
-wait_for_sessions :: proc(c: ^Connection, stop: proc() -> bool = nil) {
+// Ends all sessions and waits until they are gone.
+shut_down :: proc(hub: ^Hub) {
 	for {
 		{
-			sync.guard(&c.mutex)
-			if c.running == 0 {
+			sync.guard(&hub.mutex)
+			#reverse for s in hub.sessions {
+				end(s)
+			}
+			if hub.running == 0 {
 				break
 			}
-			if stop != nil && stop() {
-				#reverse for s in c.sessions {
-					end(s)
-				}
-			}
 		}
-		time.sleep(50 * time.Millisecond)
+		time.sleep(20 * time.Millisecond)
 	}
-	delete(c.sessions)
+	delete(hub.sessions)
+}
+
+// The numbers of requests mean nothing to the next connection.
+@(private)
+leave :: proc(s: ^Session) {
+	s.connection = nil
+	set(&s.opening, "")
+	set(&s.configuring, "")
+	for &work in s.work {
+		set(&work.request, "")
+	}
 }
 
 @(private)
 find :: proc(c: ^Connection, id: string) -> ^Session {
-	for s in c.sessions {
+	s := find_any(c.hub, id)
+	return s if s != nil && s.connection == c else nil
+}
+
+@(private)
+find_any :: proc(hub: ^Hub, id: string) -> ^Session {
+	for s in hub.sessions {
 		if id != "" && (s.id == id || s.real_id == id) {
 			return s
 		}
@@ -330,20 +355,24 @@ open_session :: proc(c: ^Connection, id, method: string, params: json.Object) {
 		return
 	}
 	command := make([dynamic]string, context.temp_allocator)
-	append(&command, c.program)
-	append(&command, ..c.options)
+	hub := c.hub
+	append(&command, hub.program)
+	append(&command, ..hub.options)
 	wanted := ""
 	if method != "session/new" {
 		wanted, _ = textutil.string_field(params, "sessionId")
-		if old := find(c, wanted); old != nil {
+		if old := find_any(hub, wanted); old != nil && old.folder == root {
+			if old.started && len(old.work) > 0 {
+				take_over(c, old, id, method == "session/load")
+				return
+			}
 			if old.real_id != "" {
 				wanted = strings.clone(old.real_id, context.temp_allocator)
 			}
-			cancel(old, -1)
 			end(old)
 		}
 		found := false
-		for each in session.list(c.home, root, max(int), context.temp_allocator) {
+		for each in session.list(hub.home, root, max(int), context.temp_allocator) {
 			found ||= each.id == wanted
 		}
 		if !found {
@@ -359,16 +388,38 @@ open_session :: proc(c: ^Connection, id, method: string, params: json.Object) {
 		return
 	}
 	s := new(Session)
-	s.connection, s.child, s.folder = c, child, strings.clone(root)
+	s.hub, s.connection, s.child, s.folder = hub, c, child, strings.clone(root)
 	s.opening, s.fresh = strings.clone(id), method == "session/new"
 	if s.fresh {
-		c.created += 1
+		hub.created += 1
 	}
-	s.id = strings.clone(wanted if wanted != "" else fmt.tprintf("new-%d", c.created))
-	append(&c.sessions, s)
-	c.running += 1
+	s.id = strings.clone(wanted if wanted != "" else fmt.tprintf("new-%d", hub.created))
+	append(&hub.sessions, s)
+	hub.running += 1
 	client.send(&s.child, {type = "setup", servers = servers, history = method == "session/load"})
 	thread.create_and_start_with_data(s, listen, self_cleanup = true)
+}
+
+// Gives a session that is at work to this connection.
+@(private)
+take_over :: proc(c: ^Connection, s: ^Session, id: string, history: bool) {
+	if s.connection != nil && s.connection != c {
+		for work in s.work {
+			fail(s.connection, work.request, INTERNAL, "this session is open somewhere else now")
+		}
+		leave(s)
+	}
+	s.connection = c
+	if s.question.number > 0 {
+		s.question.held = true
+	}
+	if history {
+		_, _, messages, _ := session.read(s.hub.home, s.real_id, s.folder, context.temp_allocator)
+		replay(s, messages)
+	}
+	respond(c, id, fmt.tprintf(`{{"modes":%s,"configOptions":%s,"_meta":{{"openvoid/working":true}}}}`, modes(s), settings(s)))
+	update(s, s.commands)
+	ask_now(s)
 }
 
 // To the form of mcp.json.
@@ -427,13 +478,15 @@ list_sessions :: proc(c: ^Connection, id: string, params: json.Object) {
 		folder = permissions.canonical(folder, context.temp_allocator) or_else folder
 	}
 	b := strings.builder_make(context.temp_allocator)
-	for each, i in session.list(c.home, folder, LIST_LIMIT, context.temp_allocator) {
+	for each, i in session.list(c.hub.home, folder, LIST_LIMIT, context.temp_allocator) {
 		title, _ := strings.replace_all(each.name if each.name != "" else each.title, "\n", " ", context.temp_allocator)
 		if strings.rune_count(title) > 100 {
 			title = strings.cut(title, 0, 100)
 		}
+		at_work := find_any(c.hub, each.id)
+		working := at_work != nil && len(at_work.work) > 0
 		updated, _ := time.time_to_rfc3339(each.updated, allocator = context.temp_allocator)
-		fmt.sbprintf(&b, `%s{{"sessionId":%s,"cwd":%s,"title":%s,"updatedAt":%s}}`, "," if i > 0 else "", quoted(each.id), quoted(each.workspace), quoted(title), quoted(updated))
+		fmt.sbprintf(&b, `%s{{"sessionId":%s,"cwd":%s,"title":%s,"updatedAt":%s,"_meta":{{"openvoid/working":%t}}}}`, "," if i > 0 else "", quoted(each.id), quoted(each.workspace), quoted(title), quoted(updated), working)
 	}
 	respond(c, id, fmt.tprintf(`{{"sessions":[%s]}}`, strings.to_string(b)))
 }
@@ -506,9 +559,9 @@ end :: proc(s: ^Session) {
 		return
 	}
 	s.ended = true
-	for each, i in s.connection.sessions {
+	for each, i in s.hub.sessions {
 		if each == s {
-			ordered_remove(&s.connection.sessions, i)
+			ordered_remove(&s.hub.sessions, i)
 			break
 		}
 	}

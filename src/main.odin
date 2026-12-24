@@ -43,6 +43,9 @@ Usage:
                                      and out, see docs/scripts.md
   openvoid acp [options]             work in an editor that speaks the Agent Client
                                      Protocol, see docs/editors.md
+  openvoid serve [--port N] [options]
+                                     let apps on this computer have sessions, see
+                                     docs/apps.md; 'serve token' shows the token
   openvoid gateway                   answer in Telegram, Discord, Slack and Matrix
   openvoid gateway add <channel>     set one of them up
   openvoid bundle add <source>       install skills, commands, agents, hooks and MCP
@@ -166,6 +169,18 @@ run :: proc() -> int {
 	}
 	if args.command == .Acp {
 		return acp_command(real_home)
+	}
+	if args.command == .Serve {
+		return serve_command(real_home, args.port, args.full_access)
+	}
+	if args.command == .Serve_Token {
+		token, token_problem := server_token(real_home)
+		if token_problem != "" {
+			fmt.eprintfln("openvoid: %s", token_problem)
+			return EXIT_FAILURE
+		}
+		fmt.println(token)
+		return 0
 	}
 	if args.command == .Bundle {
 		return bundle_command(real_home, args.words, args.assume_yes)

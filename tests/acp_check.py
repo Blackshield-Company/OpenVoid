@@ -1,6 +1,6 @@
 """Speaks to `openvoid acp` like an editor, with a fake model on 127.0.0.1.
 Arguments: openvoid, home, workspace."""
-import json, os, queue, subprocess, sys, threading, time
+import base64, hashlib, json, os, queue, signal, socket, struct, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PROGRAM, HOME, WORK = sys.argv[1:4]
@@ -219,6 +219,109 @@ def conversation(e, project):
     return session
 
 
+class Socket:
+    """A WebSocket client that sends each message in two frames."""
+
+    def __init__(self, port, headers, status=b"101"):
+        self.socket = socket.create_connection(("127.0.0.1", port))
+        key = base64.b64encode(os.urandom(16)).decode()
+        self.socket.sendall(("GET /acp HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: keep-alive, Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: %s\r\n%s\r\n" % (key, headers)).encode())
+        self.file = self.socket.makefile("rb")
+        self.head = b""
+        while not self.head.endswith(b"\r\n\r\n"):
+            line = self.file.readline()
+            assert line, self.head
+            self.head += line
+        assert self.head.split()[1] == status, self.head
+        if status == b"101":
+            assert base64.b64encode(hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()) in self.head
+
+    def frame(self, first, data):
+        size = bytes([0x80 | len(data)]) if len(data) < 126 else b"\xfe" + struct.pack(">H", len(data)) if len(data) < 65536 else b"\xff" + struct.pack(">Q", len(data))
+        mask = os.urandom(4)
+        self.socket.sendall(bytes([first]) + size + mask + bytes(c ^ mask[i & 3] for i, c in enumerate(data)))
+
+    def send(self, text):
+        data = text.encode()
+        self.frame(0x01, data[:7])
+        self.frame(0x89, b"hi")  # a ping between the parts
+        self.frame(0x80, data[7:])
+
+    def lines(self):
+        try:
+            while head := self.file.read(2):
+                size = head[1]
+                assert size < 128
+                if size == 126:
+                    size = struct.unpack(">H", self.file.read(2))[0]
+                elif size == 127:
+                    size = struct.unpack(">Q", self.file.read(8))[0]
+                data = self.file.read(size)
+                if head[0] == 0x81:
+                    yield data.decode()
+                elif head[0] == 0x8a:
+                    assert data == b"hi"
+        except (OSError, ValueError):
+            pass
+
+    def close(self):
+        self.socket.shutdown(socket.SHUT_RDWR)
+        self.socket.close()
+
+
+def apps(model_port):
+    """`openvoid serve`: the same over a WebSocket, and coming back later."""
+    environment = {"HOME": HOME, "PATH": "/usr/bin:/bin"}
+    token = subprocess.run([PROGRAM, "serve", "token"], env=environment, capture_output=True, text=True).stdout.strip()
+    assert len(token) == 64
+    process = subprocess.Popen([PROGRAM, "serve", "--port", "0", "--no-sandbox", "--base-url", "http://127.0.0.1:%d/v1" % model_port], stdout=subprocess.PIPE, env=environment, cwd="/", text=True)
+    first = process.stdout.readline()
+    assert token not in first
+    port = int(first.split("127.0.0.1:")[1].split("/")[0])
+    Socket(port, "", b"401")
+    Socket(port, "Authorization: Bearer %s\r\n" % ("0" * 64), b"401")
+    connect = lambda: Socket(port, "Authorization: Bearer %s\r\n" % token)
+    web = Socket(port, "Sec-WebSocket-Protocol: openvoid, openvoid.token.%s\r\n" % token)
+    assert b"Sec-WebSocket-Protocol: openvoid\r\n" in web.head
+    conversation(Editor(web.send, web.lines()), WORK)
+    web.frame(0x81, b"x" * 70000)  # not JSON, but a message
+    web.frame(0x82, b"binary")  # against the rules
+
+    # The phone goes away while OpenVoid works, and comes back twice.
+    one = connect()
+    phone = Editor(one.send, one.lines())
+    phone.ask("initialize", protocolVersion=1)
+    session = phone.ask("session/new", cwd=WORK, mcpServers=[])["sessionId"]
+    os.remove(WORK + "/made.txt")
+    phone.prompt(session, "WRITE please")
+    phone.requests.get(timeout=20)
+    one.close()
+    two = connect()
+    phone = Editor(two.send, two.lines())
+    phone.ask("initialize", protocolVersion=1)
+    assert [s["_meta"]["openvoid/working"] for s in phone.ask("session/list", cwd=WORK)["sessions"] if s["sessionId"] == session] == [True]
+    phone.fails("session/prompt", -32002, sessionId=session, prompt=[{"type": "text", "text": "x"}])  # not opened here
+    assert phone.ask("session/load", sessionId=session, cwd=WORK, mcpServers=[])["_meta"] == {"openvoid/working": True}
+    assert phone.seen("user_message_chunk")[-1]["content"]["text"] == "WRITE please" and len(phone.seen("tool_call")) == 1 and not phone.seen("tool_call_update")
+    phone.permit("y")
+    phone.until("session_info_update", lambda u: u["_meta"] == {"openvoid/working": False})
+    assert open(WORK + "/made.txt").read() == "hello\n" and phone.said(session) == "done"
+    # Another device takes a session that is at work.
+    number = phone.prompt(session, "SLOW")
+    three = connect()
+    desk = Editor(three.send, three.lines())
+    desk.ask("initialize", protocolVersion=1)
+    time.sleep(0.3)
+    desk.ask("session/load", sessionId=session, cwd=WORK, mcpServers=[])
+    assert "somewhere else" in phone.wait(number)["error"]["message"]
+    desk.notify("session/cancel", sessionId=session)
+    desk.until("session_info_update")
+    assert desk.wait(desk.prompt(session, "still here"))["result"]["stopReason"] == "end_turn"
+
+    process.send_signal(signal.SIGTERM)
+    assert process.wait(5) == 0
+
+
 def main():
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     server.daemon_threads = True
@@ -254,6 +357,9 @@ def main():
     for each in (process, process2):
         each.stdin.close()
         assert each.wait(5) == 0
+    os.remove(WORK + "/made.txt")
+    asked.clear()
+    apps(server.server_port)
 
 
 main()

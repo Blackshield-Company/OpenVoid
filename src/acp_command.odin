@@ -15,8 +15,10 @@ acp_command :: proc(home: string) -> int {
 		return EXIT_FAILURE
 	}
 	client.ignore_broken_pipes()
+	hub := new(acp.Hub)
+	hub^ = {program = program, version = VERSION, home = home, options = session_options("acp")}
 	c := new(acp.Connection)
-	c^ = {program = program, version = VERSION, home = home, options = session_options("acp"), write = proc(_: rawptr, message: string) {
+	c^ = {hub = hub, write = proc(_: rawptr, message: string) {
 		os.write_string(os.stdout, message)
 		os.write_string(os.stdout, "\n")
 	}}
@@ -42,7 +44,7 @@ acp_command :: proc(home: string) -> int {
 		}
 	}
 	acp.hang_up(c)
-	acp.wait_for_sessions(c, proc() -> bool { return true }) // the editor is closed
+	acp.shut_down(hub) // the editor is closed
 	return 0
 }
 

@@ -37,7 +37,7 @@ OpenClaw and Hermes Agent. In this order:
     files, copying with the mouse. Done.
 12. MCP over HTTP, MCP prompts, bundles of skills, commands, agents and hooks. Done.
 13. A local server and the Agent Client Protocol: editors, and later the desktop
-    and mobile apps, connect to it.
+    and mobile apps, connect to it. Done; editors not yet tried by hand.
 14. Worktrees. Repeated prompts, `openvoid doctor` and shell completion are done.
 
 15. Chats: a gateway for Telegram, Discord, Slack and Matrix, on top of `openvoid

@@ -7,16 +7,18 @@ import "core:strings"
 import "core:sync"
 
 import "../client"
+import "../provider"
 import "../textutil"
 
 // The thread of a session: hears its process until that ends.
 @(private)
 listen :: proc(data: rawptr) {
 	s := (^Session)(data)
-	c := s.connection
+	hub := s.hub
 	client.listen(&s.child, s, hear)
 
-	sync.guard(&c.mutex)
+	sync.guard(&hub.mutex)
+	c := s.connection
 	if !s.ended { // nobody asked for that
 		if s.opening != "" {
 			fail(c, s.opening, INTERNAL, "OpenVoid could not start here; its messages on standard error say why")
@@ -43,14 +45,13 @@ listen :: proc(data: rawptr) {
 	}
 	delete(s.work)
 	free(s)
-	c.running -= 1
+	hub.running -= 1
 }
 
 @(private)
 hear :: proc(data: rawptr, event: json.Object) {
 	s := (^Session)(data)
-	c := s.connection
-	sync.guard(&c.mutex)
+	sync.guard(&s.hub.mutex)
 	if s.ended {
 		return
 	}
@@ -61,7 +62,7 @@ hear :: proc(data: rawptr, event: json.Object) {
 	case "start", "session":
 		id, _ := textutil.string_field(event, "session")
 		set(&s.real_id, id)
-		if s.opening != "" && s.fresh && id != "" && find(c, id) == s {
+		if s.opening != "" && s.fresh && id != "" && find_any(s.hub, id) == s {
 			set(&s.id, id)
 		}
 	case "prompt": // of an earlier session
@@ -94,7 +95,7 @@ hear :: proc(data: rawptr, event: json.Object) {
 		update(s, fmt.tprintf(`"current_mode_update","currentModeId":%s`, quoted(mode)))
 	case "question":
 		drop_question(s)
-		c.asked += 1
+		s.hub.asked += 1
 		always, _ := textutil.string_field(event, "always")
 		open, _ := event["open"].(json.Boolean)
 		list, _ := event["options"].(json.Array)
@@ -103,7 +104,7 @@ hear :: proc(data: rawptr, event: json.Object) {
 			option, _ := value.(json.String)
 			options[i] = strings.clone(option)
 		}
-		s.question = {number = c.asked, text = strings.clone(text), always = strings.clone(always), open = bool(open), options = options, held = true}
+		s.question = {number = s.hub.asked, text = strings.clone(text), always = strings.clone(always), open = bool(open), options = options, held = true}
 		if !s.started && s.fresh && s.opening != "" {
 			// About the folder. The editor cannot show it before it knows the session.
 			opened(s)
@@ -223,7 +224,7 @@ allows :: proc(s: ^Session, mode: string) -> bool {
 
 @(private)
 is_full :: proc(s: ^Session) -> bool {
-	for option in s.connection.options {
+	for option in s.hub.options {
 		if option == "--full-access" {
 			return true
 		}
@@ -291,15 +292,76 @@ result :: proc(s: ^Session, event: json.Object) {
 	case:
 		respond(c, work.request, `{"stopReason":"end_turn"}`)
 	}
-	destroy_work(work)
+	defer destroy_work(work)
 	if len(s.work) > 0 {
 		begin(s)
-	} else if c.gone {
+	} else if c == nil {
 		end(s)
+	} else if work.request == "" {
+		update(s, `"session_info_update","_meta":{"openvoid/working":false}`) // for one that took over
 	}
 }
 
 // ----------------------------------------------------------------- tool calls
+
+// The conversation so far, for one who takes over a session at work.
+@(private)
+replay :: proc(s: ^Session, messages: []provider.Message) {
+	is_open :: proc(s: ^Session, id: string) -> bool {
+		for call in s.calls {
+			if call.id == id {
+				return true
+			}
+		}
+		return false
+	}
+	event :: proc(id, name, arguments: string, failed: bool) -> json.Object {
+		object := make(json.Object, context.temp_allocator)
+		object["id"], object["name"], object["arguments"], object["failed"] = id, name, arguments, failed
+		return object
+	}
+	for message in messages {
+		#partial switch message.role {
+		case .User:
+			if !message.automatic {
+				chunk(s, "user_message_chunk", message.typed if message.typed != "" else message.content)
+			}
+		case .Assistant:
+			chunk(s, "agent_thought_chunk", message.reasoning)
+			chunk(s, "agent_message_chunk", message.content)
+			for call in message.tool_calls {
+				open := is_open(s, call.id)
+				tool_call(s, event(call.id, call.name, call.arguments, false))
+				if open { // it was in the list already
+					last := pop(&s.calls)
+					delete(last.id)
+					delete(last.name)
+				}
+			}
+		case .Tool:
+			if !is_open(s, message.tool_call_id) || !still_runs(s, messages, message.tool_call_id) {
+				tool_result(s, event(message.tool_call_id, "", "", message.failed), message.content)
+			}
+		}
+	}
+}
+
+// Whether the transcript has no result of its own for a call. Reading it adds one
+// that says so, to the last calls.
+@(private)
+still_runs :: proc(s: ^Session, messages: []provider.Message, id: string) -> bool {
+	#reverse for message in messages {
+		if message.role == .Assistant {
+			for call in message.tool_calls {
+				if call.id == id {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	return false
+}
 
 @(private)
 kind_of :: proc(name: string) -> string {
@@ -434,11 +496,13 @@ ask_now :: proc(s: ^Session) {
 	if q.number == 0 || !q.held {
 		return
 	}
-	q.held = false
-	if s.connection.gone {
-		reply(s, "n")
+	if s.connection == nil {
+		if !s.hub.patient {
+			reply(s, "n")
+		}
 		return
 	}
+	q.held = false
 	if q.open && len(q.options) == 0 {
 		// There is no way to type an answer to a question of this protocol.
 		reply(s, "(The user cannot type here. Put this question at the end of your reply and stop.)")
@@ -479,8 +543,8 @@ first_line :: proc(text: string) -> string {
 // The answer to a question. Everything unclear is a no.
 @(private)
 answered :: proc(c: ^Connection, number: int, response: json.Object) {
-	for s in c.sessions {
-		if number == 0 || s.question.number != number || s.question.held {
+	for s in c.hub.sessions {
+		if s.connection != c || number == 0 || s.question.number != number || s.question.held {
 			continue
 		}
 		outcome, _ := response["outcome"].(json.Object)

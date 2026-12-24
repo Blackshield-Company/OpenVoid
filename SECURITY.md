@@ -217,6 +217,17 @@ sandbox keep closed. They are taken out of messages and of the log. Others are
 ignored before anything of their message is read, except their id and name. Names and
 links cannot call a whole server together.
 
+### Editors and apps
+
+An editor that starts `openvoid acp` can do what you can do in the terminal, and may add
+MCP servers, which run with your full rights. It is a program of yours anyway.
+
+`openvoid serve` listens only on this computer, for whoever has the token in
+`~/.config/openvoid/server-token`. The tools and the sandbox keep that file closed, but
+with full access or `--no-sandbox` the model can read it. The token allows as much as
+you have in the terminal, without full access. The connection is not encrypted, so use a
+tunnel from another device, see [apps](docs/apps.md).
+
 ### Hooks
 
 Hooks run without a question, so only you can add them. They run in the command

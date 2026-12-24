@@ -20,6 +20,8 @@ Command :: enum {
 	Completion,
 	Bundle,
 	Acp,
+	Serve,
+	Serve_Token,
 }
 
 LATEST :: "latest"
@@ -44,6 +46,7 @@ Args :: struct {
 	no_network: bool,   // for commands
 	folder:     string, // of `trust remove`; the session of `export`; the channel of `gateway add`; a shell
 	words:      []string, // after `bundle`
+	port:       string, // of `serve`
 	setup:      bool,     // `stdio`: another program says more before the start
 	no_mcp:     bool,
 	plain:      bool,
@@ -76,6 +79,10 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 				args.command = .Stdio
 			case args.command == .Repl && arg == "acp" && !only_positional:
 				args.command = .Acp
+			case args.command == .Repl && arg == "serve" && !only_positional:
+				args.command = .Serve
+			case args.command == .Serve && arg == "token":
+				args.command = .Serve_Token
 			case args.command == .Repl && arg == "doctor" && !only_positional:
 				args.command = .Doctor
 			case args.command == .Repl && arg == "completion" && !only_positional:
@@ -103,7 +110,7 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 		has_inline := strings.contains(arg, "=")
 
 		switch name {
-		case "--provider", "--model", "--base-url", "--anthropic-base-url", "--context-tokens", "--max-turns", "--effort", "--resume", "--allow", "--deny", "--output":
+		case "--provider", "--model", "--base-url", "--anthropic-base-url", "--context-tokens", "--max-turns", "--effort", "--resume", "--allow", "--deny", "--output", "--port":
 			value := inline_value
 			if !has_inline {
 				i += 1
@@ -129,6 +136,7 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 				case "stream-json": args.output = .Stream_Json
 				case:               return {}, "--output is text, json or stream-json"
 				}
+			case "--port":               args.port = value
 			case "--allow":              append(&allow, value)
 			case "--deny":               append(&deny, value)
 			case "--anthropic-base-url": args.flags.anthropic_base_url = value
@@ -184,8 +192,11 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 	if args.setup && args.command != .Stdio {
 		return {}, "--setup is for 'openvoid stdio'"
 	}
-	if args.command == .Acp && (args.resume != "" || args.plain) {
-		return {}, "the editor chooses the session"
+	if args.port != "" && args.command != .Serve {
+		return {}, "--port is for 'openvoid serve'"
+	}
+	if (args.command == .Acp || args.command == .Serve) && (args.resume != "" || args.plain) {
+		return {}, "the editor or app chooses the session"
 	}
 	if args.fork && args.resume == "" {
 		return {}, "--fork needs --continue or --resume"
