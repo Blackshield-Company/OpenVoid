@@ -3,6 +3,12 @@
 OpenVoid lets a language model read files, change them and run commands. This
 page says what protects you, and what does not.
 
+## Reporting a problem
+
+Please report a way around these protections in private: "Report a vulnerability" on the
+[Security page](https://github.com/synthalorian/OpenVoid/security) of the repository.
+Leave real keys and private files out of the report.
+
 ## What can go wrong
 
 - **Prompt injection.** Text the model reads (a source file, a web page, the

@@ -1,0 +1,37 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      ODIN: dev-2026-10
+      ODIN_SHA256: c3c8b095621fd0c75f7f73e3a0829f1b4d45324225f20ba11ed8dc4da310a8ab
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Libraries and tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang libcurl4-openssl-dev zlib1g-dev bubblewrap python3
+          # Ubuntu 24.04 lets only listed programs make user namespaces, which bubblewrap needs.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Odin
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/odin.tar.gz" "https://github.com/odin-lang/Odin/releases/download/$ODIN/odin-linux-amd64-$ODIN.tar.gz"
+          echo "$ODIN_SHA256  $RUNNER_TEMP/odin.tar.gz" | sha256sum -c
+          mkdir "$RUNNER_TEMP/odin"
+          tar xzf "$RUNNER_TEMP/odin.tar.gz" -C "$RUNNER_TEMP/odin" --strip-components=1
+          echo "$RUNNER_TEMP/odin" >> "$GITHUB_PATH"
+      - run: ./build.sh build
+      - run: ./build/openvoid --version
+      - run: ./build.sh test
