@@ -54,8 +54,8 @@ mcp_servers_offer_and_run_tools :: proc(t: ^testing.T) {
 	testing.expect_value(t, specs[0].parameters, `{"properties":{"text":{"maxLength":500,"type":"string"}},"type":"object"}`)
 
 	result := call(&hub, "echo", "{\"text\":\n\"h\u00e9 \\\"x\\\"\"}")
-	testing.expect_value(t, result.output, "echo: h\u00e9 \"x\"\n[image content is not supported]")
-	testing.expect(t, !result.failed)
+	testing.expect_value(t, result.output, "echo: h\u00e9 \"x\"\nimage/png, 640 x 480 pixels\n[the picture is not valid base64]\n[audio content is not supported]")
+	testing.expect(t, !result.failed && len(result.images) == 1)
 
 	result = call(&hub, "environment")
 	testing.expect(t, strings.contains(result.output, `"EXTRA": "42"`), result.output)

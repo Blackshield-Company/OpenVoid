@@ -167,11 +167,17 @@ anthropic_encode :: proc(model: string, request: Request, allocator := context.a
 				write_plain_reply(&b, message)
 			}
 		case .User:
+			write_images(&b, message.images)
 			write_text_block(&b, message.content)
 		case .Tool:
 			strings.write_string(&b, `{"type":"tool_result","tool_use_id":`)
 			write_json_string(&b, message.tool_call_id)
-			if message.content != "" {
+			if len(message.images) > 0 {
+				strings.write_string(&b, `,"content":[`)
+				write_images(&b, message.images)
+				write_text_block(&b, message.content)
+				strings.write_byte(&b, ']')
+			} else if message.content != "" {
 				strings.write_string(&b, `,"content":`)
 				write_json_string(&b, message.content)
 			}
@@ -201,6 +207,18 @@ write_plain_reply :: proc(b: ^strings.Builder, message: Message) {
 		strings.write_string(b, `,"input":`)
 		strings.write_string(b, call.arguments)
 		strings.write_byte(b, '}')
+	}
+}
+
+// Each followed by a comma: text comes after them.
+@(private)
+write_images :: proc(b: ^strings.Builder, images: []Image) {
+	for image in images {
+		strings.write_string(b, `{"type":"image","source":{"type":"base64","media_type":`)
+		write_json_string(b, image.type)
+		strings.write_string(b, `,"data":"`)
+		strings.write_string(b, image.data)
+		strings.write_string(b, `"}},`)
 	}
 }
 

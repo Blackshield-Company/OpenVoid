@@ -19,7 +19,8 @@ tools_read_list_and_write :: proc(t: ^testing.T) {
 	gate := permissions.Gate{root = root, assume_yes = true}
 
 	result := run_tool(&gate, "list_dir", `{"path":"."}`)
-	testing.expect_value(t, result, tools.Result{output = "(empty directory)"})
+	testing.expect_value(t, result.output, "(empty directory)")
+	testing.expect(t, !result.failed)
 
 	result = run_tool(&gate, "write_file", `{"path":"sub/b.txt","content":"long content"}`)
 	testing.expect(t, !result.failed, result.output)
@@ -29,9 +30,11 @@ tools_read_list_and_write :: proc(t: ^testing.T) {
 
 	put(t, join(root, "a.txt"), "hello")
 	result = run_tool(&gate, "list_dir", `{"path":"."}`)
-	testing.expect_value(t, result, tools.Result{output = "a.txt\nsub/\n"})
+	testing.expect_value(t, result.output, "a.txt\nsub/\n")
+	testing.expect(t, !result.failed)
 	result = run_tool(&gate, "read_file", `{"path":"a.txt"}`)
-	testing.expect_value(t, result, tools.Result{output = "hello"})
+	testing.expect_value(t, result.output, "hello")
+	testing.expect(t, !result.failed)
 }
 
 @(test)
@@ -155,7 +158,8 @@ command_timeout_kills_the_whole_group :: proc(t: ^testing.T) {
 command_does_not_wait_for_background_processes :: proc(t: ^testing.T) {
 	start := time.tick_now()
 	result := tools.shell(make_dir(t), "sleep 30 & echo done", 20 * time.Second, context.temp_allocator)
-	testing.expect_value(t, result, tools.Result{output = "exit code: 0\ndone\n"})
+	testing.expect_value(t, result.output, "exit code: 0\ndone\n")
+	testing.expect(t, !result.failed)
 	testing.expect(t, time.tick_since(start) < 5 * time.Second)
 }
 

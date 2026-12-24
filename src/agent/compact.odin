@@ -26,20 +26,40 @@ context_limit :: proc(a: ^Agent) -> int {
 // About how many tokens the next request has: what the server counted last,
 // and an estimate on the high side for what was added since.
 context_used :: proc(a: ^Agent) -> int {
-	bytes := 0
+	bytes, tokens := 0, 0
 	for message in a.history[a.counted:] {
 		bytes += len(message.content) + len(message.tool_call_id)
+		for image in message.images {
+			tokens += provider.image_tokens(image)
+		}
 		for call in message.tool_calls {
 			bytes += len(call.name) + len(call.arguments)
 		}
 	}
-	return a.counted_tokens + bytes / 3
+	return a.counted_tokens + tokens + bytes / 3
 }
 
 @(private)
 is_nearly_full :: proc(a: ^Agent) -> bool {
 	// A short history cannot be shortened further.
-	return len(a.history) > 3 && context_used(a) > context_limit(a) / 100 * COMPACT_PERCENT
+	return len(a.history) > 3 && (has_many_images(a) || context_used(a) > context_limit(a) / 100 * COMPACT_PERCENT)
+}
+
+// Every request has all pictures again, and servers limit both their number and
+// the size of a request (Anthropic: 32 MB). Taking single ones out later would
+// change what the model has already answered to.
+@(private)
+has_many_images :: proc(a: ^Agent) -> bool {
+	MAX_IMAGES :: 20
+	MAX_IMAGE_BYTES :: 20_000_000
+	count, bytes := 0, 0
+	for message in a.history {
+		count += len(message.images)
+		for image in message.images {
+			bytes += len(image.data)
+		}
+	}
+	return count > MAX_IMAGES || bytes > MAX_IMAGE_BYTES
 }
 
 // Replaces the conversation with a summary written by the model. On an error
@@ -102,7 +122,7 @@ rewind :: proc(a: ^Agent, index: int) {
 	if a.counted > index {
 		a.counted, a.counted_tokens = 0, 0
 	}
-	a.last_call, a.repeats, a.news = "", 0, ""
+	a.last_call, a.repeats, a.news, a.shown = "", 0, "", nil
 	if a.session != nil && !a.session_failed {
 		check_session(a, session.write_drop(a.session, count))
 	}
@@ -110,7 +130,7 @@ rewind :: proc(a: ^Agent, index: int) {
 
 // Goes on with another conversation. The transcript is up to the caller.
 replace_history :: proc(a: ^Agent, messages: []provider.Message) -> runtime.Allocator_Error {
-	a.news = ""
+	a.news, a.shown = "", nil
 	return start_over(a, messages)
 }
 
@@ -127,8 +147,9 @@ start_over :: proc(a: ^Agent, messages: []provider.Message) -> runtime.Allocator
 			append(&history, clone_message(message, allocator))
 		}
 		news := strings.clone(a.news, allocator)
+		shown := clone_images(a.shown, allocator)
 		virtual.arena_destroy(&a.arena)
-		a.news = news
+		a.news, a.shown = news, shown
 		a.history = history
 	}
 	a.arena = fresh
@@ -148,9 +169,23 @@ clone_message :: proc(message: provider.Message, allocator: runtime.Allocator) -
 	result.typed = strings.clone(message.typed, allocator)
 	result.native = strings.clone(message.native, allocator)
 	result.reasoning = strings.clone(message.reasoning, allocator)
+	result.images = clone_images(message.images, allocator)
 	result.tool_calls = make([]provider.Tool_Call, len(message.tool_calls), allocator)
 	for call, i in message.tool_calls {
 		result.tool_calls[i] = {strings.clone(call.id, allocator), strings.clone(call.name, allocator), strings.clone(call.arguments, allocator)}
+	}
+	return result
+}
+
+@(private)
+clone_images :: proc(images: []provider.Image, allocator: runtime.Allocator) -> []provider.Image {
+	if len(images) == 0 {
+		return nil
+	}
+	result := make([]provider.Image, len(images), allocator)
+	for image, i in images {
+		result[i] = image
+		result[i].type, result[i].data = strings.clone(image.type, allocator), strings.clone(image.data, allocator)
 	}
 	return result
 }

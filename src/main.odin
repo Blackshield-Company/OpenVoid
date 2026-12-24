@@ -363,15 +363,16 @@ run :: proc() -> int {
 		if expanded, is_skill := skills.expand(&library, prompt, startup); is_skill {
 			prompt = expanded
 		}
+		pictures: []provider.Image
 		if args.prompt != "-" { // piped text is data
-			prompt = agent.attach(&gate, prompt, startup)
+			prompt, pictures = agent.attach(&gate, prompt, startup, typed = typed == prompt)
 		}
 		if ui.output == .Stream_Json {
 			id := session.id(&transcript) if session_err == nil else ""
 			emit({type = "start", session = id, workspace = root, model = models.current(&available).model})
 		}
 		started := time.tick_now()
-		err := agent.run(&a, prompt, typed)
+		err := agent.run(&a, prompt, typed, pictures)
 		code := report(&ui, err)
 		if ui.output != .Text {
 			emit_result(&ui, &a, err, code, time.tick_since(started))

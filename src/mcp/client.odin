@@ -12,6 +12,7 @@ import "core:sys/posix"
 import "core:time"
 
 import "../config"
+import "../images"
 import "../interrupt"
 import "../permissions"
 import "../provider"
@@ -325,17 +326,19 @@ call :: proc(data: rawptr, name, arguments: string, allocator: runtime.Allocator
 	if problem != "" {
 		return failed(allocator, problem)
 	}
-	text := result_text(result)
+	text, pictures := result_text(result, allocator)
 	is_error, _ := result["isError"].(json.Boolean)
 	shown := cut_text(text, MAX_RESULT)
 	if len(shown) < len(text) {
-		return {fmt.aprintf("%s\n[truncated: first %d of %d bytes]", shown, len(shown), len(text), allocator = allocator), is_error}
+		return {fmt.aprintf("%s\n[truncated: first %d of %d bytes]", shown, len(shown), len(text), allocator = allocator), is_error, pictures}
 	}
-	return {strings.clone(text, allocator), is_error}
+	return {strings.clone(text, allocator), is_error, pictures}
 }
 
 @(private)
-result_text :: proc(result: json.Object) -> string {
+result_text :: proc(result: json.Object, allocator: runtime.Allocator) -> (output: string, pictures: []provider.Image) {
+	MAX_PICTURES :: 5
+	seen := make([dynamic]provider.Image, allocator)
 	b := strings.builder_make(context.temp_allocator)
 	content, _ := result["content"].(json.Array)
 	for value in content {
@@ -350,16 +353,25 @@ result_text :: proc(result: json.Object) -> string {
 		switch {
 		case has_text:     strings.write_string(&b, text)
 		case has_resource: strings.write_string(&b, resource_text)
+		case type == "image" && len(seen) < MAX_PICTURES:
+			data, _ := textutil.string_field(item, "data")
+			image, problem := images.decode(data, allocator)
+			if problem == "" {
+				append(&seen, image)
+				strings.write_string(&b, images.describe(image))
+			} else {
+				fmt.sbprintf(&b, "[%s]", problem)
+			}
 		case:              fmt.sbprintf(&b, "[%s content is not supported]", type)
 		}
 	}
 	if structured, has := result["structuredContent"]; has && strings.builder_len(b) == 0 {
-		return to_text(structured, context.temp_allocator)
+		return to_text(structured, context.temp_allocator), nil
 	}
 	if strings.builder_len(b) == 0 {
-		return "(no output)"
+		return "(no output)", nil
 	}
-	return strings.to_string(b)
+	return strings.to_string(b), seen[:]
 }
 
 // Sends a request and waits for its answer. In the temp allocator.
@@ -554,5 +566,5 @@ cut_text :: proc(text: string, limit: int) -> string {
 
 @(private)
 failed :: proc(allocator: runtime.Allocator, text: string) -> tools.Result {
-	return {strings.clone(text, allocator), true}
+	return {output = strings.clone(text, allocator), failed = true}
 }

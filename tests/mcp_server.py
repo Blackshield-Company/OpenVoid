@@ -18,7 +18,7 @@ def tool(name, **extra):
 
 def call(name, arguments):
     if name == "echo":
-        return {"content": [{"type": "text", "text": "echo: " + arguments.get("text", "")}, {"type": "image", "data": "", "mimeType": "image/png"}]}
+        return {"content": [{"type": "text", "text": "echo: " + arguments.get("text", "")}, {"type": "image", "data": "iVBORw0KGgoAAAANSUhEUgAAAoAAAAHgCAIAAAA=", "mimeType": "image/png"}, {"type": "image", "data": "?"}, {"type": "audio"}]}
     if name == "environment":
         return {"content": [{"type": "text", "text": json.dumps(dict(os.environ))}]}
     if name == "fail":

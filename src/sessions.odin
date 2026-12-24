@@ -25,7 +25,8 @@ Mark :: struct {
 // Sends a prompt to the model and remembers what it takes to go back.
 ask_model :: proc(s: ^Interactive, prompt, typed: string) -> provider.Error {
 	undo.begin_prompt(s.journal)
-	err := agent.run(s.agent, prompt, typed)
+	err := agent.run(s.agent, prompt, typed, s.images)
+	s.images = nil
 	if s.agent.prompt_at > 0 {
 		append(&s.marks, Mark{s.agent.generation, s.agent.prompt_at, s.journal.prompt})
 	}

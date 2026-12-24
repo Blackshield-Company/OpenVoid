@@ -17,8 +17,10 @@ ATTACHED :: "\n\nAttached by the user:\n"
 
 // Adds the files and folders that the prompt names as @path. What is no path in
 // the workspace stays plain text. Reads through the tools, so their rules for
-// credentials and .env files hold here too.
-attach :: proc(gate: ^permissions.Gate, prompt: string, allocator := context.allocator) -> string {
+// credentials and .env files hold here too. If the user `typed` the prompt, it
+// may also name pictures elsewhere.
+attach :: proc(gate: ^permissions.Gate, prompt: string, allocator := context.allocator, typed := false) -> (text: string, images: []provider.Image) {
+	pictures := make([dynamic]provider.Image, allocator)
 	b := strings.builder_make(allocator)
 	strings.write_string(&b, prompt)
 	seen := make([dynamic]string, context.temp_allocator)
@@ -34,6 +36,19 @@ attach :: proc(gate: ^permissions.Gate, prompt: string, allocator := context.all
 			path = strings.trim_right(path, ".,;:!?)\"'")
 			full, err = permissions.resolve(gate, path, context.temp_allocator)
 			if err != .None || !os.exists(full) {
+				if !typed {
+					continue
+				}
+				result, found := tools.outside_image(gate, word[1:], allocator)
+				path = word[1:] if found else path
+				if !found {
+					result, found = tools.outside_image(gate, path, allocator)
+				}
+				if found {
+					append(&seen, path)
+					write_attachment(&b, len(seen) == 1, path, result)
+					append(&pictures, ..result.images)
+				}
 				continue
 			}
 		}
@@ -45,13 +60,19 @@ attach :: proc(gate: ^permissions.Gate, prompt: string, allocator := context.all
 		append(&seen, full)
 		tool := "list_dir" if os.is_directory(full) else "read_file"
 		arguments, _ := json.marshal(struct{path: string}{path}, allocator = context.temp_allocator)
-		result := tools.execute(gate, tool, string(arguments), context.temp_allocator)
-		if len(seen) == 1 {
-			strings.write_string(&b, ATTACHED)
-		}
-		fmt.sbprintf(&b, "\n=== %s%s ===\n%s\n", path, " (not readable)" if result.failed else "", result.output)
+		result := tools.execute(gate, tool, string(arguments), allocator)
+		write_attachment(&b, len(seen) == 1, path, result)
+		append(&pictures, ..result.images)
 	}
-	return strings.to_string(b)
+	return strings.to_string(b), pictures[:]
+}
+
+@(private)
+write_attachment :: proc(b: ^strings.Builder, first: bool, path: string, result: tools.Result) {
+	if first {
+		strings.write_string(b, ATTACHED)
+	}
+	fmt.sbprintf(b, "\n=== %s%s ===\n%s\n", path, " (not readable)" if result.failed else "", result.output)
 }
 
 // What the user typed, without the attachments.

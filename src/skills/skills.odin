@@ -125,23 +125,23 @@ call :: proc(data: rawptr, name, arguments: string, allocator: runtime.Allocator
 	args, ok := textutil.parse_object(arguments, context.temp_allocator)
 	wanted, has_name := textutil.string_field(args, "name")
 	if !ok || !has_name {
-		return {strings.clone("missing string argument \"name\"", allocator), true}
+		return {output = strings.clone("missing string argument \"name\"", allocator), failed = true}
 	}
 	skill := find(library, wanted)
 	if skill == nil {
-		return {fmt.aprintf("there is no skill %q", wanted, allocator = allocator), true}
+		return {output = fmt.aprintf("there is no skill %q", wanted, allocator = allocator), failed = true}
 	}
 	file := "SKILL.md"
 	if value, given := args["file"]; given {
 		is_string: bool
 		file, is_string = value.(json.String)
 		if !is_string {
-			return {strings.clone("\"file\" must be a string", allocator), true}
+			return {output = strings.clone("\"file\" must be a string", allocator), failed = true}
 		}
 	}
 	text, problem := read(skill, file)
 	if problem != "" {
-		return {strings.clone(problem, allocator), true}
+		return {output = strings.clone(problem, allocator), failed = true}
 	}
 	return {output = strings.clone(text, allocator)}
 }

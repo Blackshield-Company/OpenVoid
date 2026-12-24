@@ -148,13 +148,13 @@ call :: proc(data: rawptr, name, arguments: string, allocator: runtime.Allocator
 	args, _ := textutil.parse_object(arguments, context.temp_allocator)
 	note, ok := textutil.string_field(args, "note")
 	if !ok || strings.trim_space(note) == "" {
-		return {strings.clone("missing string argument \"note\"", allocator), true}
+		return {output = strings.clone("missing string argument \"note\"", allocator), failed = true}
 	}
 	if denied, allowed := tools.approve(book.gate, name, note, fmt.tprintf("Keep this note for later sessions in this folder?\n%s", note), allocator); !allowed {
 		return denied
 	}
 	if problem := add(book, note); problem != "" {
-		return {strings.clone(problem, allocator), true}
+		return {output = strings.clone(problem, allocator), failed = true}
 	}
 	return {output = strings.clone("Noted for later sessions.", allocator)}
 }

@@ -67,6 +67,7 @@ With `run`, the answer goes to stdout and everything else to stderr. Exit codes:
 | Esc, Ctrl-C | stop the reply or command; prompts that waited come back for editing |
 | Shift-Tab | from asking to accepting edits to plan mode, and back |
 | Tab | complete a command, a skill or an `@path` |
+| Ctrl-V | the same as `/paste`; Ctrl-Shift-V pastes text |
 | Ctrl-O | show everything: thoughts, whole results and changes |
 | Page Up, Page Down, wheel | scroll; hold Shift to select text with the mouse |
 | Up, Down | move between lines, then through earlier prompts |
@@ -97,6 +98,7 @@ only Ctrl-C and a `\` at the end of a line work.
 | `/usage` | tokens used since the start, by model |
 | `/init` | let the model write `AGENTS.md` for this project, or improve it |
 | `/notes`, `/notes add <text>`, `/notes remove <number>` | [notes](#notes) about this project |
+| `/paste` | show the model the picture in the clipboard, with your next prompt |
 | `/jobs`, `/jobs stop <number>` | list commands in the background, or end one |
 | `/skills`, `/mcp` | list skills, your own commands and agents, or MCP servers and their tools |
 | `/status`, `/help`, `/exit` | |
@@ -109,6 +111,18 @@ A Markdown file is a command of your own: `~/.config/openvoid/commands/fix.md`
 becomes `/fix`. Projects can have some in `.agents/commands`, `.claude/commands` or
 `.opencode/commands`. `$ARGUMENTS` and `$1` to `$9` stand for what you type after
 the name. Shell commands inside such a file are not run.
+
+### Pictures
+
+The model sees PNG, JPEG, GIF and WebP pictures, if it can: name one as `@shot.png`,
+press Ctrl-V or type `/paste` for the one in the clipboard (needs `wl-paste` or
+`xclip`), or let it read one with `read_file`. MCP tools may return pictures too.
+`@/tmp/shot.png` and `@~/Pictures/shot.png` also work for pictures outside the
+workspace, after a question. At most 3.7 MB and 8000 pixels a side.
+
+If the server does not take pictures, OpenVoid says so and goes on without them.
+They are kept in the [session](#sessions). After more than 20 of them the
+conversation is summarized, because every request sends all of them again.
 
 ## Trust
 

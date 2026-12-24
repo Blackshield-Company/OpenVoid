@@ -14,6 +14,7 @@ import "../textutil"
 Result :: struct {
 	output: string,
 	failed: bool,
+	images: []provider.Image, // for the model, besides `output`
 }
 
 // Tools that come from elsewhere. `call` must ask the gate itself.
@@ -33,7 +34,7 @@ BUILTIN := [?]Tool {
 	{
 		spec = {
 			name = "read_file",
-			description = "Read a text file in the workspace. Long files come in parts: go on with offset.",
+			description = "Read a text file in the workspace, or look at a picture (PNG, JPEG, GIF, WebP). Long files come in parts: go on with offset.",
 			parameters = `{"type":"object","properties":{"path":{"type":"string","description":"File path, relative to the workspace"},"offset":{"type":"integer","description":"First line to read, starting at 1"},"limit":{"type":"integer","description":"Number of lines"}},"required":["path"]}`,
 		},
 		run = read_file,

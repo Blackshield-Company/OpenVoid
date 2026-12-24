@@ -9,6 +9,9 @@ import "../provider"
 to_markdown :: proc(messages: []provider.Message, allocator := context.allocator) -> string {
 	b := strings.builder_make(allocator)
 	for message in messages {
+		defer for image in message.images {
+			fmt.sbprintf(&b, "(Picture: %s, %d x %d pixels)\n\n", image.type, image.width, image.height)
+		}
 		switch message.role {
 		case .System:
 		case .User:

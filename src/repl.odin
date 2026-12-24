@@ -1,17 +1,20 @@
 package main
 
 import "core:fmt"
+import "core:os"
 import "core:strconv"
 import "core:strings"
 import "core:time"
 
 import "agent"
 import "config"
+import "images"
 import "interrupt"
 import "mcp"
 import "models"
 import "notes"
 import "permissions"
+import "provider"
 import "skills"
 import "textutil"
 import "tools"
@@ -37,9 +40,10 @@ REPL_HELP :: `/help     this list
 /skills   skills, your own commands (/name uses one) and your own agents
 /mcp      MCP servers and their tools
 /jobs     commands in the background; /jobs stop NUMBER ends one
+/paste    show the model the picture in the clipboard, with your next prompt
 /exit     quit (also Ctrl-D)
 !command  run a command yourself; the model sees its output with your next prompt
-@path     add a file or folder to the prompt
+@path     add a file, a folder or a picture to the prompt
 Ctrl-C stops a reply. End a line with \ to go on in the next one.`
 
 INIT_PROMPT :: "Write an AGENTS.md at the top of this project: what a coding agent has to know before it works here. " +
@@ -62,6 +66,7 @@ Interactive :: struct {
 	book:    ^notes.Book,
 	home:    string,
 	marks:   [dynamic]Mark,
+	images:  []provider.Image, // of the prompt that `run_line` returned; in the temp allocator
 	reshow:  bool,   // a command replaced the conversation; the screen should follow
 	draft:   string, // a command gives this prompt back; in the temp allocator
 }
@@ -162,6 +167,8 @@ run_line :: proc(s: ^Interactive, line: string) -> (action: Line_Action, said, p
 		show_servers(&b, s.hub)
 	case "/undo":
 		show_undo(&b, a, s.journal)
+	case "/paste":
+		strings.write_string(&b, paste_command(s))
 	case "/init":
 		return .Prompt, "", INIT_PROMPT
 	case "/fork":
@@ -184,11 +191,13 @@ run_line :: proc(s: ^Interactive, line: string) -> (action: Line_Action, said, p
 	case:
 		expanded, is_skill := skills.expand(s.library, line, context.temp_allocator)
 		if is_skill {
-			return .Prompt, "", agent.attach(a.gate, expanded, context.temp_allocator)
+			prompt, s.images = agent.attach(a.gate, expanded, context.temp_allocator)
+			return .Prompt, "", prompt
 		}
 		// A path such as /etc/hosts is no command.
 		if line[0] != '/' || strings.contains_any(line[1:], "/ \n") {
-			return .Prompt, "", agent.attach(a.gate, line, context.temp_allocator)
+			prompt, s.images = agent.attach(a.gate, line, context.temp_allocator, typed = true)
+			return .Prompt, "", prompt
 		}
 		fmt.sbprintf(&b, "Unknown command %s; /help lists them.", textutil.printable_line(line, context.temp_allocator))
 	}
@@ -205,6 +214,28 @@ run_own_command :: proc(s: ^Interactive, command: string) -> string {
 	agent.tell(s.agent, fmt.tprintf("(The user ran this command: %s\n%s)", command, output))
 	state: textutil.Strip_State
 	return textutil.strip_controls(&state, output, context.temp_allocator)
+}
+
+@(private = "file")
+paste_command :: proc(s: ^Interactive) -> string {
+	COMMANDS := [?][]string {
+		{"/usr/bin/timeout", "5", "wl-paste", "--no-newline", "--type", "image/png"},
+		{"/usr/bin/timeout", "5", "xclip", "-selection", "clipboard", "-target", "image/png", "-out"},
+	}
+	problem := "There is no picture in the clipboard. This needs wl-paste (Wayland) or xclip (X11)."
+	for command in COMMANDS {
+		state, data, _, err := os.process_exec({command = command}, context.temp_allocator)
+		if err != nil || !state.success || len(data) == 0 {
+			continue
+		}
+		image, fault := images.encode(data, context.temp_allocator)
+		if fault == "" {
+			agent.show(s.agent, image)
+			return fmt.tprintf("Your next prompt has this picture: %s", images.describe(image))
+		}
+		problem = fault
+	}
+	return problem
 }
 
 @(private = "file")

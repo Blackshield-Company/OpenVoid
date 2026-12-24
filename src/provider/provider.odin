@@ -14,9 +14,23 @@ Tool_Call :: struct {
 	arguments: string, // JSON object text, as written by the model
 }
 
+// A picture that goes to the model, see package images.
+Image :: struct {
+	type:   string, // such as "image/png"
+	data:   string, // base64
+	width:  int,
+	height: int,
+}
+
+// About how many tokens a picture costs, on the high side.
+image_tokens :: proc(image: Image) -> int {
+	return min(image.width * image.height / 750 + 1, 5000)
+}
+
 Message :: struct {
 	role:         Role,
 	content:      string,
+	images:       []Image,     // User and Tool only
 	tool_calls:   []Tool_Call, // Assistant only
 	tool_call_id: string,      // Tool only: the call this answers
 	failed:       bool,        // Tool only: the call failed

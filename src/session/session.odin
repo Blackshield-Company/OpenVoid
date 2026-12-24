@@ -94,7 +94,7 @@ write_message :: proc(s: ^Session, message: provider.Message) -> os.Error {
 			arguments = clean(s, call.arguments),
 		}
 	}
-	return write(s, Message_Record {
+	write(s, Message_Record {
 		time         = timestamp(),
 		type         = "message",
 		role         = provider.role_name(message.role),
@@ -104,7 +104,28 @@ write_message :: proc(s: ^Session, message: provider.Message) -> os.Error {
 		tool_calls   = calls,
 		tool_call_id = clean(s, message.tool_call_id),
 		status       = "error" if message.failed else "",
-	})
+	}) or_return
+	// Records of their own: the first message must stay short, see `summarize`.
+	for image in message.images {
+		write(s, Image_Record{timestamp(), "image", image.type, image.data, image.width, image.height}) or_return
+	}
+	return nil
+}
+
+// A picture of the message before it.
+@(private)
+Image_Record :: struct {
+	time:   string,
+	type:   string,
+	media:  string,
+	data:   string,
+	width:  int,
+	height: int,
+}
+
+// Records that the pictures of the last `count` messages are gone.
+write_no_images :: proc(s: ^Session, count: int) -> os.Error {
+	return write(s, Drop_Record{timestamp(), "no_images", count})
 }
 
 // Records that the last `count` messages are gone.

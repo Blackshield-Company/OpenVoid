@@ -71,6 +71,7 @@ Agent :: struct {
 	prompt_at:      int, // index of the latest prompt in the history, 0 if it is gone
 	generation:     int, // changes when the history is replaced
 	news:           string, // goes in front of the next prompt
+	shown:          []provider.Image, // go with the next prompt
 }
 
 @(private)
@@ -143,9 +144,20 @@ tell :: proc(a: ^Agent, news: string) {
 	a.news = strings.concatenate({a.news, news, "\n\n"}, virtual.arena_allocator(&a.arena))
 }
 
+// Shows the model a picture with the next prompt.
+show :: proc(a: ^Agent, image: provider.Image) {
+	a.shown = join_images(a, a.shown, {image})
+}
+
+@(private)
+join_images :: proc(a: ^Agent, first, second: []provider.Image) -> []provider.Image {
+	both := slice.concatenate([][]provider.Image{first, second}, context.temp_allocator)
+	return clone_images(both, virtual.arena_allocator(&a.arena))
+}
+
 // Handles one user prompt. `typed` is what the user wrote, if the prompt has
 // more. The error message lives as long as the agent.
-run :: proc(a: ^Agent, prompt: string, typed := "") -> provider.Error {
+run :: proc(a: ^Agent, prompt: string, typed := "", images: []provider.Image = nil) -> provider.Error {
 	a.last_call, a.repeats, a.nudges, a.worked = "", 0, 0, false
 	if err := make_room(a); err.kind != .None {
 		return err
@@ -158,7 +170,7 @@ run :: proc(a: ^Agent, prompt: string, typed := "") -> provider.Error {
 		text = fmt.tprintf("%s%s%s", a.news, PLAN_NOTE if planning else "", prompt)
 	}
 	a.prompt_at = before
-	add(a, {role = .User, content = valid_text(a, text), typed = "" if typed == text else valid_text(a, typed)})
+	add(a, {role = .User, content = valid_text(a, text), typed = "" if typed == text else valid_text(a, typed), images = join_images(a, a.shown, images)})
 
 	complaints := 0
 	for turn in 0 ..< a.max_turns {
@@ -178,10 +190,10 @@ run :: proc(a: ^Agent, prompt: string, typed := "") -> provider.Error {
 				}
 				return err
 			}
-			a.news = ""
+			a.news, a.shown = "", nil
 			return err
 		}
-		a.news = ""
+		a.news, a.shown = "", nil
 		if done {
 			if planning || a.helper || !a.worked {
 				return {}
@@ -240,7 +252,15 @@ step :: proc(a: ^Agent) -> (done: bool, err: provider.Error) {
 
 	sink := provider.Sink{a.observer.data, a.observer.text, a.observer.warning}
 	message: provider.Message
-	message, err = a.model.complete(a.model.data, {a.history[:], a.specs, a.max_thinking * BYTES_PER_TOKEN}, sink, allocator)
+	for {
+		message, err = a.model.complete(a.model.data, {a.history[:], a.specs, a.max_thinking * BYTES_PER_TOKEN}, sink, allocator)
+		if !provider.is_about_images(err) || !take_images_back(a) {
+			break
+		}
+		if a.observer.warning != nil {
+			a.observer.warning(a.observer.data, fmt.tprintf("%s; going on without the pictures", err.message))
+		}
+	}
 	if err.kind != .None {
 		return
 	}
@@ -323,7 +343,7 @@ run_calls :: proc(a: ^Agent, calls: []provider.Tool_Call) {
 			}
 		}
 		content := fmt.tprintf("error: %s", result.output) if result.failed else result.output
-		add(a, {role = .Tool, content = valid_text(a, content), tool_call_id = call.id, failed = result.failed})
+		add(a, {role = .Tool, content = valid_text(a, content), tool_call_id = call.id, failed = result.failed, images = clone_images(result.images, virtual.arena_allocator(&a.arena))})
 	}
 }
 
@@ -344,6 +364,37 @@ execute_call :: proc(a: ^Agent, call: provider.Tool_Call) -> tools.Result {
 		return source.call(source.data, call.name, call.arguments, context.temp_allocator)
 	}
 	return tools.execute(a.gate, call.name, call.arguments, context.temp_allocator)
+}
+
+// Takes out the pictures that the server refused: those since the last answer,
+// or else all of them, which another model may have seen.
+@(private)
+take_images_back :: proc(a: ^Agent) -> (any_left: bool) {
+	first := len(a.history)
+	for first > 1 && a.history[first - 1].role != .Assistant {
+		first -= 1
+	}
+	has_images :: proc(messages: []provider.Message) -> bool {
+		for message in messages {
+			if len(message.images) > 0 {
+				return true
+			}
+		}
+		return false
+	}
+	if !has_images(a.history[first:]) {
+		first = 1
+		if !has_images(a.history[first:]) {
+			return false
+		}
+	}
+	for &message in a.history[first:] {
+		provider.remove_images(&message, virtual.arena_allocator(&a.arena))
+	}
+	if a.session != nil && !a.session_failed {
+		check_session(a, session.write_no_images(a.session, len(a.history) - first))
+	}
+	return true
 }
 
 // Asks a model that got lost in thought to act. It gets the end of its thoughts

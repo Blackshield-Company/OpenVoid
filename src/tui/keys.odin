@@ -11,6 +11,7 @@ Key_Kind :: enum {
 	Unknown,
 	Text, // typed characters
 	Paste,
+	Paste_Image,
 	Enter,
 	Newline,
 	Tab,
@@ -113,6 +114,7 @@ decode :: proc(d: ^Decoder, data: []byte, quiet: bool) -> (key: Key, length: int
 	case 0x0f: return {kind = .Details}, 1
 	case 0x10: return {kind = .Up}, 1
 	case 0x15: return {kind = .Delete_To_Start}, 1
+	case 0x16: return {kind = .Paste_Image}, 1
 	case 0x17: return {kind = .Delete_Word}, 1
 	case 0x1a: return {kind = .Suspend}, 1
 	case 0x00 ..< 0x20: return {}, 1

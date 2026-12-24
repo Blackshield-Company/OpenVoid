@@ -105,6 +105,31 @@ http_failure :: proc(reply: Http_Reply) -> (failure: Failure) {
 	return
 }
 
+// What the model reads instead of pictures that its server did not take.
+IMAGES_REFUSED :: "\n[The server did not accept the pictures, so you cannot see them.]"
+
+remove_images :: proc(message: ^Message, allocator := context.allocator) {
+	if len(message.images) > 0 {
+		message.content = strings.concatenate({message.content, IMAGES_REFUSED}, allocator)
+		message.images = nil
+	}
+}
+
+// Whether an error of `complete` probably means that this model or server takes
+// no pictures. Servers have no common code for it.
+is_about_images :: proc(err: Error) -> bool {
+	if err.kind != .Failed || !strings.has_prefix(err.message, "HTTP 4") && !strings.has_prefix(err.message, "HTTP 500") {
+		return false
+	}
+	text := strings.to_lower(err.message, context.temp_allocator)
+	for word in ([]string{"image", "content", "multimodal", "vision"}) {
+		if strings.contains(text, word) {
+			return true
+		}
+	}
+	return false
+}
+
 @(private)
 is_busy :: proc(error_type: string) -> bool {
 	return error_type == "overloaded_error" || error_type == "rate_limit_error"

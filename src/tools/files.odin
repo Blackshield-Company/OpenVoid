@@ -1,13 +1,16 @@
 package tools
 
 import "base:runtime"
+import "core:bytes"
 import "core:encoding/json"
 import "core:fmt"
 import "core:os"
 import "core:slice"
 import "core:strings"
 
+import "../images"
 import "../permissions"
+import "../provider"
 import "../textutil"
 
 MAX_READ_BYTES  :: 64 * 1024
@@ -32,11 +35,55 @@ read_file :: proc(gate: ^permissions.Gate, args: json.Object, allocator: runtime
 			return denied
 		}
 	}
-	data, problem := read_text(path, MAX_EDIT_BYTES)
+	data, problem := read_bytes(path, MAX_EDIT_BYTES)
 	if problem != "" {
 		return failure(allocator, "%s", problem)
 	}
+	if _, _, _, is_image := images.identify(data); is_image {
+		return image_result(data, allocator)
+	}
+	if bytes.index_byte(data, 0) >= 0 {
+		return failure(allocator, "file is binary")
+	}
 	return {output = page(string(data), first, limit, allocator)}
+}
+
+@(private)
+image_result :: proc(data: []byte, allocator: runtime.Allocator) -> Result {
+	image, problem := images.encode(data, allocator)
+	if problem != "" {
+		return failure(allocator, "%s", problem)
+	}
+	return {output = strings.clone(images.describe(image), allocator), images = slice.clone([]provider.Image{image}, allocator)}
+}
+
+// A picture that the user named, by a path from / or ~/. It may be outside the
+// workspace, as screenshots are, so the user is asked. `found` is false for
+// everything else.
+outside_image :: proc(gate: ^permissions.Gate, name: string, allocator: runtime.Allocator) -> (result: Result, found: bool) {
+	name := name
+	if strings.has_prefix(name, "~/") {
+		name = strings.concatenate({gate.home, name[1:]}, context.temp_allocator)
+	}
+	if !strings.has_prefix(name, "/") {
+		return
+	}
+	path, exists := permissions.canonical(name, context.temp_allocator)
+	if !exists || permissions.holds_credentials(gate, path) || permissions.judge(gate, "read_file", path) == .Deny {
+		return
+	}
+	data, problem := read_bytes(path, MAX_EDIT_BYTES)
+	if problem != "" {
+		return
+	}
+	if _, _, _, is_image := images.identify(data); !is_image {
+		return
+	}
+	question := fmt.tprintf("Send this picture to the model?\n%s", textutil.printable_line(path, context.temp_allocator))
+	if decision := permissions.authorize(gate, {subject = path, question = question, reading = true}); decision != .Allowed {
+		return failure(allocator, "%s", permissions.decision_message(decision)), true
+	}
+	return image_result(data, allocator), true
 }
 
 // Cuts lines out of a text, at most MAX_READ_BYTES, and says how to go on.

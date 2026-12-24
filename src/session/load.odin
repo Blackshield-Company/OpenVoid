@@ -164,6 +164,27 @@ parse_messages :: proc(data: string, allocator := context.allocator) -> []provid
 			resize(&messages, len(messages) - int(clamp(count, 0, f64(len(messages)))))
 			continue
 		}
+		if type == "image" && len(messages) > 0 {
+			last := &messages[len(messages) - 1]
+			media, _ := textutil.string_field(record, "media")
+			image_data, has_data := textutil.string_field(record, "data")
+			width, _ := record["width"].(json.Float)
+			height, _ := record["height"].(json.Float)
+			if has_data && last.role != .Assistant {
+				images := make([]provider.Image, len(last.images) + 1, allocator)
+				copy(images, last.images)
+				images[len(last.images)] = {media, image_data, int(width), int(height)}
+				last.images = images
+			}
+			continue
+		}
+		if type == "no_images" {
+			count, _ := record["count"].(json.Float)
+			for &message in messages[len(messages) - int(clamp(count, 0, f64(len(messages)))):] {
+				provider.remove_images(&message, allocator)
+			}
+			continue
+		}
 		if type != "message" {
 			continue
 		}

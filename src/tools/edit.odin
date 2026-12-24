@@ -294,6 +294,15 @@ edit_preview :: proc(edit: Edit) -> string {
 // Reads a whole text file into the temp allocator.
 @(private)
 read_text :: proc(path: string, limit: int) -> (data: []byte, problem: string) {
+	data, problem = read_bytes(path, limit)
+	if problem == "" && bytes.index_byte(data, 0) >= 0 {
+		return nil, "file is binary"
+	}
+	return
+}
+
+@(private)
+read_bytes :: proc(path: string, limit: int) -> (data: []byte, problem: string) {
 	info, stat_err := os.stat(path, context.temp_allocator)
 	if stat_err != nil {
 		return nil, fmt.tprintf("cannot read file: %s", os.error_string(stat_err))
@@ -317,9 +326,6 @@ read_text :: proc(path: string, limit: int) -> (data: []byte, problem: string) {
 	data, read_err = os.read_entire_file(file, context.temp_allocator)
 	if read_err != nil {
 		return nil, fmt.tprintf("cannot read file: %s", os.error_string(read_err))
-	}
-	if bytes.index_byte(data, 0) >= 0 {
-		return nil, "file is binary"
 	}
 	return data, ""
 }

@@ -72,7 +72,7 @@ helpers :: proc(h: ^Helpers, allocator := context.allocator) -> tools.External {
 call_helper :: proc(data: rawptr, name, arguments: string, allocator: runtime.Allocator) -> tools.Result {
 	job, problem := prepare_helper((^Helpers)(data), name, arguments)
 	if problem != "" {
-		return {strings.clone(problem, allocator), true}
+		return {output = strings.clone(problem, allocator), failed = true}
 	}
 	// A model of its own needs a connection of its own.
 	model: provider.Provider
@@ -179,15 +179,15 @@ run_helper :: proc(job: ^Helper_Job, allocator: runtime.Allocator) -> tools.Resu
 	}
 	helper: Agent
 	if init(&helper, job.options) != nil {
-		return {strings.clone("out of memory", allocator), true}
+		return {output = strings.clone("out of memory", allocator), failed = true}
 	}
 	defer destroy(&helper)
 	if err := run(&helper, job.task); err.kind != .None {
-		return {strings.concatenate({"the helper failed: ", err.message}, allocator), true}
+		return {output = strings.concatenate({"the helper failed: ", err.message}, allocator), failed = true}
 	}
 	answer := strings.trim_space(helper.history[len(helper.history) - 1].content)
 	if answer == "" {
-		return {strings.clone("the helper gave no answer", allocator), true}
+		return {output = strings.clone("the helper gave no answer", allocator), failed = true}
 	}
 	return {output = strings.clone(answer, allocator)}
 }
@@ -230,7 +230,7 @@ run_together :: proc(a: ^Agent, calls: []provider.Tool_Call, results: []tools.Re
 		}
 		if !connected {
 			job.options.model = {}
-			job.result = {strings.clone("the helper has no connection to the model", heap), true}
+			job.result = {output = strings.clone("the helper has no connection to the model", heap), failed = true}
 			continue
 		}
 		job.said = make([dynamic]Remark, heap)
@@ -266,7 +266,7 @@ run_together :: proc(a: ^Agent, calls: []provider.Tool_Call, results: []tools.Re
 		if job.options.model.destroy != nil {
 			job.options.model.destroy(job.options.model.data)
 		}
-		results[i] = {strings.clone(job.result.output, context.temp_allocator), job.result.failed}
+		results[i] = {output = strings.clone(job.result.output, context.temp_allocator), failed = job.result.failed}
 		delete(job.result.output, heap)
 	}
 }

@@ -110,9 +110,23 @@ Wire_Tool_Call :: struct {
 }
 
 @(private)
+Wire_Part :: struct {
+	type:      string,
+	text:      string `json:"text,omitempty"`,
+	image_url: map[string]string `json:"image_url,omitempty"`,
+}
+
+// Servers without pictures only know the plain text.
+@(private)
+Wire_Content :: union {
+	string,
+	[]Wire_Part,
+}
+
+@(private)
 Wire_Message :: struct {
 	role:         string,
-	content:      string,
+	content:      Wire_Content,
 	tool_calls:   []Wire_Tool_Call `json:"tool_calls,omitempty"`,
 	tool_call_id: string `json:"tool_call_id,omitempty"`,
 	reasoning:    string `json:"reasoning_content,omitempty"`, // only to servers that sent it
@@ -151,16 +165,32 @@ encode_request :: proc(model: string, request: Request, allocator := context.all
 		stream   = true,
 		stream_options = {include_usage = true},
 		reasoning_effort = effort,
-		messages = make([]Wire_Message, len(request.messages), context.temp_allocator),
-		tools    = make([]Wire_Tool, len(request.tools), context.temp_allocator),
+				tools    = make([]Wire_Tool, len(request.tools), context.temp_allocator),
 	}
-	for message, i in request.messages {
+	messages := make([dynamic]Wire_Message, 0, len(request.messages) + 1, context.temp_allocator)
+	seen := make([dynamic]Image, context.temp_allocator) // by tools, not sent yet
+	for message in request.messages {
+		// Results of tools can only be text here, and they must stay together.
+		if message.role != .Tool && len(seen) > 0 {
+			append(&messages, Wire_Message{role = "user", content = with_images(TOOL_IMAGES, seen[:])})
+			clear(&seen)
+		}
+		content: Wire_Content = message.content
+		if message.role == .Tool {
+			append(&seen, ..message.images)
+		} else if len(message.images) > 0 {
+			content = with_images(message.content, message.images)
+		}
 		calls := make([]Wire_Tool_Call, len(message.tool_calls), context.temp_allocator)
 		for call, j in message.tool_calls {
 			calls[j] = {call.id, "function", {call.name, call.arguments}}
 		}
-		wire.messages[i] = {role_name(message.role), message.content, calls, message.tool_call_id, message.reasoning}
+		append(&messages, Wire_Message{role_name(message.role), content, calls, message.tool_call_id, message.reasoning})
 	}
+	if len(seen) > 0 {
+		append(&messages, Wire_Message{role = "user", content = with_images(TOOL_IMAGES, seen[:])})
+	}
+	wire.messages = messages[:]
 	for tool, i in request.tools {
 		parameters := textutil.parse_object(tool.parameters, context.temp_allocator) or_return
 		textutil.whole_numbers(parameters)
@@ -168,4 +198,20 @@ encode_request :: proc(model: string, request: Request, allocator := context.all
 	}
 	data, err := json.marshal(wire, {sort_maps_by_key = true}, allocator) // the same every time, for prompt caches
 	return data, err == nil
+}
+
+@(private)
+TOOL_IMAGES :: "(The pictures from the tool results above, in the same order.)"
+
+// In the temp allocator.
+@(private)
+with_images :: proc(text: string, images: []Image) -> Wire_Content {
+	parts := make([]Wire_Part, len(images) + 1, context.temp_allocator)
+	parts[0] = {type = "text", text = text}
+	for image, i in images {
+		address := make(map[string]string, context.temp_allocator)
+		address["url"] = strings.concatenate({"data:", image.type, ";base64,", image.data}, context.temp_allocator)
+		parts[i + 1] = {type = "image_url", image_url = address}
+	}
+	return parts
 }

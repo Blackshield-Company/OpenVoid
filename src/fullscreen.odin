@@ -71,7 +71,7 @@ ANSWER_PAUSE :: 400 * time.Millisecond
 FRAME_TIME   :: 30 * time.Millisecond
 
 @(private = "file")
-COMMANDS := [?]string{"/clear", "/compact", "/edits", "/exit", "/export", "/effort", "/fork", "/help", "/init", "/jobs", "/mcp", "/model", "/name", "/notes", "/plan", "/resume", "/rewind", "/skills", "/status", "/undo", "/usage"}
+COMMANDS := [?]string{"/clear", "/compact", "/edits", "/exit", "/export", "/effort", "/fork", "/help", "/init", "/jobs", "/mcp", "/model", "/name", "/notes", "/paste", "/plan", "/resume", "/rewind", "/skills", "/status", "/undo", "/usage"}
 
 @(private = "file")
 KEYS :: `Enter sends, Alt-Enter or \ and Enter starts a new line
@@ -541,6 +541,8 @@ handle_key :: proc(d: ^Desk, key: tui.Key) {
 		}
 	case .Tab:
 		complete(d)
+	case .Paste_Image:
+		submit(d, "/paste")
 	case:
 		tui.editor_key(editor, key)
 	}
