@@ -6,7 +6,7 @@ many others as you like:
 ```json
 {
   "base_url": "http://127.0.0.1:8080/v1",
-  "model": "local-model",
+  "model": "my-model",
   "fallback": ["cloud"],
   "models": {
     "cloud": {"base_url": "https://api.example.com/v1", "model": "big-one",
@@ -22,7 +22,7 @@ model of the server in use. `/model` alone lists them.
 | Setting | Meaning |
 | --- | --- |
 | `provider` | `openai` for any compatible server, the default, or `anthropic` |
-| `base_url`, `model`, `api_key` | without `base_url`, the server above |
+| `base_url`, `model`, `api_key` | without `base_url`, the server above. Without any `model` OpenVoid starts with the first one that the server lists |
 | `context_tokens` | size of its context; without it, the size set above, or its default |
 | `effort` | how hard it works; without it, the server decides. Not every server knows this |
 

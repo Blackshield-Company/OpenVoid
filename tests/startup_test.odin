@@ -37,7 +37,7 @@ converse :: proc(t: ^testing.T, home, workspace: string, environment, arguments:
 	append(&command, ..arguments)
 	env := make([dynamic]string, context.temp_allocator)
 	append(&env, ..environment) // first, because the first one counts
-	append(&env, fmt.tprintf("HOME=%s", home), "PATH=/usr/bin:/bin", "TERM=xterm")
+	append(&env, fmt.tprintf("HOME=%s", home), "PATH=/usr/bin:/bin", "TERM=xterm", "OPENVOID_MODEL=fake-model")
 	process, err := os.process_start({
 		working_dir = workspace, command = command[:], env = env[:],
 		stdin = terminal.slave, stdout = stdout if stdout != nil else terminal.slave, stderr = terminal.slave,
@@ -281,7 +281,7 @@ startup_keeps_inherited_files_from_commands :: proc(t: ^testing.T) {
 		working_dir = project,
 		command = {"/bin/sh", "-c", `exec 7<"$HOME"; exec "$0" "$@"`, os.get_env("OPENVOID_BIN", context.temp_allocator),
 			"--trust", "--yes", "--base-url", fmt.tprintf("%s/v1", server.url), "run", "go"},
-		env = {fmt.tprintf("HOME=%s", home), "PATH=/usr/bin:/bin"},
+		env = {fmt.tprintf("HOME=%s", home), "PATH=/usr/bin:/bin", "OPENVOID_MODEL=fake-model"},
 	}, context.temp_allocator)
 	server_stop(&server)
 	testing.expect(t, err == nil && state.exit_code == 0, string(stderr))
@@ -330,7 +330,7 @@ startup_handles_a_missing_sandbox :: proc(t: ^testing.T) {
 		append(&command, os.get_env("OPENVOID_BIN", context.temp_allocator), "--trust")
 		append(&command, ..arguments)
 		state, _, errors, _ := os.process_exec({
-			working_dir = project, command = command[:], env = {fmt.tprintf("HOME=%s", home), "PATH=/usr/bin:/bin"},
+			working_dir = project, command = command[:], env = {fmt.tprintf("HOME=%s", home), "PATH=/usr/bin:/bin", "OPENVOID_MODEL=fake-model"},
 		}, context.temp_allocator)
 		return state.exit_code, string(errors)
 	}

@@ -17,7 +17,7 @@ drive :: proc(t: ^testing.T, home, project: string, arguments: []string, steps: 
 	append(&command, ..arguments)
 	append(&command, "stdio")
 	process, err := os.process_start({
-		working_dir = project, command = command[:], env = {fmt.tprintf("HOME=%s", home), "PATH=/usr/bin:/bin"},
+		working_dir = project, command = command[:], env = {fmt.tprintf("HOME=%s", home), "PATH=/usr/bin:/bin", "OPENVOID_MODEL=fake-model"},
 		stdin = input_read, stdout = output_write,
 	})
 	os.close(input_read)

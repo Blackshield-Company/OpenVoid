@@ -13,7 +13,6 @@ import "../credentials"
 import "../textutil"
 
 DEFAULT_BASE_URL :: "http://127.0.0.1:8080/v1"
-DEFAULT_MODEL    :: "local-model"
 
 // Conservative: a wrong value on the high side makes long sessions fail.
 DEFAULT_CONTEXT_TOKENS           :: 128_000
@@ -135,7 +134,6 @@ load :: proc(home: string, environment, flags: Overrides, allocator := context.a
 	merged := Overrides {
 		provider           = "openai",
 		base_url           = DEFAULT_BASE_URL,
-		model              = DEFAULT_MODEL,
 		anthropic_base_url = DEFAULT_ANTHROPIC_BASE_URL,
 		anthropic_model    = DEFAULT_ANTHROPIC_MODEL,
 	}

@@ -17,6 +17,7 @@ run_program :: proc(t: ^testing.T, home, workspace: string, environment, argumen
 	env := make([dynamic]string, context.temp_allocator)
 	append(&env, fmt.tprintf("HOME=%s", home), "PATH=/usr/bin:/bin")
 	append(&env, ..environment)
+	append(&env, "OPENVOID_MODEL=fake-model") // or it asks the server; the first one counts
 
 	state, out, errors, err := os.process_exec({working_dir = workspace, command = command[:], env = env[:]}, context.temp_allocator)
 	testing.expect_value(t, err, nil)
@@ -180,4 +181,38 @@ run_prints_json :: proc(t: ^testing.T) {
 
 	code, _, stderr = run_program(t, home, project, {}, {"--output", "json"})
 	testing.expect(t, code == 2 && strings.contains(stderr, "openvoid run"), stderr)
+}
+
+@(test)
+program_starts_without_a_model_in_the_settings :: proc(t: ^testing.T) {
+	list :: proc(body: string) -> string {
+		return fmt.tprintf("HTTP/1.1 200 OK\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", len(body), body)
+	}
+	answer := event_stream(`{"choices":[{"delta":{"content":"hello"},"finish_reason":"stop"}]}`, "[DONE]")
+	Case :: struct {
+		models, model, notice: string,
+	}
+	for c in ([]Case{
+		{list(`{"data":[{"id":"first/one"},{"id":"second"}]}`), "first/one", "the first of 2 models"},
+		{list(`{"data":[{"id":"bad\u001b[31m"},{"id":"good"}]}`), "good", ""},
+		{error_reply(404, "no list"), "default", ""},
+	}) {
+		server: Fake_Server
+		server_start(t, &server, {c.models, answer})
+		home, project := make_dir(t), make_dir(t)
+		url := fmt.tprintf("OPENVOID_BASE_URL=%s", server.url)
+		code, stdout, stderr := run_program(t, home, project, {"OPENVOID_MODEL=", url}, {"run", "--trust", "--no-sandbox", "hi"})
+		requests := server_stop(&server)
+		testing.expect_value(t, code, 0)
+		testing.expect(t, strings.contains(stdout, "hello"), stdout)
+		testing.expect(t, strings.contains(stderr, c.notice), stderr)
+		if testing.expect_value(t, len(requests), 2) {
+			testing.expect(t, strings.contains(requests[1], fmt.tprintf(`"model":"%s"`, c.model)), requests[1])
+		}
+	}
+
+	// Nothing answers: say what to do.
+	code, _, stderr := run_program(t, make_dir(t), make_dir(t), {"OPENVOID_MODEL=", "OPENVOID_BASE_URL=http://127.0.0.1:1/v1"}, {"run", "--trust", "--no-sandbox", "hi"})
+	testing.expect_value(t, code, 1)
+	testing.expect(t, strings.contains(stderr, "OpenVoid needs a model"), stderr)
 }

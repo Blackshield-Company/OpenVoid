@@ -367,7 +367,7 @@ os.makedirs(HOME + "/.config/openvoid", exist_ok=True)
 with open(HOME + "/.config/openvoid/gateway.json", "w", opener=lambda p, f: os.open(p, f, 0o600)) as file:
     json.dump(settings, file)
 log = open(HOME + "/gateway.log", "w+")
-environment = {"HOME": HOME, "PATH": "/usr/bin:/bin"}
+environment = {"HOME": HOME, "PATH": "/usr/bin:/bin", "OPENVOID_MODEL": "fake-model"}
 gateway = subprocess.Popen([PROGRAM, "gateway"], cwd=HOME, env=environment, stdin=subprocess.DEVNULL, stderr=log)
 failed = []
 

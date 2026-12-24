@@ -1,24 +1,86 @@
-# OpenVoid
+<p align="center">
+  <img src="docs/images/banner.jpg" alt="OpenVoid: an AI coding agent for your terminal, written in Odin" width="100%">
+</p>
 
-A terminal AI agent harness written in [Odin](https://odin-lang.org). It sends
-your prompt to an OpenAI-compatible chat API or to Claude, streams the answer,
-and lets the model search, read and change files and run commands in the current
-directory.
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#what-it-does">What it does</a> ·
+  <a href="#manual">Manual</a> ·
+  <a href="SECURITY.md">Security</a> ·
+  <a href="docs/ROADMAP.md">Roadmap</a> ·
+  <a href="LICENSE">MIT license</a>
+</p>
 
-Status: an early version that works. See [Status](#status).
+OpenVoid is an AI coding agent that runs on your computer. You say what you want; the
+model reads your project, changes files and runs commands, and you approve what
+matters. It works with a model on your own machine, with any service that has an
+OpenAI-compatible API, and with Claude. It is one program written in
+[Odin](https://odin-lang.org), without Node or Python at run time.
 
-## Build
+![OpenVoid in the terminal: it found a bug, shows the change and asks before making it](docs/images/terminal.png)
 
-You need Linux, Odin (developed with `dev-2026-10`), libcurl 7.85 or newer with
-its development files, zlib, and `setsid` from util-linux. To sandbox commands
-you also need [bubblewrap](https://github.com/containers/bubblewrap), and the
-tests need it as well as Python 3.
+It is young: it works and has more than 200 automatic tests, but some parts have
+[not been tried for real yet](#status). Linux only.
+
+## Quick start
+
+**1. Build it.** You need Linux, [Odin](https://odin-lang.org/docs/install/) (developed
+with `dev-2026-10`), libcurl 7.85 or newer and zlib with their development files, and
+`setsid` from util-linux. [bubblewrap](https://github.com/containers/bubblewrap) is
+strongly recommended: it keeps commands in a sandbox.
 
 ```sh
-./build.sh build        # writes build/openvoid
-./build.sh test
-./build.sh run --help   # builds, then runs with the given arguments
+git clone https://github.com/synthalorian/OpenVoid
+cd OpenVoid
+./build.sh build
+install -Dm755 build/openvoid ~/.local/bin/openvoid   # if that folder is in your PATH
 ```
+
+**2. Choose a model.** Pick one:
+
+| You have | Do this |
+| --- | --- |
+| llama.cpp on port 8080 | nothing, OpenVoid finds it |
+| Ollama | `openvoid --base-url http://127.0.0.1:11434/v1` |
+| a key for Claude | `openvoid auth login anthropic`, then `openvoid --provider anthropic` |
+| another OpenAI-compatible service | put `base_url`, `model` and `api_key` in `~/.config/openvoid/config.json`, see [models](docs/models.md) |
+
+Without a `model` in the settings OpenVoid takes the first one that the server lists.
+Choose one that can call tools. `openvoid doctor` checks that all is well.
+
+**3. Start it in a project.**
+
+```sh
+cd my-project
+openvoid
+```
+
+Say what you want, for example "the test in test_orbit.py fails, find the bug and fix
+it". `/help` lists the commands, Shift-Tab switches to plan mode, Esc stops, and
+`/undo` takes the last changes to files back.
+
+## What it does
+
+- **Works in your project**: reads, searches and edits files, runs commands in the
+  foreground and background, reads web pages, and looks at pictures
+- **Asks first**: changes and commands need your yes, with [rules](docs/permissions.md)
+  for what may go through. Commands run in a sandbox that hides your home directory
+- **Uses the model you like**: [several models](docs/models.md), switching in a session,
+  and a fallback when a server fails
+- **Remembers**: sessions that you can resume, fork and rewind, and notes for a project
+- **Can be extended**: [MCP servers](docs/mcp.md), skills, own commands,
+  [agents](docs/agents.md), [hooks](docs/hooks.md), [bundles](docs/bundles.md) and
+  [language servers](docs/language-servers.md)
+- **Goes where you are**: [a page for browser and phone](docs/apps.md),
+  [editors](docs/editors.md), [chats](docs/gateway.md) and [scripts](docs/scripts.md)
+
+![OpenVoid in the browser: a session with a change that waits for an answer](docs/images/app.png)
+
+<p align="center"><img src="docs/images/phone.png" alt="The same page in the size of a phone" width="300"></p>
+
+The pictures show real sessions with a local model, in a small demo project. The one in the size of a phone was made in a browser on a computer.
+
+# Manual
 
 ## Use
 
@@ -250,7 +312,7 @@ Each provider has its own settings:
 | --- | --- | --- |
 | `provider` | `OPENVOID_PROVIDER` | `openai` |
 | `base_url` | `OPENVOID_BASE_URL` | `http://127.0.0.1:8080/v1` |
-| `model` | `OPENVOID_MODEL` | `local-model` |
+| `model` | `OPENVOID_MODEL` | the first one that the server lists |
 | `api_key` | `OPENVOID_API_KEY` | none |
 | `anthropic_base_url` | `OPENVOID_ANTHROPIC_BASE_URL` | `https://api.anthropic.com` |
 | `anthropic_model` | `OPENVOID_ANTHROPIC_MODEL` | `claude-opus-5-6` |
@@ -368,7 +430,21 @@ Missing or limited:
 - The gateway for chats is tested against local copies of the four services only, not
   yet against the real ones.
 - Logins to MCP servers are tested against a local copy of such a service only.
+- `openvoid app`, the page on a real phone, and editors such as Zed have not been tried
+  by hand. The page is tested in Chromium at every change.
 - Linux only.
 
-[docs/ROADMAP.md](docs/ROADMAP.md) says what comes next, and
-[bench](bench/run.py) compares OpenVoid with OpenCode on the same model.
+[docs/ROADMAP.md](docs/ROADMAP.md) says what comes next.
+
+## Development
+
+```sh
+./build.sh test   # needs bubblewrap and Python 3, and Chromium for the page
+```
+
+[AGENTS.md](AGENTS.md) explains the layout of the source. [bench](bench/run.py) runs
+coding tasks with OpenVoid and OpenCode on the same model.
+
+## License
+
+[MIT](LICENSE)

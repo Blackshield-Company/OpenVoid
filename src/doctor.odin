@@ -59,7 +59,7 @@ doctor :: proc(home, root: string, flags: config.Overrides) -> int {
 	if problem != "" {
 		tell(&r, .Bad, "settings: %s", problem)
 	} else {
-		tell(&r, .Good, "settings: %s with the model %s at %s", cfg.provider, cfg.model, cfg.base_url)
+		tell(&r, .Good, "settings: %s with the model %s at %s", cfg.provider, cfg.model if cfg.model != "" else "(the first one of the server)", cfg.base_url)
 		check_server(&r, &cfg)
 		if cfg.full_access {
 			tell(&r, .Note, "full access is on in config.json: no sandbox, and almost nothing asks")
@@ -173,6 +173,8 @@ check_server :: proc(r: ^Report, cfg: ^config.Config) {
 		tell(r, .Bad, "server: it refuses the key (status %d)", reply.status)
 	case reply.status != 200:
 		tell(r, .Note, "server: it answers, but does not list its models (status %d)", reply.status)
+	case cfg.model == "":
+		tell(r, .Good, "server: it answers; OpenVoid takes its first model")
 	case !strings.contains(reply.body, fmt.tprintf("%q", cfg.model)):
 		tell(r, .Note, "server: it answers, but its list does not have %s", cfg.model)
 	case:

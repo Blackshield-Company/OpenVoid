@@ -2,7 +2,7 @@
 """Runs the same tasks with OpenVoid and OpenCode on the same model.
 
 usage: bench/run.py [--harness openvoid,opencode] [--task easy|hard|all|a,b] [--runs N]
-                    [--url http://127.0.0.1:8080/v1] [--model local-model] [--out DIR]
+                    [--url http://127.0.0.1:8080/v1] --model NAME [--out DIR]
 OPENVOID_BIN chooses another OpenVoid program than build/openvoid.
 
 Both talk to the model through a counting proxy, so requests and tokens are
@@ -224,7 +224,7 @@ def main():
     parser.add_argument("--task", default="easy", help="names, or easy, hard or all")
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--url", default="http://127.0.0.1:8080/v1")
-    parser.add_argument("--model", default="local-model")
+    parser.add_argument("--model", required=True)
     parser.add_argument("--out", default=str(ROOT / "build/bench"))
     args = parser.parse_args()
     names = [name for name, task in TASKS.items() if args.task == "all" or args.task == ("hard" if task["hard"] else "easy")] or args.task.split(",")

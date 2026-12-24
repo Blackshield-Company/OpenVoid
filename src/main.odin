@@ -70,8 +70,9 @@ Usage:
 
 Options:
   --provider <name>  openai (any compatible server, the default) or anthropic
-  --model <name>     model to use, or a name from "models" in the settings (default ` + config.DEFAULT_MODEL + `,
-                     or ` + config.DEFAULT_ANTHROPIC_MODEL + ` with anthropic)
+  --model <name>     model to use, or a name from "models" in the settings
+                     (default: the first one of the server, or
+                     ` + config.DEFAULT_ANTHROPIC_MODEL + ` with anthropic)
   --base-url <url>   API of the openai provider
                      (default ` + config.DEFAULT_BASE_URL + `)
   --anthropic-base-url <url>
@@ -288,6 +289,15 @@ run :: proc() -> int {
 		root = worktree.root
 		gate.root = root
 		ui_notice(&ui, fmt.tprintf("%s worktree %s, branch %s", "new" if worktree.fresh else "in the", root, worktree.branch if worktree.branch != "" else "(none)"))
+	}
+
+	model_notice, model_problem := find_model(&cfg, startup)
+	if model_problem != "" {
+		fmt.eprintln(textutil.redact(model_problem, cfg.secrets, context.temp_allocator))
+		return EXIT_FAILURE
+	}
+	if model_notice != "" {
+		ui_notice(&ui, model_notice)
 	}
 
 	rules_problem: string

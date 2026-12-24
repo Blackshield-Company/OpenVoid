@@ -21,7 +21,7 @@ config_defaults_without_file :: proc(t: ^testing.T) {
 	cfg, problem := config.load(make_dir(t), {}, {}, context.temp_allocator)
 	testing.expect_value(t, problem, "")
 	testing.expect_value(t, cfg.base_url, "http://127.0.0.1:8080/v1")
-	testing.expect_value(t, cfg.model, "local-model")
+	testing.expect_value(t, cfg.model, "")
 	testing.expect_value(t, cfg.api_key, "")
 }
 
