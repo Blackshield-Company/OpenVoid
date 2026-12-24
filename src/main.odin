@@ -44,6 +44,7 @@ Usage:
                                      and out, see docs/scripts.md
   openvoid acp [options]             work in an editor that speaks the Agent Client
                                      Protocol, see docs/editors.md
+  openvoid app [--port N] [options]  open OpenVoid in a window of its own
   openvoid serve [--port N] [options]
                                      OpenVoid in the browser, also on your phone, and
                                      for other apps, see docs/apps.md; 'serve token'
@@ -178,8 +179,8 @@ run :: proc() -> int {
 	if args.command == .Acp {
 		return acp_command(real_home)
 	}
-	if args.command == .Serve {
-		return serve_command(real_home, args.port, args.full_access)
+	if args.command == .Serve || args.command == .App {
+		return serve_command(real_home, args.port, args.full_access, args.command == .App)
 	}
 	if args.command == .Serve_Token {
 		token, token_problem := server_token(real_home)

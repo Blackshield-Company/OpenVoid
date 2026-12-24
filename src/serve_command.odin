@@ -28,6 +28,7 @@ MAX_CONNECTIONS :: 16
 Server :: struct {
 	hub:     acp.Hub,
 	token:   string,
+	port:    int,
 	mutex:   sync.Mutex, // for `sockets`
 	sockets: [dynamic]net.TCP_Socket,
 }
@@ -40,8 +41,9 @@ Visitor :: struct {
 }
 
 // `openvoid serve`: apps on this computer have sessions over a WebSocket, with
-// the messages of `openvoid acp`. See docs/apps.md.
-serve_command :: proc(home, port_text: string, full_access: bool) -> int {
+// the messages of `openvoid acp`. `openvoid app` also opens the page, or only that if
+// the server runs already. See docs/apps.md.
+serve_command :: proc(home, port_text: string, full_access, show: bool) -> int {
 	port, is_number := SERVE_PORT, true
 	if port_text != "" {
 		port, is_number = strconv.parse_int(port_text, 10)
@@ -65,6 +67,14 @@ serve_command :: proc(home, port_text: string, full_access: bool) -> int {
 		return EXIT_FAILURE
 	}
 	listener, err := net.listen_tcp({net.IP4_Loopback, port})
+	if err != nil && show && app_is_ours(token, port) {
+		if problem = open_app(home, token, port); problem != "" {
+			fmt.eprintfln("openvoid: %s", problem)
+			return EXIT_FAILURE
+		}
+		fmt.printfln("OpenVoid runs already on port %d, with the options it was started with.", port)
+		return 0
+	}
 	if err != nil {
 		fmt.eprintfln("openvoid: cannot listen on port %d; is it in use? --port takes another one", port)
 		return EXIT_FAILURE
@@ -79,7 +89,7 @@ serve_command :: proc(home, port_text: string, full_access: bool) -> int {
 	if !full_access {
 		append(&options, "--no-full-access") // whatever config.json says for the terminal
 	}
-	given := session_options("serve")
+	given := session_options("app" if show else "serve")
 	for i := 0; i < len(given); i += 1 {
 		if given[i] == "--port" {
 			i += 1
@@ -88,10 +98,16 @@ serve_command :: proc(home, port_text: string, full_access: bool) -> int {
 		}
 	}
 	s.hub = {program = program, version = VERSION, home = home, options = options[:], patient = true}
-	s.token = token
+	s.token, s.port = token, endpoint.port
 	fmt.printfln("OpenVoid listens on http://127.0.0.1:%d/. 'openvoid serve token' shows the token for apps.", endpoint.port)
 	if full_access {
 		fmt.println("Apps have FULL ACCESS to this computer.")
+	}
+	if show {
+		if problem = open_app(home, token, endpoint.port); problem != "" {
+			fmt.eprintfln("openvoid: %s", problem)
+		}
+		fmt.println("OpenVoid works as long as this runs. Ctrl-C ends it.")
 	}
 
 	for !interrupt.requested() {
@@ -166,6 +182,10 @@ converse :: proc(v: ^Visitor) {
 		if file, found := app.find(head.path); found && head.method == "GET" {
 			web.send_all(v.socket, transmute([]byte)fmt.tprintf("HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %d\r\n%sConnection: close\r\n\r\n", file.type, len(file.data), app.HEADERS))
 			web.send_all(v.socket, transmute([]byte)file.data)
+			return
+		}
+		if proof, asked := app_proof(v.server.token, head.path, v.server.port); asked && head.method == "GET" {
+			web.send_all(v.socket, transmute([]byte)fmt.tprintf("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: %d\r\n%sConnection: close\r\n\r\n%s", len(proof), app.HEADERS, proof))
 			return
 		}
 	}

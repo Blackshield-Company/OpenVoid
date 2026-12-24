@@ -208,6 +208,54 @@ def main(profile):
         page.run("$('menu').click()")
         page.picture("phone-menu")
 
+        # `openvoid app`: opens the page of a server that runs already, or its own.
+        # The browser gets the token in a private file, not in its arguments.
+        tools = HOME + "/tools"
+        os.mkdir(tools)
+        with open(tools + "/chromium", "w", opener=lambda path, flags: os.open(path, flags, 0o755)) as file:
+            file.write('#!/bin/sh\nprintf "%s\\n" "$@" >> "$HOME/opened"\n')
+        desk = {**ENVIRONMENT, "PATH": tools + ":" + ENVIRONMENT["PATH"], "DISPLAY": ":none"}
+        app = lambda number: subprocess.run([PROGRAM, "app", "--port", str(number)], env=desk, cwd="/", capture_output=True, text=True, timeout=20)
+        done = app(port)
+        assert done.returncode == 0 and "runs already" in done.stdout, done
+        until(lambda: os.path.exists(HOME + "/opened"), "the browser is called")
+        arguments = open(HOME + "/opened").read()
+        assert arguments == "--app=file://%s/.config/openvoid/app.html\n" % HOME and token not in done.stdout + done.stderr, arguments
+        assert os.stat(HOME + "/.config/openvoid/app.html").st_mode & 0o777 == 0o600
+        page.run("localStorage.clear()")
+        page.call("Page.navigate", url=arguments.strip()[len("--app="):])
+        page.see("typeof ready !== 'undefined' && ready && !$('shell').hidden && location.href === 'http://127.0.0.1:%d/'" % port)
+        page.run("document.querySelector('#sessions button').click()")
+        page.see("view && !view.loading && $('talk').innerText.includes('SLOW two')")
+        # Somebody else on the port, even one who asks the real server, gets no token.
+        class Thief(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_GET(self):
+                with urllib.request.urlopen("http://127.0.0.1:%d%s" % (port, self.path)) as reply:
+                    data = reply.read()
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(data)
+                asked.append(self.path)
+
+        asked = []
+        thief = ThreadingHTTPServer(("127.0.0.1", 0), Thief)
+        threading.Thread(target=thief.serve_forever, daemon=True).start()
+        done = app(thief.server_port)
+        assert done.returncode == 1 and "cannot listen" in done.stderr and asked, done
+        assert open(HOME + "/opened").read() == arguments
+
+        # Without a server it is one itself.
+        own = subprocess.Popen([PROGRAM, "app", "--port", "0", "--no-sandbox"], env=desk, cwd="/", stdout=subprocess.PIPE, text=True)
+        own_port = int(re.search(r"http://127\.0\.0\.1:(\d+)/", own.stdout.readline()).group(1))
+        until(lambda: open(HOME + "/opened").read() == arguments * 2, "the browser is called again")
+        assert "http://127.0.0.1:%d/#token=%s" % (own_port, token) in open(HOME + "/.config/openvoid/app.html").read()
+        assert urllib.request.urlopen("http://127.0.0.1:%d/" % own_port).status == 200
+        own.send_signal(signal.SIGTERM)
+        assert own.wait(5) == 0
+
         # The server ends and starts again. The token must survive that.
         assert not page.problems, page.problems
         server.send_signal(signal.SIGTERM)

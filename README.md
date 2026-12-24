@@ -149,8 +149,8 @@ can use it.
 ## Editors and apps
 
 `openvoid acp` works in Zed and other editors that speak the Agent Client Protocol, see
-[docs/editors.md](docs/editors.md). `openvoid serve` brings OpenVoid to
-the browser, also on your phone, and offers the same to other apps, see
+[docs/editors.md](docs/editors.md). `openvoid app` opens OpenVoid in
+a window of its own; `openvoid serve` brings it to the browser, also on your phone, and offers the same to other apps, see
 [docs/apps.md](docs/apps.md).
 
 ## Worktrees

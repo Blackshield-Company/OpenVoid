@@ -239,7 +239,9 @@ tunnel from another device, see [apps](docs/apps.md).
 
 The page of the app is served to everyone who can reach the port; it has no secret. A
 browser that has the token keeps it in its storage for that address until you choose
-"Forget the token", and so do its extensions that may read the page. The page shows
+"Forget the token", and so do its extensions that may read the page. `openvoid app`
+hands the token to the browser in `~/.config/openvoid/app.html`, which only you can
+read, and only after the server on that port has proved that it knows the token. The page shows
 text of the model, tools and files only as text, and its rules for the browser (CSP)
 allow no scripts and no connections but its own.
 

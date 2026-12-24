@@ -3,12 +3,18 @@
 `openvoid serve` brings OpenVoid to a browser, on this computer or on your phone.
 
 ```sh
+openvoid app                   # opens it in a window of its own
 openvoid serve                 # http://127.0.0.1:4747/
 openvoid serve --port 5000 --model fast
 openvoid serve token           # what an app needs to get in
 ```
 
-Open the address and enter the token once; the browser keeps it. Then you have your
+`openvoid app` starts the server, if it does not run yet, and shows the page in
+Chromium, Chrome, Brave, Edge or Vivaldi without the frame of a browser, or in your
+default browser. You need no token for that. The server ends with `openvoid app`;
+closing the window does not end it.
+
+Elsewhere, open the address and enter the token once; the browser keeps it. Then you have your
 sessions of all folders, and can start new ones. You see answers, thoughts, tools and
 changes, answer questions, add pictures, and choose the mode, model and effort. In
 Chromium, "Install" puts the page in a window of its own.

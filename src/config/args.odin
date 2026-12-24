@@ -22,6 +22,7 @@ Command :: enum {
 	Mcp,
 	Acp,
 	Serve,
+	App,
 	Serve_Token,
 }
 
@@ -48,7 +49,7 @@ Args :: struct {
 	folder:     string, // of `trust remove`; the session of `export`; the channel of `gateway add`; a shell
 	words:      []string, // after `bundle`
 	worktree:   string, // the name of one, "" for the current folder
-	port:       string, // of `serve`
+	port:       string, // of `serve` and `app`
 	setup:      bool,     // `stdio`: another program says more before the start
 	no_mcp:     bool,
 	plain:      bool,
@@ -83,6 +84,8 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 				args.command = .Acp
 			case args.command == .Repl && arg == "serve" && !only_positional:
 				args.command = .Serve
+			case args.command == .Repl && arg == "app" && !only_positional:
+				args.command = .App
 			case args.command == .Serve && arg == "token":
 				args.command = .Serve_Token
 			case args.command == .Repl && arg == "doctor" && !only_positional:
@@ -200,10 +203,10 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 	if args.worktree != "" && args.command != .Repl && args.command != .Run && args.command != .Stdio {
 		return {}, "--worktree is for sessions and 'openvoid run'"
 	}
-	if args.port != "" && args.command != .Serve {
-		return {}, "--port is for 'openvoid serve'"
+	if args.port != "" && args.command != .Serve && args.command != .App {
+		return {}, "--port is for 'openvoid serve' and 'openvoid app'"
 	}
-	if (args.command == .Acp || args.command == .Serve) && (args.resume != "" || args.plain) {
+	if (args.command == .Acp || args.command == .Serve || args.command == .App) && (args.resume != "" || args.plain) {
 		return {}, "the editor or app chooses the session"
 	}
 	if args.fork && args.resume == "" {
