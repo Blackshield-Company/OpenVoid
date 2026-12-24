@@ -390,7 +390,11 @@ open_session :: proc(c: ^Connection, id, method: string, params: json.Object) {
 	wanted := ""
 	if method != "session/new" {
 		wanted, _ = textutil.string_field(params, "sessionId")
-		if old := find_transcript(hub, wanted); old != nil && old.folder == root {
+		old := find_transcript(hub, wanted)
+		if old == nil && strings.has_prefix(wanted, "new-") {
+			old = find_any(hub, wanted) // no transcript has such a name
+		}
+		if old != nil && old.folder == root {
 			if len(old.work) > 0 {
 				take_over(c, old, wanted, id, method == "session/load")
 				return
@@ -402,8 +406,6 @@ open_session :: proc(c: ^Connection, id, method: string, params: json.Object) {
 				taken(old)
 			}
 			end(old)
-		} else if other := find_any(hub, wanted); other != nil {
-			set(&other.id, other.real_id) // it went on to another transcript
 		}
 		found := false
 		for each in session.list(hub.home, root, max(int), context.temp_allocator) {
@@ -412,6 +414,9 @@ open_session :: proc(c: ^Connection, id, method: string, params: json.Object) {
 		if !found {
 			fail(c, id, UNKNOWN_SESSION, "there is no such session in this folder")
 			return
+		}
+		if other := find_any(hub, wanted); other != nil && other.real_id != "" {
+			set(&other.id, other.real_id) // it went on to another transcript
 		}
 		append(&command, "--resume", wanted)
 	}

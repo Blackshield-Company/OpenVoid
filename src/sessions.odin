@@ -59,7 +59,12 @@ resume_command :: proc(s: ^Interactive, argument: string) -> string {
 	current := session.id(a.session)
 	if argument == "" {
 		b := strings.builder_make(context.temp_allocator)
+		for id in s.listed {
+			delete(id)
+		}
+		clear(&s.listed)
 		for each, i in sessions {
+			append(&s.listed, strings.clone(each.id))
 			fmt.sbprintfln(&b, "%d  %s%s", i + 1, session_line(each), "  (this one)" if each.id == current else "")
 		}
 		if len(sessions) == 0 {
@@ -69,7 +74,10 @@ resume_command :: proc(s: ^Interactive, argument: string) -> string {
 		return strings.to_string(b)
 	}
 	id: string
-	if number, is_number := strconv.parse_int(argument, 10); is_number && number >= 1 && number <= len(sessions) {
+	number, is_number := strconv.parse_int(argument, 10)
+	if is_number && number >= 1 && number <= len(s.listed) {
+		id = s.listed[number - 1] // the order may have changed since the user saw it
+	} else if is_number && number >= 1 && number <= len(sessions) && len(s.listed) == 0 {
 		id = sessions[number - 1].id
 	} else {
 		id = session.find(s.home, a.gate.root, argument)

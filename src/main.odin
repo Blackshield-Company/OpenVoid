@@ -529,7 +529,13 @@ run :: proc() -> int {
 		return code
 	}
 	interactive := Interactive{agent = &a, ui = &ui, journal = &journal, hub = &hub, library = &library, jobs = &jobs, book = &book, models = &available, home = home}
-	defer delete(interactive.marks)
+	defer {
+		delete(interactive.marks)
+		for id in interactive.listed {
+			delete(id)
+		}
+		delete(interactive.listed)
+	}
 	if args.command == .Stdio {
 		return serve_stdio(&interactive, restored)
 	}

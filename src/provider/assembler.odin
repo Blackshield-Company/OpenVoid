@@ -156,7 +156,13 @@ assembler_finish :: proc(a: ^Assembler, allocator := context.allocator) -> (mess
 		return {}, {.Failed, strings.clone("the stream ended before the reply was complete", allocator)}
 	}
 	if a.cut != "" && !a.cut_off {
-		return {}, {.Failed, strings.clone(a.cut, allocator)}
+		// Text is worth keeping: the user has seen it, and can say "continue".
+		if len(a.calls) > 0 || strings.trim_space(strings.to_string(a.content)) == "" {
+			return {}, {.Failed, strings.clone(a.cut, allocator)}
+		}
+		if a.sink.warn != nil {
+			a.sink.warn(a.sink.data, a.cut)
+		}
 	}
 
 	message.role = .Assistant

@@ -77,6 +77,7 @@ Interactive :: struct {
 	book:    ^notes.Book,
 	home:    string,
 	marks:   [dynamic]Mark,
+	listed:  [dynamic]string, // ids that /resume showed last, for its numbers
 	images:  []provider.Image, // of the prompt that `run_line` returned; in the temp allocator
 	reshow:  bool,   // a command replaced the conversation; the screen should follow
 	draft:   string, // a command gives this prompt back; in the temp allocator

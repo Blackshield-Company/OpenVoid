@@ -29,6 +29,7 @@ Segment :: struct {
 	piped:        bool, // reads the output of another command
 	substitution: bool, // contains $(...), `...` or <(...)
 	shell:        int, // which one runs it, see `split`
+	inner:        [dynamic]int, // the shells of its substitutions
 }
 
 @(private = "file")
@@ -40,12 +41,30 @@ scan :: proc(command, root, home: string, depth: int, only_wipes: bool) -> strin
 	fetches := false
 	directories := make([]string, len(parents), context.temp_allocator) // of each shell; they follow `cd`
 	directories[0] = root
+	pushed := make([][dynamic]string, len(parents), context.temp_allocator) // by `pushd`
+	for &each in pushed {
+		each.allocator = context.temp_allocator
+	}
+	fetching := make([]bool, len(parents), context.temp_allocator) // the shells that use the network
 	for segment in segments {
 		directory := directory_of(segment.shell, parents, directories)
 		words := command_words(segment)
-		if len(words) > 0 && (os.base(words[0]) == "cd" || os.base(words[0]) == "pushd") {
+		command_name := os.base(words[0]) if len(words) > 0 else ""
+		if command_name == "popd" {
+			if len(pushed[segment.shell]) > 0 {
+				directories[segment.shell] = pop(&pushed[segment.shell])
+			}
+			continue
+		}
+		if command_name == "cd" || command_name == "pushd" {
+			if command_name == "pushd" {
+				append(&pushed[segment.shell], directory)
+			}
 			target := "~"
 			for word in words[1:] {
+				if word == ">" || word == "<" {
+					break
+				}
 				if len(word) < 2 || word[0] != '-' {
 					target = word
 					break
@@ -68,6 +87,7 @@ scan :: proc(command, root, home: string, depth: int, only_wipes: bool) -> strin
 			switch name {
 			case "curl", "wget", "fetch", "aria2c", "nc", "ncat", "socat":
 				fetches = true
+				fetching[segment.shell] = true
 			}
 			if reason := check(name, current, directory, root, home, depth, only_wipes); reason != "" {
 				return reason
@@ -85,8 +105,13 @@ scan :: proc(command, root, home: string, depth: int, only_wipes: bool) -> strin
 			}
 			name := os.base(words[start])
 			runs_text := is_shell(name) || name == "eval" || name == "source" || name == "."
-			runs_text ||= is_interpreter(name) && has_program_from_substitution(words[start:])
-			if segment.substitution && runs_text || segment.piped && runs_its_input(words[start:]) {
+			from_network := false
+			if is_interpreter(name) && has_program_from_substitution(words[start:]) {
+				for uses, shell in fetching {
+					from_network ||= uses && is_inside(shell, segment.inner[:], parents)
+				}
+			}
+			if from_network || segment.substitution && runs_text || segment.piped && runs_its_input(words[start:]) {
 				return "it runs code straight from the network"
 			}
 		}
@@ -101,6 +126,19 @@ directory_of :: proc(shell: int, parents: []int, directories: []string) -> strin
 		directories[shell] = directory_of(parents[shell], parents, directories)
 	}
 	return directories[shell]
+}
+
+// Whether a shell is one of these, or was started in one.
+@(private = "file")
+is_inside :: proc(shell: int, outer: []int, parents: []int) -> bool {
+	for at := shell; at > 0; at = parents[at] {
+		for each in outer {
+			if at == each {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 @(private = "file")
@@ -374,6 +412,7 @@ Frame :: struct {
 	escapes: bool, // the quote is $'...'
 	closer:  byte,
 	shell:   int,
+	dollar:  int, // the place after the last "$" that is no part of anything
 	fed:     bool, // all of it reads the output of another command
 }
 
@@ -451,6 +490,7 @@ split :: proc(s: string) -> (result: []Segment, parents: []int) {
 		if c == '`' || c == '$' && next == '(' {
 			f.segment.substitution = true
 			f.in_word = true
+			append(&f.segment.inner, len(shells))
 			enter(&f, &stack, &shells, '`' if c == '`' else ')')
 			i += 0 if c == '`' else 1
 			continue
@@ -468,7 +508,7 @@ split :: proc(s: string) -> (result: []Segment, parents: []int) {
 		case '\'', '"':
 			f.quote = c
 			f.in_word = true
-			f.escapes = c == '\'' && i > 0 && s[i - 1] == '$' && strings.has_suffix(strings.to_string(f.word), "$")
+			f.escapes = c == '\'' && i > 0 && f.dollar == i
 			if f.escapes {
 				strings.pop_byte(&f.word)
 			}
@@ -489,6 +529,9 @@ split :: proc(s: string) -> (result: []Segment, parents: []int) {
 				for segment in inner {
 					append(&segments, segment)
 					segments[len(segments) - 1].shell += offset
+					for &each in segments[len(segments) - 1].inner {
+						each += offset
+					}
 				}
 			}
 			clear(&heredocs)
@@ -545,6 +588,9 @@ split :: proc(s: string) -> (result: []Segment, parents: []int) {
 		case:
 			strings.write_byte(&f.word, c)
 			f.in_word = true
+			if c == '$' {
+				f.dollar = i + 1
+			}
 		}
 	}
 	end_segment(&f, &segments)

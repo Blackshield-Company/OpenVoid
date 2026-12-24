@@ -136,8 +136,8 @@ assembler_reports_broken_streams :: proc(t: ^testing.T) {
 	cases := [][]string {
 		{},
 		{`{"choices":[{"delta":{"content":"cut o"}}]}`},
-		{`{"choices":[{"delta":{"content":"cut o"},"finish_reason":"length"}]}`, `[DONE]`},
-		{`{"choices":[{"delta":{"content":"cut o"},"finish_reason":"content_filter"}]}`, `[DONE]`},
+		{`{"choices":[{"delta":{"reasoning_content":"cut o"},"finish_reason":"length"}]}`, `[DONE]`},
+		{`{"choices":[{"delta":{"content":"x","tool_calls":[{"index":0,"id":"a","function":{"name":"x","arguments":"{}"}}]},"finish_reason":"length"}]}`, `[DONE]`},
 		{`not json`},
 		{`{"error":{"message":"model crashed"}}`, `[DONE]`},
 		{`{"choices":[{"delta":{"tool_calls":[{"index":9,"function":{"name":"x"}}]}}]}`, `[DONE]`},
@@ -149,6 +149,12 @@ assembler_reports_broken_streams :: proc(t: ^testing.T) {
 	}
 	_, err := assemble(cases[5])
 	testing.expect(t, strings.contains(err.message, "model crashed"))
+
+	// Text that was cut off stays, with a warning.
+	warned := false
+	message: provider.Message
+	message, err = assemble({`{"choices":[{"delta":{"content":"cut o"},"finish_reason":"length"}]}`, `[DONE]`}, {data = &warned, warn = proc(data: rawptr, _: string) { (^bool)(data)^ = true }})
+	testing.expect(t, err.kind == .None && message.content == "cut o" && warned)
 }
 
 @(test)

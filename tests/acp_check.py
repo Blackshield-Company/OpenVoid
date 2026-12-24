@@ -449,7 +449,14 @@ def main():
 
     # Each time the session goes on in another transcript, an app hears its name.
     # The first one can be opened again, while the other goes on.
-    names = lambda: [u["update"]["_meta"]["openvoid/session"] for u in editor.updates if "openvoid/session" in u["update"].get("_meta", {})]
+    # Until then it can be opened under the first name too, also after a wrong try.
+    editor.fails("session/load", -32002, sessionId=new["sessionId"], cwd="/usr", mcpServers=[])
+    slow = editor.prompt(new["sessionId"], "PARTS")
+    editor.until("agent_message_chunk", lambda u: "p0" in u["content"]["text"])
+    editor.ask("session/load", sessionId=new["sessionId"], cwd=WORK, mcpServers=[])
+    assert "error" not in editor.wait(slow)
+    assert "error" not in editor.wait(editor.prompt(new["sessionId"], "hello"))
+    names = lambda: list(dict.fromkeys(u["update"]["_meta"]["openvoid/session"] for u in editor.updates if "openvoid/session" in u["update"].get("_meta", {})))
     for word in ("second", "third"):
         assert "error" not in editor.wait(editor.prompt(new["sessionId"], "/fork"))
         assert "error" not in editor.wait(editor.prompt(new["sessionId"], word))
