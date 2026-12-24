@@ -13,8 +13,8 @@
 
 OpenVoid is an AI coding agent that runs on your computer. You say what you want; the
 model reads your project, changes files and runs commands, and you approve what
-matters. It works with a model on your own machine, with any service that has an
-OpenAI-compatible API, and with Claude. It is one program written in
+matters. It works with a model on your own machine and with any service that has an
+OpenAI-compatible API. It is one program written in
 [Odin](https://odin-lang.org), without Node or Python at run time.
 
 ![OpenVoid in the terminal: it found a bug, shows the change and asks before making it](docs/images/terminal.png)
@@ -57,7 +57,6 @@ install -Dm755 build/openvoid ~/.local/bin/openvoid
 | --- | --- |
 | llama.cpp on port 8080 | nothing, OpenVoid finds it |
 | Ollama | `openvoid --base-url http://127.0.0.1:11434/v1` |
-| a key for Claude | `openvoid auth login anthropic`, then `openvoid --provider anthropic` |
 | another OpenAI-compatible service | put `base_url`, `model` and `api_key` in `~/.config/openvoid/config.json`, see [models](docs/models.md) |
 
 Without a `model` in the settings OpenVoid takes the first one that the server lists.
@@ -108,10 +107,8 @@ openvoid --continue                   # goes on with the latest session here
 
 | Option | Meaning |
 | --- | --- |
-| `--provider <name>` | `openai` (any compatible server, the default) or `anthropic` |
 | `--model <name>` | model to use |
-| `--base-url <url>` | API base URL of `openai`, including `/v1` |
-| `--anthropic-base-url <url>` | API base URL of `anthropic`, without `/v1` |
+| `--base-url <url>` | API base URL of the server, including `/v1` |
 | `-y`, `--yes` | allow file writes and commands without asking, with [exceptions](#tools-and-permissions) |
 | `--accept-edits` | change files without asking, but ask before commands |
 | `--full-access` | any file and any command, without asking, see [below](#full-access) |
@@ -200,7 +197,7 @@ command yourself, contained like those of the model, and the model sees the outp
 with your next prompt.
 
 A Markdown file is a command of your own: `~/.config/openvoid/commands/fix.md`
-becomes `/fix`. Projects can have some in `.agents/commands`, `.claude/commands` or
+becomes `/fix`. Projects can have some in `.agents/commands` or
 `.opencode/commands`. `$ARGUMENTS` and `$1` to `$9` stand for what you type after
 the name. Shell commands inside such a file are not run.
 
@@ -255,35 +252,21 @@ openvoid trust remove <path>
 Without a terminal, OpenVoid refuses to run in a folder you do not trust, unless
 you pass `--trust`. `--yes` does not trust a folder.
 
-## Claude
+## Tokens and retries
 
-```sh
-openvoid auth login anthropic   # asks for the API key without showing it
-openvoid --provider anthropic
-openvoid auth logout anthropic  # deletes the stored key
-```
-
-The key is stored in `~/.config/openvoid/credentials.json`, readable only by
-you. `ANTHROPIC_API_KEY` overrides the stored key.
-
-After each model turn, OpenVoid shows the tokens used, as it does with other
-servers that report them:
+After each model turn, OpenVoid shows the tokens used, if the server reports them:
 
 ```
-[tokens] input 5212 (5000 from cache, 200 written to cache), output 345
+[tokens] input 5212 (5000 from cache), output 345
 ```
 
-The system prompt, the tools and the conversation so far are cached for five
-minutes after their last use, which makes long sessions cheaper. Very short
-prompts are not cached.
-
-If the API is overloaded or a rate limit is reached, OpenVoid retries up to four
+If the server is overloaded or a rate limit is reached, OpenVoid retries up to four
 times and waits as long as the server asks, but at most two minutes.
 
 ## Instructions and skills
 
 OpenVoid adds two files to the system prompt: `~/.config/openvoid/AGENTS.md`,
-and the project's `AGENTS.md` or, without one, `CLAUDE.md`. Each may have 32 KiB.
+and the project's `AGENTS.md`. Each may have 32 KiB.
 
 A skill is a folder with a `SKILL.md`, which starts with a short header:
 
@@ -294,8 +277,8 @@ description: Prepares a release. Use when asked to release or tag a version.
 Steps for the model...
 ```
 
-OpenVoid looks in `~/.config/openvoid/skills`, and in `.agents/skills` and
-`.claude/skills` of the project. The folder's name is the skill's name. The model
+OpenVoid looks in `~/.config/openvoid/skills`, and in `.agents/skills` of the
+project. The folder's name is the skill's name. The model
 sees the descriptions and loads a skill when it needs it. `/name` loads one
 yourself, with an optional task after it.
 
@@ -321,25 +304,17 @@ really has. The transcript keeps everything.
 
 Later sources override earlier ones: defaults, then
 `~/.config/openvoid/config.json`, then environment variables, then options.
-Each provider has its own settings:
+These are the main ones:
 
 | In `config.json` | Variable | Default |
 | --- | --- | --- |
-| `provider` | `OPENVOID_PROVIDER` | `openai` |
 | `base_url` | `OPENVOID_BASE_URL` | `http://127.0.0.1:8080/v1` |
 | `model` | `OPENVOID_MODEL` | the first one that the server lists |
 | `api_key` | `OPENVOID_API_KEY` | none |
-| `anthropic_base_url` | `OPENVOID_ANTHROPIC_BASE_URL` | `https://api.anthropic.com` |
-| `anthropic_model` | `OPENVOID_ANTHROPIC_MODEL` | `claude-opus-5-6` |
-| not allowed | `ANTHROPIC_API_KEY` | the stored key |
-| `context_tokens` | `OPENVOID_CONTEXT_TOKENS` | 128000, or 200000 with `anthropic` |
+| `context_tokens` | `OPENVOID_CONTEXT_TOKENS` | 128000 |
 | `max_turns` | `OPENVOID_MAX_TURNS` | 100 |
 | `search` | none | none, see [web search](docs/web-search.md) |
 | `full_access` | only `--full-access` and `--no-full-access` | `false` |
-
-`--model` applies to the provider in use. `base_url` never applies to
-`anthropic`, so the Anthropic key only goes to `anthropic_base_url`. That URL
-must use HTTPS unless it is on this computer.
 
 An `api_key` in `config.json` only goes to the `base_url` of that file. If a
 variable or an option names another server, OpenVoid sends it no key unless
@@ -437,10 +412,6 @@ Works: everything above.
 
 Missing or limited:
 
-- The Anthropic provider is tested against a local fake server only, not yet
-  against the real API.
-- Claude shows a summary of its thinking, not all of it. Older models than 4.6 answer
-  without thinking.
 - Tool calls run one after another, except helpers that only read.
 - The gateway for chats is tested against local copies of the four services only, not
   yet against the real ones.
