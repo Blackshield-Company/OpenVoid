@@ -84,13 +84,18 @@ class Browser:
                 assert "error" not in message, message
                 return message["result"]
 
-    def run(self, code):
-        result = self.call("Runtime.evaluate", expression=code, awaitPromise=True, returnByValue=True)
+    def run(self, code, loading=False):
+        try:
+            result = self.call("Runtime.evaluate", expression=code, awaitPromise=True, returnByValue=True)
+        except AssertionError as error:
+            if loading and "navigated" in str(error):  # another page came in between
+                return None
+            raise
         assert "exceptionDetails" not in result, (code, result["exceptionDetails"])
         return result["result"].get("value")
 
     def see(self, code, what=None):
-        until(lambda: self.run("!!(%s)" % code), what or code, lambda: self.run("JSON.stringify([view && [view.id, view.working, [...view.names]], [...document.querySelectorAll(\"#sessions button\")].map(b => [b.dataset.id, b.innerText])]) + document.body.innerText"))
+        until(lambda: self.run("!!(%s)" % code, True), what or code, lambda: self.run("JSON.stringify([view && [view.id, view.working, [...view.names]], [...document.querySelectorAll(\"#sessions button\")].map(b => [b.dataset.id, b.innerText])]) + document.body.innerText"))
 
     def say(self, text):
         self.run("$('prompt').value = %s; $('composer').requestSubmit()" % json.dumps(text))
@@ -177,12 +182,12 @@ def main(profile):
         page.run("$('folder').value = %s; $('start').requestSubmit()" % json.dumps(WORK))
         page.see("!$('composer').hidden")
         # A connection that breaks before the first prompt takes nothing with it.
-        page.run("$('prompt').value = 'a draft'; window.old = view; socket.close()")
+        page.run("$('prompt').value = 'a draft'; window.old = view; socket.close()")  # until the page notices, it is still "ready" with the old view
         page.see("ready && view !== old && !$('composer').hidden && $('prompt').value === 'a draft'")
         page.say("RICH please")
         page.see("$('questions').innerText.includes('trust')")
-        page.run("socket.close()")
-        page.see("ready && $('questions').innerText.includes('trust') && $('talk').innerText.includes('RICH please')")
+        page.run("window.old = view; socket.close()")
+        page.see("ready && view !== old && $('questions').innerText.includes('trust') && $('talk').innerText.includes('RICH please')")
         page.see("!$('questions').querySelector('button').disabled")
         page.run("$('questions').querySelector('button').click()")
         page.see("document.querySelector('.answer table') && view.working === 0")
@@ -218,21 +223,23 @@ def main(profile):
 
         # A notification, only when nobody looks, and without contents.
         page.call("Browser.grantPermissions", permissions=["notifications"])
+        # A slow Chromium forgets a notification if it is asked for its list too soon, so the page writes down what is shown.
+        page.run("window.shown = []; const real = ServiceWorkerRegistration.prototype.showNotification;"
+                 "ServiceWorkerRegistration.prototype.showNotification = async function (title, more) { await real.call(this, title, more); shown.push(title + ': ' + more.body) }")
         page.run("notify('is seen', view.id)")
         page.run("Object.defineProperty(document, 'hidden', {value: true, configurable: true})")
         page.say("hidden words")
         page.see("view.working === 0")
-        shown = "navigator.serviceWorker.ready.then(w => w.getNotifications()).then(all => all.map(n => n.body).join('|'))"
-        until(lambda: page.run(shown), "a notification")
-        assert page.run(shown) == "RICH please is done", page.run(shown)
+        page.see("shown.length", "a notification")
+        assert page.run("shown.join('|')") == "OpenVoid: RICH please is done", page.run("shown.join('|')")
         page.run("delete document.hidden")
 
         # The connection breaks while OpenVoid works; the page comes back by itself.
         page.say("SLOW one")
         page.see("view.working === 1")
         time.sleep(0.5)
-        page.run("socket.close()")
-        page.see("ready && view.working === 1 && $('talk').innerText.includes('SLOW one')")
+        page.run("window.old = view; socket.close()")
+        page.see("ready && view !== old && view.working === 1 && $('talk').innerText.includes('SLOW one')")
         page.see("view.working === 0 && $('talk').innerText.includes('echo: SLOW one')")
 
         # Another session while the first one works.
@@ -262,8 +269,8 @@ def main(profile):
         page.see("view.id === %s && view.working === 0 && $('talk').innerText.includes('echo: SLOW words')" % json.dumps(first))
         # A question in a session that is not on the screen, after a lost connection.
         page.say("LATE WRITE")
-        page.run(there + "socket.close()")
-        page.see("ready && view.id === %s" % json.dumps(other))
+        page.run(there + "window.old = socket; socket.close()")
+        page.see("ready && socket !== old && view.id === %s" % json.dumps(other))
         time.sleep(0.8)
         page.run("refresh()")
         page.see("$('sessions').innerText.includes('❓') && document.title.startsWith('❓')")
@@ -300,7 +307,7 @@ def main(profile):
         app = lambda number: subprocess.run([PROGRAM, "app", "--port", str(number)], env=desk, cwd="/", capture_output=True, text=True, timeout=20)
         done = app(port)
         assert done.returncode == 0 and "runs already" in done.stdout, done
-        until(lambda: os.path.exists(HOME + "/opened"), "the browser is called")
+        until(lambda: os.path.exists(HOME + "/opened") and os.path.getsize(HOME + "/opened"), "the browser is called")
         arguments = open(HOME + "/opened").read()
         assert arguments == "--app=file://%s/.config/openvoid/app.html\n" % HOME and token not in done.stdout + done.stderr, arguments
         assert os.stat(HOME + "/.config/openvoid/app.html").st_mode & 0o777 == 0o600
