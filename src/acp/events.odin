@@ -367,7 +367,7 @@ still_runs :: proc(s: ^Session, messages: []provider.Message, id: string) -> boo
 kind_of :: proc(name: string) -> string {
 	switch name {
 	case "read_file", "list_dir", "skill":                                   return "read"
-	case "grep", "glob":                                                     return "search"
+	case "grep", "glob", "web_search":                                       return "search"
 	case "edit_file", "write_file":                                          return "edit"
 	case "run_command", "start_command", "read_command", "stop_command":     return "execute"
 	case "web_fetch":                                                        return "fetch"

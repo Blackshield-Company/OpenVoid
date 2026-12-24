@@ -26,6 +26,7 @@ import "textutil"
 import "tools"
 import "trust"
 import "undo"
+import "websearch"
 
 VERSION :: "0.1.0"
 
@@ -459,7 +460,8 @@ run :: proc() -> int {
 	helpers := agent.Helpers{options = &options, own = library.agents}
 	jobs := tools.Jobs{gate = &gate}
 	defer tools.jobs_destroy(&jobs)
-	external := []tools.External{agent.helpers(&helpers, startup), skills.external(&library), tools.jobs_external(&jobs), notes.external(&book), {&hub, mcp.specs(&hub, startup), mcp.call}}
+	searcher := websearch.Searcher{cfg.search, &gate}
+	external := []tools.External{agent.helpers(&helpers, startup), skills.external(&library), tools.jobs_external(&jobs), notes.external(&book), websearch.external(&searcher), {&hub, mcp.specs(&hub, startup), mcp.call}}
 	options.external = external
 	if agent.init(&a, options) != nil {
 		fmt.eprintln("openvoid: out of memory")

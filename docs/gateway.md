@@ -32,6 +32,7 @@ Write what you want. When OpenVoid needs an answer, it asks: reply `yes`, `no` o
 | `/new` | a new conversation |
 | `/stop` | stop the work |
 | `/folder`, `/folder <name>` | the folders, or work in another one |
+| `/every 8:30 <text>` | a prompt every day at that time, see below |
 | `/help` | the rest |
 
 Most commands of the terminal work too, such as `/status`, `/model`, `/undo` or
@@ -44,6 +45,22 @@ minutes when the gateway starts are ignored.
 
 Pictures work in Telegram and Discord. Voice messages and other files do not. Rooms
 with encryption do not work in Matrix.
+
+## At a time
+
+A chat can get prompts by itself, as if you had written them then:
+
+| Message | Meaning |
+| --- | --- |
+| `/every 8:30 what is new in this repository?` | every day |
+| `/every mon,thu 8:30 ...`, `/every weekdays 8:30 ...` | on some days |
+| `/every 2h ...` | again and again; from `10m` to `30d` |
+| `/at 18:00 ...` | once, the next time it is 18:00 |
+| `/every`, `/every stop 2` | list them, or end one |
+
+They run in the session of the chat, and may ask you as always. Times are those of the
+computer, and the gateway must be running. What is more than an hour late is left out;
+for `/at` it says so. If you take somebody out of `users`, their prompts stop too.
 
 ## Settings
 

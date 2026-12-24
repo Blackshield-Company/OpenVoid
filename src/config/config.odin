@@ -70,9 +70,18 @@ Config :: struct {
 	max_thinking:   int,      // tokens before the model must act; 0: any
 	max_turns:      int,
 	full_access:    bool, // see `permissions.Gate`
+	search:         Search,
 	// Every known key, also those not in use, for redaction.
 	secrets: []string,
 }
+
+// The service behind the tool web_search.
+Search :: struct {
+	kind:     enum { None, Searxng, Brave },
+	url, key: string,
+}
+
+BRAVE_URL :: "https://api.search.brave.com/res/v1/web/search"
 
 // One layer of settings. Empty fields are unset and leave lower layers alone.
 Overrides :: struct {
@@ -195,6 +204,10 @@ load :: proc(home: string, environment, flags: Overrides, allocator := context.a
 	}
 	cfg.effort = merged.effort
 	cfg.full_access = file.full_access
+	cfg.search = more.search
+	if more.search.key != "" {
+		append(&secrets, more.search.key)
+	}
 
 	// The others. Each key goes to its own server only.
 	for name, object in more.models {
@@ -330,6 +343,27 @@ read_number :: proc(text: string, low, high: int, target: ^int) -> bool {
 More :: struct {
 	models:   map[string]json.Object,
 	fallback: []string,
+	search:   Search,
+}
+
+@(private)
+read_search :: proc(value: json.Value) -> (search: Search, problem: string) {
+	object, _ := value.(json.Object)
+	url, has_url := textutil.string_field(object, "searxng")
+	key, has_key := textutil.string_field(object, "brave_key")
+	url, key = strings.trim_right(strings.trim_space(url), "/"), strings.trim_space(key)
+	switch {
+	case len(object) != 1 || !has_url && !has_key:
+		return {}, "\"search\" needs either \"searxng\", an address, or \"brave_key\""
+	case has_url:
+		if !strings.has_prefix(url, "https://") && !strings.has_prefix(url, "http://") || strings.contains_any(url, " ?#\r\n") {
+			return {}, "\"searxng\" must be an address with http:// or https://"
+		}
+		return {.Searxng, url, ""}, ""
+	case credentials.key_problem(key) != "":
+		return {}, "\"brave_key\" is not a key"
+	}
+	return {.Brave, BRAVE_URL, key}, ""
 }
 
 @(private)
@@ -368,6 +402,12 @@ load_file :: proc(path: string, allocator := context.allocator) -> (settings: Ov
 			}
 			if !is_object {
 				return {}, {}, fmt.aprintf("%s: \"models\" must be an object of objects", path, allocator = allocator)
+			}
+			continue
+		}
+		if key == "search" {
+			if more.search, problem = read_search(value); problem != "" {
+				return {}, {}, fmt.aprintf("%s: %s", path, problem, allocator = allocator)
 			}
 			continue
 		}

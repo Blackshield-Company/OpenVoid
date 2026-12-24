@@ -263,6 +263,46 @@ def check_telegram():
     until(lambda: "sendChatAction" in notes)
 
 
+def check_schedule():
+    """In the chat of Matrix, which nothing else uses then."""
+    matrix("/every 5m too often")
+    expect("matrix", "/every 8:30 TEXT")
+    matrix("/every weekdays 8:30 good morning")
+    expect("matrix", "I will. The first time is ")
+    matrix(".at 23:59 good night")
+    expect("matrix", "23:59, if the gateway")
+    matrix("/every")
+    text = expect("matrix", "1. every weekdays 8:30: good morning (next: ")
+    assert "2. at 23:59: good night (next: " in text, text
+    matrix("/every stop 2")
+    expect("matrix", "Ended: good night")
+
+
+def make_due():
+    """While the gateway is off: what is due, late, and of someone who may no longer ask."""
+    path = HOME + "/.local/share/openvoid/gateway.json"
+    with open(path) as file:
+        state = json.load(file)
+    jobs = state["matrix:!room:x"]["jobs"]
+    assert [job["text"] for job in jobs] == ["good morning"], jobs
+    now = int(time.time())
+    jobs[0]["next"] = now - 60
+    jobs.append({**jobs[0], "text": "too late", "times": "8:30", "next": now - 7200, "once": True})
+    jobs.append({**jobs[0], "text": "not allowed", "user": "@evil:x"})
+    with open(path, "w") as file:
+        json.dump(state, file)
+
+
+def check_due():
+    got = [sent["matrix"].get(timeout=15)[1] for _ in range(3)]
+    assert any("Now: good morning" in text for text in got), got
+    assert any("echo: good morning #6" in text for text in got), got
+    assert any("I was not running when this was due: too late" in text for text in got), got
+    matrix("/every")
+    text = expect("matrix", "1. every weekdays 8:30: good morning")
+    assert "too late" not in text, text
+
+
 def check_discord():
     until(lambda: any(isinstance(n, tuple) and n[0] == "discord" and n[1]["op"] == 1 for n in notes))
     discord("hi", user="1")
@@ -340,14 +380,17 @@ try:
     checks = [threading.Thread(target=run, args=(c,)) for c in (check_telegram, check_discord, check_slack, check_matrix)]
     [c.start() for c in checks]
     [c.join() for c in checks]
+    run(check_schedule)
     # After a restart a chat goes on where it was.
     gateway.send_signal(signal.SIGTERM)
     if gateway.wait(5) != 0:
         failed.append(f"exit code {gateway.returncode}")
+    run(make_due)
     gateway = subprocess.Popen([PROGRAM, "gateway"], cwd=HOME, env=environment, stdin=subprocess.DEVNULL, stderr=log)
     inbox["matrix"].put({})
     time.sleep(1)
     run(lambda: (matrix("later"), expect("matrix", "echo: later #4")))
+    run(check_due)
 finally:
     gateway.terminate()
     gateway.wait(5)

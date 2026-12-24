@@ -108,6 +108,7 @@ only Ctrl-C and a `\` at the end of a line work.
 | `/export`, `/export <file>` | write the conversation to a Markdown file in the workspace |
 | `/usage` | tokens used since the start, by model |
 | `/init` | let the model write `AGENTS.md` for this project, or improve it |
+| `/review`, `/review <what>` | look for mistakes in what is not committed, or in `main..HEAD`, a file, a commit |
 | `/notes`, `/notes add <text>`, `/notes remove <number>` | [notes](#notes) about this project |
 | `/copy` | copy the last answer |
 | `/theme`, `/theme <name>` | list the colors, or take others |
@@ -141,7 +142,8 @@ conversation is summarized, because every request sends all of them again.
 ## Chats
 
 `openvoid gateway` answers you in Telegram, Discord, Slack and Matrix, with a session
-for each chat. Only the people you list can use it.
+for each chat, and sends itself prompts at the times you set. Only the people you list
+can use it.
 [docs/gateway.md](docs/gateway.md) explains how to set it up.
 
 ## Editors and apps
@@ -252,6 +254,7 @@ Each provider has its own settings:
 | not allowed | `ANTHROPIC_API_KEY` | the stored key |
 | `context_tokens` | `OPENVOID_CONTEXT_TOKENS` | 128000, or 200000 with `anthropic` |
 | `max_turns` | `OPENVOID_MAX_TURNS` | 100 |
+| `search` | none | none, see [web search](docs/web-search.md) |
 | `full_access` | only `--full-access` and `--no-full-access` | `false` |
 
 `--model` applies to the provider in use. `base_url` never applies to
@@ -277,6 +280,7 @@ and are removed from the environment of commands.
 | `run_command` | yes | first 8 and last 24 KiB of output, 120 seconds unless the model asks for up to 600 |
 | `start_command`, `read_command`, `stop_command` | to start | commands in the background, 8 at a time; they end with OpenVoid |
 | `web_fetch` | yes | text of a page, 64 KiB at a time, up to 4 MB; no JavaScript |
+| `web_search` | yes | ten results; only with a [service you choose](docs/web-search.md) |
 | `todo` | no | the list of tasks you see while the model works |
 | `ask_user` | | asks you a question with choices; not offered without a terminal |
 | `explore` | no | a helper with its own context that can only search and read; up to 4 at the same time |

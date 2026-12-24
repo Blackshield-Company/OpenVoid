@@ -42,6 +42,7 @@ OpenClaw and Hermes Agent. In this order:
 
 15. Chats: a gateway for Telegram, Discord, Slack and Matrix, on top of `openvoid
     stdio`, a session for other programs. Done, not yet tried with the real services.
+16. Prompts at a time in chats, web search, `/review`. Done.
 
 Then: the desktop app and the mobile app.
 

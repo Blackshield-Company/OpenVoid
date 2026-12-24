@@ -52,6 +52,7 @@ Chat :: struct {
 	asking:   bool, // the next message is an answer
 	open:     bool, // any text is
 	used:     time.Tick,
+	jobs:     [dynamic]Job, // see schedule.odin
 }
 
 // It belongs to its thread, except that its input is written and closed by
@@ -71,6 +72,7 @@ HELP :: `Write what you want done. While I work, further messages wait for their
 /new  start a new conversation
 /stop  stop what I am doing
 /folder  the folders; /folder NAME works in another one, in a new conversation
+/every 8:30 TEXT  a prompt every day; /every alone says more
 /status, /model, /effort, /plan, /edits, /undo, /compact, /usage, /rewind, /resume, /notes, /skills and /jobs work as in the terminal
 !command runs a command yourself
 Where the app keeps commands with / for itself, write a dot instead, such as .new`
@@ -97,7 +99,14 @@ serve :: proc(g: ^Gateway) {
 		if len(settings.users) == 0 {
 			log("%s: \"users\" is empty, so nobody is answered; write to the bot to see your id here", settings.name)
 		}
-		threads[i] = thread.create_and_start_with_data(&channels[i], proc(data: rawptr) {
+		for _, chat in g.chats { // no thread runs yet that writes them
+			if strings.has_prefix(chat.key, fmt.tprintf("%s:", settings.name)) {
+				chat.channel = &channels[i]
+			}
+		}
+	}
+	for &channel, i in channels {
+		threads[i] = thread.create_and_start_with_data(&channel, proc(data: rawptr) {
 			c := (^Channel)(data)
 			c.run(c)
 		})
@@ -111,6 +120,7 @@ serve :: proc(g: ^Gateway) {
 			continue
 		}
 		last = time.tick_now()
+		run_jobs(g)
 		busy := make([dynamic]^Chat, context.temp_allocator)
 		{
 			sync.guard(&g.mutex)
@@ -141,14 +151,20 @@ serve :: proc(g: ^Gateway) {
 	}
 }
 
+@(private)
+may_use :: proc(c: ^Channel, user: string) -> bool {
+	for each in c.settings.users {
+		if each == user {
+			return true
+		}
+	}
+	return false
+}
+
 // A message for the bot. `pictures` are the contents of files.
 receive :: proc(c: ^Channel, chat_id, user, user_name, words: string, pictures: []string = {}) {
 	g := c.gateway
-	known := false
-	for each in c.settings.users {
-		known ||= each == user
-	}
-	if !known {
+	if !may_use(c, user) {
 		sync.guard(&g.mutex)
 		key := fmt.tprintf("%s:%s", c.settings.name, user)
 		if len(g.refused) < 1000 && !g.refused[key] {
@@ -166,7 +182,7 @@ receive :: proc(c: ^Channel, chat_id, user, user_name, words: string, pictures: 
 			}
 		}
 	}
-	answer, works := handle(c, chat_id, text, pictures)
+	answer, works := handle(c, chat_id, user, text, pictures)
 	if answer != "" {
 		say(c, chat_id, answer)
 	} else if works {
@@ -176,7 +192,7 @@ receive :: proc(c: ^Channel, chat_id, user, user_name, words: string, pictures: 
 
 // What to say at once, or "". `works`: OpenVoid got something to do.
 @(private)
-handle :: proc(c: ^Channel, chat_id, text: string, pictures: []string) -> (answer: string, works: bool) {
+handle :: proc(c: ^Channel, chat_id, user, text: string, pictures: []string) -> (answer: string, works: bool) {
 	g := c.gateway
 	sync.guard(&g.mutex)
 	key := fmt.tprintf("%s:%s", c.settings.name, chat_id)
@@ -207,6 +223,8 @@ handle :: proc(c: ^Channel, chat_id, text: string, pictures: []string) -> (answe
 		return "", false
 	case "/folder":
 		return folder_command(g, chat, argument), false
+	case "/every", "/at":
+		return schedule_command(g, chat, user, command, argument), false
 	}
 	if chat.asking {
 		reply := text
@@ -234,16 +252,23 @@ handle :: proc(c: ^Channel, chat_id, text: string, pictures: []string) -> (answe
 	if text == "" && len(pictures) == 0 {
 		return "", false
 	}
+	answer = prompt_child(g, chat, {type = "prompt", text = text, images = encoded})
+	return answer, answer == ""
+}
+
+@(private)
+prompt_child :: proc(g: ^Gateway, chat: ^Chat, line: client.Line) -> (problem: string) {
+	chat.used = time.tick_now()
 	if chat.child == nil {
-		if problem := start_child(g, chat); problem != "" {
-			return problem, false
+		if problem = start_child(g, chat); problem != "" {
+			return
 		}
 	}
 	chat.waiting += 1
-	if !write_child(chat, {type = "prompt", text = text, images = encoded}) {
-		return "OpenVoid does not answer. /new starts again.", false
+	if !write_child(chat, line) {
+		return "OpenVoid does not answer. /new starts again."
 	}
-	return "", true
+	return ""
 }
 
 @(private)
@@ -450,6 +475,7 @@ pause :: proc(duration: time.Duration) {
 @(private)
 Remembered :: struct {
 	session, folder: string,
+	jobs:            []Job `json:"jobs,omitempty"`,
 }
 
 @(private)
@@ -468,6 +494,9 @@ load_state :: proc(g: ^Gateway) {
 		_, _, id := strings.partition(key, ":")
 		chat := new(Chat)
 		chat^ = {key = strings.clone(key), id = strings.clone(id), session = strings.clone(each.session), folder = strings.clone(each.folder)}
+		for job in each.jobs {
+			append(&chat.jobs, Job{strings.clone(job.user), strings.clone(job.times), strings.clone(job.text), job.next, job.once})
+		}
 		g.chats[chat.key] = chat
 	}
 }
@@ -476,7 +505,7 @@ load_state :: proc(g: ^Gateway) {
 save_state :: proc(g: ^Gateway) {
 	remembered := make(map[string]Remembered, context.temp_allocator)
 	for key, chat in g.chats {
-		remembered[key] = {chat.session, chat.folder}
+		remembered[key] = {chat.session, chat.folder, chat.jobs[:]}
 	}
 	data, err := json.marshal(remembered, {sort_maps_by_key = true}, context.temp_allocator)
 	if err != nil || userfile.store(state_path(g), data) != nil {

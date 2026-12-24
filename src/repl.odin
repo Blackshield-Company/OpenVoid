@@ -37,6 +37,7 @@ REPL_HELP :: `/help     this list
 /usage    tokens used so far, by model
 /status   model, context, workspace and protections
 /init     let the model write or improve AGENTS.md for this project
+/review   let the model look for mistakes in your changes; /review TEXT says which, such as main..HEAD
 /notes    what OpenVoid remembers about this project; /notes add TEXT, /notes remove NUMBER
 /skills   skills, your own commands (/name uses one) and your own agents
 /mcp      MCP servers and their tools
@@ -55,6 +56,12 @@ INIT_PROMPT :: "Write an AGENTS.md at the top of this project: what a coding age
 	"Include the commands to build, test, check and run a single test, as they really are here; how the code is organized, where that needs " +
 	"several files to see; and rules and traps that are not obvious. Leave out what any developer knows, long lists of files, and everything " +
 	"you did not verify. Keep it under 60 lines. If there is an AGENTS.md already, improve it and keep what is still right."
+
+REVIEW_PROMPT :: "Review changes to this project and change nothing yourself. What to review: %s.\n" +
+	"Read the changes with git, then as much of the code around them as you need to judge them. Look for mistakes that matter: wrong results, " +
+	"crashes, broken callers, lost data, security holes, missing error handling, tests that do not test what they claim. Check each suspicion " +
+	"in the code before you report it, and leave out matters of taste. List what you found, the worst first, each with file and line, " +
+	"what goes wrong and when, and how to fix it. If you found nothing, say so, and say what you did not check."
 
 OWN_COMMAND_TIME :: 10 * time.Minute
 
@@ -148,6 +155,9 @@ run_line :: proc(s: ^Interactive, line: string) -> (action: Line_Action, said, p
 	case "/export": return .Done, export_command(s, argument), ""
 	case "/loop":   return .Done, "/loop works only in the full screen.", ""
 	case "/theme":  return .Done, theme_command(s.home, argument), ""
+	case "/review":
+		what := argument if argument != "" else "everything that is not committed, new files too; if there is nothing, the last commit"
+		return .Prompt, "", fmt.tprintf(REVIEW_PROMPT, what)
 	case "/name":   return .Done, name_command(s, argument), ""
 	}
 	switch line {

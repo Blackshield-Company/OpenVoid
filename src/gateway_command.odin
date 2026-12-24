@@ -27,7 +27,7 @@ gateway_command :: proc(home: string) -> int {
 	for command in builtin_commands() {
 		append(&commands, strings.clone(command.name))
 	}
-	append(&commands, "/new", "/stop", "/folder", "/start")
+	append(&commands, "/new", "/stop", "/folder", "/start", "/every", "/at")
 	g.commands = commands[:]
 	secrets := make([dynamic]string)
 	for channel in g.config.channels {
