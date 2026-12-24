@@ -37,7 +37,8 @@ OpenClaw and Hermes Agent. In this order:
     files, copying with the mouse. Done.
 12. MCP over HTTP with logins in the browser, MCP prompts, bundles of skills, commands, agents and hooks. Done.
 13. A local server and the Agent Client Protocol: editors, and later the desktop
-    and mobile apps, connect to it. Done; editors not yet tried by hand.
+    and mobile apps, connect to it. Done; checked with the official client library of
+    the protocol, editors not yet tried by hand.
 14. Worktrees, repeated prompts, `openvoid doctor` and shell completion. Done.
 
 15. Chats: a gateway for Telegram, Discord, Slack and Matrix, on top of `openvoid
@@ -47,12 +48,10 @@ OpenClaw and Hermes Agent. In this order:
 Then: the desktop app and the mobile app.
 
 1. A page that `openvoid serve` delivers, for browsers on the computer and the phone.
-   Done, tested in Chromium only.
+   Done, tested in Chromium at every change and once in Firefox.
 2. `openvoid app`: opens it in a window of its own, without typing the token.
    Done, not yet tried by hand.
 3. Getting a phone in with a code, notifications, typed answers, and an entry in the
    menu of the desktop. Done, not yet tried on a real phone.
 
 Not planned for the CLI: voice and image generation.
-
-Speed targets to measure: startup time, idle memory, tool execution overhead. Model latency is outside the harness's control.
