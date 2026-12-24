@@ -48,7 +48,7 @@ class Browser:
 
     def __init__(self, profile):
         self.process = subprocess.Popen(["/usr/bin/chromium", "--headless", "--disable-gpu", "--no-first-run", "--mute-audio", "--disable-background-networking",
-            "--remote-debugging-port=0", "--user-data-dir=" + profile, "about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            "--remote-debugging-port=0", "--user-data-dir=" + profile, "about:blank"], env={**os.environ, "HOME": HOME, "DBUS_SESSION_BUS_ADDRESS": "disabled:"}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         file = profile + "/DevToolsActivePort"
         until(lambda: os.path.exists(file) and open(file).read().count("\n"), "the browser starts")
         self.port = int(open(file).read().split()[0])
@@ -314,13 +314,18 @@ def main(profile):
         own.send_signal(signal.SIGTERM)
         assert own.wait(5) == 0
 
-        # The server ends and starts again. The token must survive that.
+        # The server ends and starts again. The token must survive that, and a prompt
+        # that the model did not get to.
         assert not page.problems, page.problems
+        page.say("SLOW four")
+        page.see("view.working === 1")
+        time.sleep(0.3)
         server.send_signal(signal.SIGTERM)
         assert server.wait(5) == 0
         page.see("!$('status').hidden")
         server, _ = serve(model.server_port, port)
         page.see("ready && $('status').hidden && $('talk').innerText.includes('SLOW two')")
+        page.see("$('prompt').value === 'SLOW four' && $('talk').innerText.includes('Here it is again')")
         page.run("$('logout').click()")
         page.see("!$('login').hidden && !localStorage.length")
     finally:
@@ -331,5 +336,6 @@ def main(profile):
         server.wait(5)
 
 
-with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
-    main(profile)
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
+        main(profile)

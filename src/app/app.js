@@ -20,6 +20,7 @@ let ready = false;
 let wait = 500;
 let refused = 0;
 let timer = 0;
+let cut = null; // a prompt that was not answered when the connection broke
 let lastId = 0;
 const waiting = new Map(); // id of a request: {resolve, reject}
 
@@ -203,6 +204,7 @@ async function load(id, folder, title) {
     if (view !== mine) return;
     settings(result.configOptions);
     if (result._meta && result._meta["openvoid/working"]) working(1);
+    else giveBack(mine);
   } catch (error) {
     if (view === mine && ready) {
       mine.lost = true;
@@ -212,6 +214,18 @@ async function load(id, folder, title) {
   }
   mine.loading = false;
   if (view === mine) bottom(true);
+}
+
+// OpenVoid forgets a prompt if it ends before the model says anything.
+function giveBack(mine) {
+  if (!cut || !cut.names.has(mine.id)) return;
+  const known = [...$("talk").querySelectorAll(".user")].some((each) => each.textContent.startsWith(cut.text));
+  if (!known && !$("prompt").value) {
+    $("prompt").value = cut.text;
+    size();
+    note("OpenVoid ended before it got to your last prompt. Here it is again.");
+  }
+  cut = null;
 }
 
 $("start").onsubmit = async (event) => {
@@ -522,6 +536,7 @@ $("composer").onsubmit = async (event) => {
     else notify("is done", mine.id);
   } catch (error) {
     if (here() && ready) note(error.message);
+    if (!ready && text) cut = { names: mine.names, text };
   }
   if (here()) working(view.working - 1);
   else if (ready && --mine.working === 0) send({ id: ++lastId, method: "session/close", params: { sessionId: mine.id } });
