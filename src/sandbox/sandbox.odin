@@ -19,6 +19,7 @@ Options :: struct {
 	stores:  []string, // credential stores, hidden even inside the workspace
 	network: bool,
 	readable: []string, // canonical folders in the home directory, not writable
+	git:      string, // the repository of a worktree, canonical, or ""
 }
 
 // Only these directories are searched: PATH may contain a relative entry,
@@ -154,6 +155,20 @@ arguments :: proc(bwrap: string, options: Options, allocator := context.allocato
 		find_private(&private, folder, 0)
 		for file in private {
 			add(&mounts, file, "--ro-bind", "/dev/null", file)
+		}
+	}
+
+	// Commits in a worktree are written to the repository. What would run outside
+	// the sandbox later stays as it is: hooks, and settings that name programs.
+	if options.git != "" && !permissions.within(root, options.git) {
+		add(&mounts, options.git, "--bind", options.git, options.git)
+		config := strings.concatenate({options.git, "/config"}, context.temp_allocator)
+		add(&mounts, config, "--ro-bind", config, config)
+		hooks := strings.concatenate({options.git, "/hooks"}, context.temp_allocator)
+		if os.is_directory(hooks) {
+			add(&mounts, hooks, "--ro-bind", hooks, hooks)
+		} else {
+			add(&mounts, hooks, "--tmpfs", hooks, "--remount-ro", hooks)
 		}
 	}
 

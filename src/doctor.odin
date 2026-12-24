@@ -69,7 +69,7 @@ doctor :: proc(home, root: string, flags: config.Overrides) -> int {
 	// The sandbox, as a session in this folder would have it.
 	if _, found := sandbox.find_program("bwrap", context.temp_allocator); !found {
 		tell(&r, .Note, "sandbox: bubblewrap (bwrap) is not installed, so each command needs your approval")
-	} else if _, works := sandbox.make_wrapper({root, home, permissions.credential_stores(home), true, skill_folders(home)}); works {
+	} else if _, works := sandbox.make_wrapper({root, home, permissions.credential_stores(home), true, skill_folders(home), ""}); works {
 		tell(&r, .Good, "sandbox: works")
 	} else {
 		tell(&r, .Note, "sandbox: bubblewrap does not work here, so each command needs your approval")

@@ -33,7 +33,7 @@ make_box :: proc(t: ^testing.T, root := "project", network := true) -> (box: Box
 
 enclose :: proc(t: ^testing.T, box: ^Box, network := true) {
 	stores := permissions.credential_stores(box.home, context.temp_allocator)
-	wrapper, ok := sandbox.make_wrapper({box.root, box.home, stores, network, box.readable}, context.temp_allocator)
+	wrapper, ok := sandbox.make_wrapper({box.root, box.home, stores, network, box.readable, ""}, context.temp_allocator)
 	if !ok {
 		testing.fail_now(t, "bubblewrap does not work here")
 	}

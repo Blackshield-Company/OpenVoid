@@ -150,6 +150,14 @@ for each chat. Only the people you list can use it.
 [docs/editors.md](docs/editors.md). `openvoid serve` offers the same to apps, see
 [docs/apps.md](docs/apps.md).
 
+## Worktrees
+
+`openvoid -w login-page` works in a [git worktree](https://git-scm.com/docs/git-worktree)
+of its own, on a branch of that name, so that several sessions do not get in each
+other's way. It is made if it does not exist, in `.openvoid/worktrees` of the
+repository, and stays when OpenVoid ends. Files that git ignores, such as `.env`, are not
+in it. When the branch is merged: `git worktree remove .openvoid/worktrees/login-page`.
+
 ## Trust
 
 The first time you start OpenVoid in a folder, it asks whether you trust it.

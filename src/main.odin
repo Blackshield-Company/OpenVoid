@@ -84,6 +84,9 @@ Options:
   --fork             with one of these: go on in a copy of the session
   --output <format>  what run prints: text, json (one object at the end) or
                      stream-json (a line for everything that happens)
+  -w, --worktree <name>
+                     work in a git worktree of this repository with a branch of
+                     that name; it is made if it does not exist
   --plan             start in plan mode: change nothing, run nothing
   --effort <level>   how hard the model works: low, medium, high, xhigh or max
   --max-turns <n>    model turns per prompt (default 100)
@@ -248,6 +251,27 @@ run :: proc() -> int {
 	if !confirm_trust(&ui, real_home, root, args.trust) {
 		return EXIT_FAILURE
 	}
+	worktree: Worktree
+	if args.worktree != "" {
+		problem: string
+		if worktree, problem = worktree_find(root, args.worktree, startup); problem == "" {
+			// The first folder may be only a part of the repository.
+			if !permissions.within(root, worktree.main) && !confirm_trust(&ui, real_home, worktree.main, args.trust) {
+				return EXIT_FAILURE
+			}
+			problem = worktree_open(&worktree, startup)
+		}
+		if problem == "" && os.set_working_directory(worktree.root) != nil {
+			problem = "cannot enter the worktree"
+		}
+		if problem != "" {
+			fmt.eprintfln("openvoid: %s", textutil.printable(problem, startup))
+			return EXIT_FAILURE
+		}
+		root = worktree.root
+		gate.root = root
+		ui_notice(&ui, fmt.tprintf("%s worktree %s, branch %s", "new" if worktree.fresh else "in the", root, worktree.branch if worktree.branch != "" else "(none)"))
+	}
 
 	rules_problem: string
 	if gate.rules, rules_problem = permissions.load_rules(real_home, startup); rules_problem != "" {
@@ -327,7 +351,7 @@ run :: proc() -> int {
 		// First, so that the trial run of the sandbox includes it.
 		sockets_isolated := sandbox.isolate_abstract_sockets()
 		sandboxed: bool
-		gate.wrapper, sandboxed = sandbox.make_wrapper({root, real_home, gate.stores, !args.no_network, skill_folders(real_home, startup)}, startup)
+		gate.wrapper, sandboxed = sandbox.make_wrapper({root, real_home, gate.stores, !args.no_network, skill_folders(real_home, startup), worktree.git}, startup)
 		if sandboxed {
 			gate.isolation = .Sandboxed
 			if !sockets_isolated && !args.no_network {

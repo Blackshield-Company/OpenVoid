@@ -46,6 +46,7 @@ Args :: struct {
 	no_network: bool,   // for commands
 	folder:     string, // of `trust remove`; the session of `export`; the channel of `gateway add`; a shell
 	words:      []string, // after `bundle`
+	worktree:   string, // the name of one, "" for the current folder
 	port:       string, // of `serve`
 	setup:      bool,     // `stdio`: another program says more before the start
 	no_mcp:     bool,
@@ -110,7 +111,7 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 		has_inline := strings.contains(arg, "=")
 
 		switch name {
-		case "--provider", "--model", "--base-url", "--anthropic-base-url", "--context-tokens", "--max-turns", "--effort", "--resume", "--allow", "--deny", "--output", "--port":
+		case "--provider", "--model", "--base-url", "--anthropic-base-url", "--context-tokens", "--max-turns", "--effort", "--resume", "--allow", "--deny", "--output", "--port", "--worktree", "-w":
 			value := inline_value
 			if !has_inline {
 				i += 1
@@ -136,6 +137,7 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 				case "stream-json": args.output = .Stream_Json
 				case:               return {}, "--output is text, json or stream-json"
 				}
+			case "--worktree", "-w":     args.worktree = value
 			case "--port":               args.port = value
 			case "--allow":              append(&allow, value)
 			case "--deny":               append(&deny, value)
@@ -191,6 +193,9 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 	}
 	if args.setup && args.command != .Stdio {
 		return {}, "--setup is for 'openvoid stdio'"
+	}
+	if args.worktree != "" && args.command != .Repl && args.command != .Run && args.command != .Stdio {
+		return {}, "--worktree is for sessions and 'openvoid run'"
 	}
 	if args.port != "" && args.command != .Serve {
 		return {}, "--port is for 'openvoid serve'"
