@@ -35,25 +35,46 @@ class Counter:
     def __init__(self, url):
         self.target = urllib.parse.urlsplit(url)
         self.lock = threading.Lock()
-        self.active = 0
         self.reset()
 
     def reset(self):
-        self.requests = self.input = self.cached = self.output = 0
-        self.model_seconds = 0.0  # with at least one request open
-        self.busy_since = 0.0
+        with self.lock:
+            self.calls = []
 
     def enter(self):
+        """One request. A request that outlives its run stays with that run."""
+        call = {"start": time.monotonic(), "first": None, "last": None, "end": None, "chunks": 0, "bytes": 0, "usage": {}}
         with self.lock:
-            if self.active == 0:
-                self.busy_since = time.monotonic()
-            self.active += 1
+            self.calls.append(call)
+        return call
 
-    def leave(self):
+    def totals(self, now):
+        """Counts, the seconds with at least one request open, and one line per request."""
         with self.lock:
-            self.active -= 1
-            if self.active == 0:
-                self.model_seconds += time.monotonic() - self.busy_since
+            calls = [dict(call) for call in self.calls]
+        done = [call["usage"] for call in calls if call["end"] is not None and call["usage"]]
+        busy, until = 0.0, 0.0
+        for call in calls:
+            start, end = max(call["start"], until), min(call["end"] or now, now)
+            busy += max(end - start, 0.0)
+            until = max(until, end)
+        begin = calls[0]["start"] if calls else now
+        lines = [{key: None if call[key] is None else round(call[key] - begin, 2) for key in ("start", "first", "last", "end")}
+                 | {"chunks": call["chunks"], "bytes": call["bytes"], "output": call["usage"].get("completion_tokens")} for call in calls]
+        return dict(
+            requests=len(done), unfinished=sum(call["end"] is None or not call["usage"] for call in calls),
+            input=sum(usage.get("prompt_tokens", 0) for usage in done),
+            cached=sum((usage.get("prompt_tokens_details") or {}).get("cached_tokens", 0) for usage in done),
+            output=sum(usage.get("completion_tokens", 0) for usage in done)), busy, lines
+
+
+def says_something(data):
+    """Whether an event of the stream has more than an empty piece."""
+    try:
+        delta = json.loads(data)["choices"][0]["delta"]
+    except (ValueError, LookupError, TypeError):
+        return False
+    return any(delta.get(key) for key in ("content", "reasoning_content", "tool_calls"))
 
 
 def start_proxy(counter):
@@ -70,35 +91,36 @@ def start_proxy(counter):
                 body = json.dumps(request).encode()
             except ValueError:
                 pass
-            counter.enter()
+            call = counter.enter()
             target = counter.target
             connection = http.client.HTTPConnection(target.hostname, target.port, timeout=TIMEOUT)
             try:
-                connection.request("POST", target.path + self.path, body, {"Content-Type": "application/json"})
+                connection.request("POST", target.path + self.path, body, {
+                    "Content-Type": "application/json", "User-Agent": self.headers.get("User-Agent", "bench")})
                 reply = connection.getresponse()
                 self.send_response(reply.status)
                 self.send_header("Content-Type", reply.getheader("Content-Type", "application/json"))
                 self.send_header("Connection", "close")
                 self.end_headers()
-                usage = {}
                 for line in reply:
                     self.wfile.write(line)
                     self.wfile.flush()
                     text = line.strip().removeprefix(b"data: ")
+                    call["bytes"] += len(line)
+                    if says_something(text):
+                        call["last"] = time.monotonic()
+                        call["first"] = call["first"] or call["last"]
+                        call["chunks"] += 1
                     if b'"usage"' in text:
                         try:
-                            usage = json.loads(text).get("usage") or usage
+                            call["usage"] = json.loads(text).get("usage") or call["usage"]
                         except ValueError:
                             pass
-                counter.requests += 1
-                counter.input += usage.get("prompt_tokens", 0)
-                counter.cached += (usage.get("prompt_tokens_details") or {}).get("cached_tokens", 0)
-                counter.output += usage.get("completion_tokens", 0)
             except OSError:
                 pass
             finally:
                 connection.close()
-                counter.leave()
+                call["end"] = time.monotonic()
                 self.close_connection = True
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -176,7 +198,10 @@ def measure(harness, name, url, model, counter, logs, number):
             timed_out = True
             os.killpg(process.pid, signal.SIGKILL)
             process.wait()
-    seconds = time.monotonic() - started
+    ended = time.monotonic()
+    seconds = ended - started
+    totals, busy, calls = counter.totals(ended)
+    (base / "requests.jsonl").write_text("".join(json.dumps(call) + "\n" for call in calls))
 
     checked = base / "check"
     shutil.copytree(workspace, checked, symlinks=True)
@@ -190,8 +215,7 @@ def measure(harness, name, url, model, counter, logs, number):
         except subprocess.TimeoutExpired:
             solved = False
     return dict(harness=harness, task=name, run=number, solved=solved, timed_out=timed_out, exit=process.returncode, seconds=round(seconds, 1),
-                overhead=round(seconds - counter.model_seconds, 2), requests=counter.requests, input=counter.input, cached=counter.cached,
-                output=counter.output, log=str(base))
+                overhead=round(seconds - busy, 2), **totals, log=str(base))
 
 
 def main():
