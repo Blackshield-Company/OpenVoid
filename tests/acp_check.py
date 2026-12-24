@@ -1,0 +1,259 @@
+"""Speaks to `openvoid acp` like an editor, with a fake model on 127.0.0.1.
+Arguments: openvoid, home, workspace."""
+import json, os, queue, subprocess, sys, threading, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+PROGRAM, HOME, WORK = sys.argv[1:4]
+asked = []
+
+
+def model(messages):
+    last = messages[-1]
+    text = last["content"] if isinstance(last["content"], str) else json.dumps(last["content"])
+    call = lambda name, **arguments: ({"tool_calls": [{"index": 0, "id": "c%d" % len(messages), "type": "function", "function": {"name": name, "arguments": json.dumps(arguments)}}]}, "tool_calls")
+    if last["role"] == "tool":
+        return {"content": "done"}, "stop"
+    if "WRITE" in text:
+        return call("write_file", path="made.txt", content="hello\n")
+    if "PLAN" in text:
+        return call("todo", tasks=[{"text": "one", "status": "done"}, {"text": "two", "status": "doing"}])
+    if "CHOOSE" in text:
+        return call("ask_user", question="Which?", options=["red", "blue"])
+    if "OPEN" in text:
+        return call("ask_user", question="What name?")
+    if "SLOW" in text:
+        time.sleep(5)
+    return {"content": "echo: " + text}, "stop"
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        asked.append(body)
+        delta, reason = model(body["messages"])
+        data = ("data: %s\n\ndata: [DONE]\n\n" % json.dumps({"choices": [{"delta": delta, "finish_reason": reason}]})).encode()
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        except OSError:
+            pass
+
+
+class Editor:
+    """What an editor does. Everything the agent sends lands in `updates`,
+    `requests` or `answers`."""
+
+    def __init__(self, send, lines):
+        self.write, self.number = send, 0
+        self.answers, self.requests, self.updates = {}, queue.Queue(), []
+        self.changed = threading.Condition()
+        threading.Thread(target=self.read, args=(lines,), daemon=True).start()
+
+    def read(self, lines):
+        for line in lines:
+            message = json.loads(line)
+            assert message["jsonrpc"] == "2.0", line
+            with self.changed:
+                if message.get("method") == "session/update":
+                    self.updates.append(message["params"])
+                elif "method" in message:
+                    self.requests.put(message)
+                else:
+                    self.answers[message["id"]] = message
+                self.changed.notify_all()
+
+    def start(self, method, **params):
+        self.number += 1
+        self.write(json.dumps({"jsonrpc": "2.0", "id": self.number, "method": method, "params": params}))
+        return self.number
+
+    def notify(self, method, **params):
+        self.write(json.dumps({"jsonrpc": "2.0", "method": method, "params": params}))
+
+    def wait(self, number, seconds=20):
+        with self.changed:
+            assert self.changed.wait_for(lambda: number in self.answers, seconds), "no answer to %s; %s" % (number, self.updates[-5:])
+        return self.answers.pop(number)
+
+    def ask(self, method, **params):
+        answer = self.wait(self.start(method, **params))
+        assert "result" in answer, answer
+        return answer["result"]
+
+    def fails(self, method, code, **params):
+        answer = self.wait(self.start(method, **params))
+        assert answer.get("error", {}).get("code") == code, answer
+
+    def prompt(self, session, *blocks):
+        blocks = [{"type": "text", "text": block} if isinstance(block, str) else block for block in blocks]
+        return self.start("session/prompt", sessionId=session, prompt=blocks)
+
+    def permit(self, option, seconds=20):
+        request = self.requests.get(timeout=seconds)
+        assert request["method"] == "session/request_permission"
+        outcome = {"outcome": "selected", "optionId": option} if option else {"outcome": "cancelled"}
+        self.write(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": {"outcome": outcome}}))
+        return request["params"]
+
+    def seen(self, kind, session=None):
+        with self.changed:
+            return [each["update"] for each in self.updates if each["update"]["sessionUpdate"] == kind and session in (None, each["sessionId"])]
+
+    def until(self, kind, check=lambda update: True, seconds=20):
+        with self.changed:
+            found = lambda: [each["update"] for each in self.updates if each["update"]["sessionUpdate"] == kind and check(each["update"])]
+            assert self.changed.wait_for(found, seconds), (kind, self.updates[-5:])
+            return found()[-1]
+
+    def said(self, session=None):
+        return "".join(each["content"]["text"] for each in self.seen("agent_message_chunk", session))
+
+
+def conversation(e, project):
+    """`project` is trusted."""
+    e.fails("session/new", -32600, cwd=project, mcpServers=[])
+    hello = e.ask("initialize", protocolVersion=1, clientCapabilities={})
+    assert hello["protocolVersion"] == 1 and hello["agentCapabilities"]["loadSession"]
+    e.fails("nonsense", -32601)
+    e.fails("session/new", -32602, cwd="relative", mcpServers=[])
+    e.fails("session/new", -32602, cwd=project, mcpServers=[{"type": "sse", "name": "x", "url": "http://127.0.0.1:1/"}])
+    e.fails("session/prompt", -32002, sessionId="none", prompt=[])
+
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mcp_server.py")
+    new = e.ask("session/new", cwd=project, mcpServers=[{"name": "my server", "command": "/usr/bin/python3", "args": ["-I", script, "normal"], "env": [{"name": "EXTRA", "value": "1"}]}])
+    session = new["sessionId"]
+    assert session.startswith("20"), session
+    assert new["modes"]["currentModeId"] == "ask" and [m["id"] for m in new["modes"]["availableModes"]] == ["ask", "edits", "plan"]
+    assert [o["id"] for o in new["configOptions"]] == ["mode", "model", "effort"]
+    commands = [c["name"] for c in e.until("available_commands_update")["availableCommands"]]
+    assert "compact" in commands and "exit" not in commands, commands
+
+    # What the editor adds is no command, and "@" in it names no file.
+    open(os.path.join(project, "note.txt"), "w").write("NOTE-CONTENT")
+    done = e.wait(e.prompt(session, "look at ", {"type": "resource_link", "name": "n", "uri": "file://" + project + "/note.txt"},
+        {"type": "resource", "resource": {"uri": "file:///a%20b.txt", "text": "@secret.txt ADDED"}}, {"type": "image", "mimeType": "image/gif", "data": "R0lGODlhAQABAAAAACw="}))
+    assert done["result"] == {"stopReason": "end_turn"}, done
+    sent = json.dumps(asked[-1]["messages"])
+    assert "NOTE-CONTENT" in sent and "/a b.txt" in sent and "ADDED" in sent and "data:image/gif" in sent, sent
+    assert any(t["function"]["name"] == "mcp__my_server__echo" for t in asked[-1]["tools"])
+    assert "echo: " in e.said(session)
+
+    number = e.prompt(session, "WRITE")
+    question = e.permit("n")
+    call = e.seen("tool_call")[-1]
+    assert question["toolCall"]["toolCallId"] == call["toolCallId"] and question["sessionId"] == session
+    assert call["kind"] == "edit" and call["content"] == [{"type": "diff", "path": project + "/made.txt", "oldText": None, "newText": "hello\n"}], call
+    assert call["locations"] == [{"path": project + "/made.txt"}]
+    assert e.wait(number)["result"]["stopReason"] == "end_turn"
+    assert e.seen("tool_call_update")[-1]["status"] == "failed" and not os.path.exists(project + "/made.txt")
+    number = e.prompt(session, "WRITE")
+    e.permit(None)
+    e.wait(number)
+    assert not os.path.exists(project + "/made.txt")
+    number = e.prompt(session, "WRITE")
+    e.permit("y")
+    e.wait(number)
+    assert open(project + "/made.txt").read() == "hello\n" and e.seen("tool_call_update")[-1]["status"] == "completed"
+
+    # Modes and settings.
+    e.ask("session/set_mode", sessionId=session, modeId="edits")
+    e.until("current_mode_update", lambda u: u["currentModeId"] == "edits")
+    os.remove(project + "/made.txt")
+    e.wait(e.prompt(session, "WRITE"))
+    assert os.path.exists(project + "/made.txt") and e.requests.empty()
+    e.fails("session/set_mode", -32602, sessionId=session, modeId="full")
+    e.fails("session/set_config_option", -32602, sessionId=session, configId="mode", value="full")
+    e.fails("session/set_config_option", -32602, sessionId=session, configId="model", value="nothing")
+    options = e.ask("session/set_config_option", sessionId=session, configId="effort", value="high")["configOptions"]
+    assert options[2]["currentValue"] == "high" and options[0]["currentValue"] == "edits", options
+    e.ask("session/set_config_option", sessionId=session, configId="mode", value="ask")
+    assert e.ask("session/set_title", sessionId=session, title="My talk") == {"title": "My talk"}
+
+    e.wait(e.prompt(session, "PLAN"))
+    assert [t["status"] for t in e.seen("plan")[-1]["entries"]] == ["completed", "in_progress"]
+    number = e.prompt(session, "CHOOSE")
+    question = e.permit("2")
+    assert [o["name"] for o in question["options"]] == ["red", "blue", "None of these"], question
+    e.wait(number)
+    assert "blue" in json.dumps(asked[-1]["messages"][-1])
+    e.wait(e.prompt(session, "OPEN"))
+    assert "cannot type here" in json.dumps(asked[-1]["messages"][-1])
+    e.wait(e.prompt(session, "/status"))
+    assert "Context:" in e.said(session)
+
+    # Stopping, also what waits.
+    started = time.time()
+    first, second = e.prompt(session, "SLOW"), e.prompt(session, "later")
+    time.sleep(0.3)
+    e.notify("session/cancel", sessionId=session)
+    assert e.wait(second)["result"] == e.wait(first)["result"] == {"stopReason": "cancelled"}
+    assert time.time() - started < 3
+    number = e.prompt(session, "quick stop")
+    e.notify("session/cancel", sessionId=session)
+    assert e.wait(number)["result"]["stopReason"] in ("cancelled", "end_turn")
+    number = e.prompt(session, "SLOW")
+    e.notify("$/cancel_request", requestId=number)
+    assert e.wait(number)["result"]["stopReason"] == "cancelled"
+
+    # Going on with it.
+    listed = e.ask("session/list", cwd=project)["sessions"]
+    assert [s["title"] for s in listed if s["sessionId"] == session] == ["My talk"], listed
+    e.ask("session/close", sessionId=session)
+    e.fails("session/prompt", -32002, sessionId=session, prompt=[{"type": "text", "text": "x"}])
+    e.fails("session/load", -32002, sessionId="20200101T000000.000Z-1", cwd=project, mcpServers=[])
+    e.updates.clear()
+    e.ask("session/load", sessionId=session, cwd=project, mcpServers=[])
+    past = [u["update"]["sessionUpdate"] for u in e.updates]
+    assert past[0] == "user_message_chunk" and "tool_call" in past and past.count("tool_call") == past.count("tool_call_update"), past
+    e.wait(e.prompt(session, "again"))
+    assert "NOTE-CONTENT" in json.dumps(asked[-1]["messages"])
+    e.updates.clear()
+    e.ask("session/resume", sessionId=session, cwd=project)
+    assert not e.seen("user_message_chunk")
+    return session
+
+
+def main():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    process = subprocess.Popen([PROGRAM, "--no-sandbox", "acp", "--base-url", "http://127.0.0.1:%d/v1" % server.server_port], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        env={"HOME": HOME, "PATH": "/usr/bin:/bin"}, cwd="/", text=True, bufsize=1)
+    write = lambda text: (process.stdin.write(text + "\n"), process.stdin.flush())
+    editor = Editor(write, process.stdout)
+    editor.fails("session/new", -32600, cwd=WORK, mcpServers=[])
+    editor.ask("initialize", protocolVersion=1)
+
+    # A folder that is not trusted: nothing happens before the first yes.
+    new = editor.ask("session/new", cwd=WORK, mcpServers=[])
+    assert new["sessionId"] == "new-1" and new["modes"] is None, new
+    assert editor.requests.empty() and not asked
+    number = editor.prompt(new["sessionId"], "hello")
+    assert "trust" in editor.permit("n")["toolCall"]["title"]
+    assert "error" in editor.wait(number) and not asked
+    new = editor.ask("session/new", cwd=WORK, mcpServers=[])
+    number = editor.prompt(new["sessionId"], "hello")
+    editor.permit("y")
+    assert editor.wait(number)["result"]["stopReason"] == "end_turn"
+    editor.until("config_option_update")
+    assert "echo: hello" in editor.said(new["sessionId"])
+
+    process2 = subprocess.Popen([PROGRAM, "--no-sandbox", "acp", "--base-url", "http://127.0.0.1:%d/v1" % server.server_port], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        env={"HOME": HOME, "PATH": "/usr/bin:/bin"}, cwd="/", text=True, bufsize=1)
+    conversation(Editor(lambda text: (process2.stdin.write(text + "\n"), process2.stdin.flush()), process2.stdout), WORK)
+
+    # The end of the input ends everything, also in the middle of work.
+    editor.prompt(new["sessionId"], "SLOW")
+    time.sleep(0.3)
+    for each in (process, process2):
+        each.stdin.close()
+        assert each.wait(5) == 0
+
+
+main()

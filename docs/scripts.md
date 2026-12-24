@@ -48,21 +48,33 @@ It reads one JSON object per line from standard input:
 
 | `type` | Meaning |
 | --- | --- |
-| `prompt` | `text`: a prompt, or a command such as `/compact`; `images`: files in base64, if any |
+| `prompt` | `text`: a prompt, or a command such as `/compact`; `images`: files in base64, if any; `context`: more for the model to see, in which `@` names no file |
 | `answer` | `text`: the answer to a question |
-| `stop` | stop the work, and forget the prompts that wait |
+| `stop` | stop the work, and the prompts that wait; each still gets its `result`, with the error `interrupted` |
+| `mode` | `text`: `ask`, `edits` or `plan`. Counts at once, also during work |
 
 It writes the events of `stream-json`, and also:
 
 | `type` | Members |
 | --- | --- |
-| `question` | `text`. The answer is `y`, or `n`; or `a` if there is `always`, which says what that allows. With `open`, any text or the number of an option is an answer |
+| `question` | `text`. The answer is `y`, or `n`; or `a` if there is `always`, which says what that allows. With `open`, any text or the number of one of the `options`, from 1, is an answer |
 | `info` | `text`: what a command says |
 | `error` | `text` |
 | `draft` | `text`: a prompt that `/rewind` gives back for editing |
+| `commands` | `commands`: what can stand after `/`, each with `name` and `description`; once, after `start` |
+| `state` | `mode`, `model`, `effort`, `models` (names for `/model`), `context_used`, `context_limit`; whenever it waits for a prompt |
+| `mode` | `mode`: it changed |
 | `session` | `session`: it changed, after `/resume` or `/fork` |
 
 After `start`, each prompt ends with one `result`; that of a command has no text.
 `requests` and `usage` count from the start of the process. It ends when its standard
 input is closed. Prompts wait for their turn. An answer that comes before the question
 is ignored. Pass `--trust`, or the first question is about the folder.
+
+With `openvoid stdio --setup`, the first line must be
+`{"type": "setup", "servers": {...}, "history": true}`. `servers` are more
+[MCP servers](mcp.md), in the form of `mcp.json`. With `history` and `--resume`, the
+conversation so far comes right after `start`, as `prompt`, `text`, `thought`,
+`tool_call` and `tool_result`.
+
+Editors have a protocol for this: [`openvoid acp`](editors.md).

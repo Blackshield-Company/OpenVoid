@@ -41,6 +41,8 @@ Usage:
                                      prompt, read it from standard input
   openvoid stdio                     a session for another program: JSON lines in
                                      and out, see docs/scripts.md
+  openvoid acp [options]             work in an editor that speaks the Agent Client
+                                     Protocol, see docs/editors.md
   openvoid gateway                   answer in Telegram, Discord, Slack and Matrix
   openvoid gateway add <channel>     set one of them up
   openvoid bundle add <source>       install skills, commands, agents, hooks and MCP
@@ -162,6 +164,9 @@ run :: proc() -> int {
 	if args.command == .Doctor {
 		return doctor(real_home, root, args.flags)
 	}
+	if args.command == .Acp {
+		return acp_command(real_home)
+	}
 	if args.command == .Bundle {
 		return bundle_command(real_home, args.words, args.assume_yes)
 	}
@@ -245,6 +250,28 @@ run :: proc() -> int {
 	if servers_problem != "" {
 		fmt.eprintfln("openvoid: %s", textutil.printable(servers_problem, startup))
 		return EXIT_USAGE
+	}
+	if args.setup {
+		text, came := pipe_setup(&pipe)
+		if !came {
+			return 0
+		}
+		more, more_secrets, setup_problem := mcp.parse("the setup", text, startup)
+		if setup_problem != "" {
+			fmt.eprintfln("openvoid: %s", textutil.printable(setup_problem, startup))
+			return EXIT_USAGE
+		}
+		all := slice.clone_to_dynamic(servers, startup)
+		next: for server in more {
+			for own in servers {
+				if own.name == server.name {
+					continue next
+				}
+			}
+			append(&all, server)
+		}
+		servers = all[:]
+		server_secrets = slice.concatenate([][]string{server_secrets, more_secrets}, startup)
 	}
 	language_servers, languages_problem := lsp.load_config(home, startup)
 	if languages_problem != "" {
@@ -430,7 +457,7 @@ run :: proc() -> int {
 	interactive := Interactive{agent = &a, ui = &ui, journal = &journal, hub = &hub, library = &library, jobs = &jobs, book = &book, models = &available, home = home}
 	defer delete(interactive.marks)
 	if args.command == .Stdio {
-		return serve_stdio(&interactive)
+		return serve_stdio(&interactive, restored)
 	}
 	if !args.plain && can_use_full_screen(&ui) {
 		code := full_screen(&interactive, restored)

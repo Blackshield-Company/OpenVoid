@@ -1,8 +1,10 @@
 package main
 
+import "base:intrinsics"
 import "core:encoding/base64"
 import "core:encoding/json"
 import "core:fmt"
+import "core:slice"
 import "core:strings"
 import "core:sync"
 import "core:sys/linux"
@@ -30,14 +32,19 @@ Pipe :: struct {
 	asking:   bool,
 	answered: bool,
 	answer:   string, // owned, on the heap
+	gate:     ^permissions.Gate, // nil before the session starts
+	ready:    bool, // `setup` came
+	servers:  string, // of the setup: JSON as in mcp.json; owned, on the heap
+	history:  bool, // of the setup: tell the conversation so far
 }
 
 Piped_Prompt :: struct {
-	text:   string,
-	images: []string, // files in base64
+	text:    string,
+	ctx:     string,   // what the model sees as well, as it is
+	images:  []string, // files in base64
+	stopped: bool, // before its turn came
 }
 
-@(private = "file")
 MAX_INPUT_LINE :: 64 * 1024 * 1024
 
 pipe_start :: proc(p: ^Pipe) {
@@ -92,7 +99,8 @@ pipe_line :: proc(p: ^Pipe, line: string) {
 		sync.guard(&p.mutex)
 		switch type {
 		case "prompt":
-			prompt := Piped_Prompt{text = strings.clone(strings.trim_space(text))}
+			added, _ := textutil.string_field(object, "context")
+			prompt := Piped_Prompt{text = strings.clone(strings.trim_space(text)), ctx = strings.clone(added)}
 			if list, has := object["images"].(json.Array); has {
 				prompt.images = make([]string, len(list))
 				for each, i in list {
@@ -108,30 +116,43 @@ pipe_line :: proc(p: ^Pipe, line: string) {
 				p.answer, p.answered = strings.clone(strings.trim_space(text)), true
 			}
 		case "stop":
-			for prompt in p.prompts {
-				destroy_prompt(prompt)
+			for &prompt in p.prompts {
+				prompt.stopped = true
 			}
-			clear(&p.prompts)
 			if p.busy {
 				interrupt.request()
+			}
+		case "setup":
+			servers := make(json.Object, context.temp_allocator)
+			servers["servers"] = object["servers"] or_else make(json.Object, context.temp_allocator)
+			textutil.whole_numbers(servers)
+			data, _ := json.marshal(servers, allocator = context.temp_allocator)
+			delete(p.servers)
+			p.servers, p.ready = strings.clone(string(data)), true
+			p.history, _ = object["history"].(json.Boolean)
+		case "mode":
+			// At once, also while the agent works.
+			ok = p.gate != nil && set_mode(p.gate, text)
+			if ok {
+				emit({type = "mode", mode = mode_name(p.gate)})
 			}
 		case:
 			ok = false
 		}
 	}
 	if !ok {
-		emit({type = "error", text = `this line is no {"type": "prompt", "answer" or "stop", "text": ...}`})
+		emit({type = "error", text = `this line is no {"type": "prompt", "answer", "stop" or "mode", "text": ...}`})
 		return
 	}
 	sync.cond_broadcast(&p.changed)
 }
 
 // Waits for the answer to a question. In the temp allocator.
-pipe_ask :: proc(p: ^Pipe, question, offer: string, open := false) -> (answer: string, ok: bool) {
+pipe_ask :: proc(p: ^Pipe, question, offer: string, open := false, options: []string = nil) -> (answer: string, ok: bool) {
 	sync.lock(&p.mutex)
 	p.asking, p.answered = true, false
 	sync.unlock(&p.mutex)
-	emit_question(question, offer, open)
+	emit_question(question, offer, open, options)
 	sync.guard(&p.mutex)
 	defer p.asking = false
 	for !p.answered && !p.closed && !interrupt.requested() {
@@ -143,9 +164,49 @@ pipe_ask :: proc(p: ^Pipe, question, offer: string, open := false) -> (answer: s
 	return strings.clone(p.answer, context.temp_allocator), true
 }
 
+// Waits for the first line of a program that has more to say than prompts, for
+// `--setup`. Returns the text of its mcp.json.
+pipe_setup :: proc(p: ^Pipe) -> (servers: string, ok: bool) {
+	sync.guard(&p.mutex)
+	for !p.ready && !p.closed {
+		sync.cond_wait(&p.changed, &p.mutex)
+	}
+	return p.servers, p.ready
+}
+
+mode_name :: proc(gate: ^permissions.Gate) -> string {
+	switch {
+	case gate.read_only:    return "plan"
+	case gate.full_access:  return "full"
+	case gate.accept_edits: return "edits"
+	}
+	return "ask"
+}
+
+@(private = "file")
+set_mode :: proc(gate: ^permissions.Gate, name: string) -> bool {
+	switch name {
+	case "ask", "edits":
+		if gate.full_access {
+			return false
+		}
+		intrinsics.atomic_store(&gate.accept_edits, name == "edits")
+	case "full":
+		if !gate.full_access {
+			return false // that is only for the start
+		}
+	case "plan":
+	case:
+		return false
+	}
+	intrinsics.atomic_store(&gate.read_only, name == "plan")
+	return true
+}
+
 @(private = "file")
 destroy_prompt :: proc(prompt: Piped_Prompt) {
 	delete(prompt.text)
+	delete(prompt.ctx)
 	for image in prompt.images {
 		delete(image)
 	}
@@ -171,18 +232,34 @@ next_prompt :: proc(p: ^Pipe) -> (prompt: Piped_Prompt, ok: bool) {
 
 // Answers prompts and commands until the other side closes the pipe. Each one
 // ends with exactly one result.
-serve_stdio :: proc(s: ^Interactive) -> int {
+serve_stdio :: proc(s: ^Interactive, restored: []provider.Message) -> int {
 	a := s.agent
 	id := session.id(a.session) if a.session != nil else ""
 	emit({type = "start", session = id, workspace = a.gate.root, model = models.current(s.models).model})
+	if s.ui.pipe.history {
+		emit_history(restored)
+	}
+	emit_commands(s)
+	{
+		sync.guard(&s.ui.pipe.mutex)
+		s.ui.pipe.gate = a.gate
+	}
 	for {
 		free_all(context.temp_allocator)
+		emit_state(s)
 		given, ok := next_prompt(s.ui.pipe)
 		if !ok {
 			return 0
 		}
 		defer destroy_prompt(given)
+		if given.stopped {
+			emit_result(s.ui, a, {.Interrupted, "interrupted"}, EXIT_INTERRUPTED, 0)
+			continue
+		}
 		line := given.text
+		if given.ctx != "" {
+			agent.tell(a, given.ctx)
+		}
 		for text in given.images {
 			data, err := base64.decode(text, allocator = context.temp_allocator)
 			image: provider.Image
@@ -242,18 +319,100 @@ serve_stdio :: proc(s: ^Interactive) -> int {
 }
 
 @(private = "file")
-emit_question :: proc(question, offer: string, open: bool) {
+emit_question :: proc(question, offer: string, open: bool, options: []string) {
 	Question :: struct {
 		type:   string,
 		text:   string,
 		always: string `json:"always,omitempty"`, // what the answer "a" allows
 		open:   bool `json:"open,omitempty"`, // any text is an answer
+		options: []string `json:"options,omitempty"`, // their numbers, from 1, are answers too
 	}
-	print_json(Question{"question", strings.to_valid_utf8(question, "\ufffd", context.temp_allocator), offer, open})
+	print_json(Question{"question", strings.to_valid_utf8(question, "\ufffd", context.temp_allocator), offer, open, options})
 }
 
 // The answer to a question of the permission gate.
 pipe_permission :: proc(p: ^Pipe, question, offer: string) -> permissions.Answer {
 	answer, ok := pipe_ask(p, question, offer)
 	return permissions.read_answer(answer, offer) if ok else .No
+}
+
+// The conversation of an earlier session, with the events of a new one.
+@(private = "file")
+emit_history :: proc(messages: []provider.Message) {
+	for message in messages {
+		#partial switch message.role {
+		case .User:
+			if !message.automatic {
+				emit({type = "prompt", text = message.typed if message.typed != "" else message.content})
+			}
+		case .Assistant:
+			if message.reasoning != "" {
+				emit({type = "thought", text = message.reasoning})
+			}
+			if message.content != "" {
+				emit({type = "text", text = message.content})
+			}
+			for call in message.tool_calls {
+				emit({type = "tool_call", id = call.id, name = call.name, arguments = call.arguments})
+			}
+		case .Tool:
+			emit({type = "tool_result", id = message.tool_call_id, text = message.content, failed = message.failed})
+		}
+		free_all(context.temp_allocator)
+	}
+}
+
+// What can stand after "/".
+@(private = "file")
+emit_commands :: proc(s: ^Interactive) {
+	Command :: struct {
+		name, description: string,
+	}
+	Commands :: struct {
+		type:     string,
+		commands: []Command,
+	}
+	list := make([dynamic]Command, context.temp_allocator)
+	for item in builtin_commands() {
+		switch item.name {
+		case "/copy", "/theme", "/paste", "/exit", "/loop", "/help":
+		case:
+			append(&list, Command{item.name[1:], item.about})
+		}
+	}
+	for command in s.library.commands {
+		append(&list, Command{command.name, command.description})
+	}
+	for skill in s.library.skills {
+		append(&list, Command{skill.name, skill.description})
+	}
+	for prompt in s.hub.prompts {
+		append(&list, Command{prompt.command, prompt.description})
+	}
+	for &command in list {
+		command.description = textutil.printable_line(strings.to_valid_utf8(command.description, "\ufffd", context.temp_allocator), context.temp_allocator)
+	}
+	print_json(Commands{"commands", list[:]})
+}
+
+// Before each prompt: what a program shows next to the conversation.
+@(private = "file")
+emit_state :: proc(s: ^Interactive) {
+	State :: struct {
+		type, mode, model, effort: string,
+		models:                    []string, // names for /model
+		context_used:              int,
+		context_limit:             int,
+	}
+	names := make([dynamic]string, context.temp_allocator)
+	now := models.current(s.models)
+	current := now.name if now.name != "" else now.model
+	append(&names, current)
+	for choice in s.models.choices {
+		if choice.name != "" && choice.name != current {
+			append(&names, choice.name)
+		}
+	}
+	slice.sort(names[:])
+	print_json(State{"state", mode_name(s.agent.gate), current, now.effort, names[:], agent.context_used(s.agent), agent.context_limit(s.agent)})
 }

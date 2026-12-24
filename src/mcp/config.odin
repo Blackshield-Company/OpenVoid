@@ -72,7 +72,12 @@ load_file :: proc(path: string, allocator := context.allocator) -> (servers: []S
 	if err != nil {
 		return nil, nil, fmt.aprintf("cannot read %s: %s", path, os.error_string(err), allocator = allocator)
 	}
-	root, valid := textutil.parse_object(string(data), allocator)
+	return parse(path, string(data), allocator)
+}
+
+// `path` is for the problems.
+parse :: proc(path, data: string, allocator := context.allocator) -> (servers: []Server_Config, secrets: []string, problem: string) {
+	root, valid := textutil.parse_object(data, allocator)
 	entries, has_servers := root["servers"].(json.Object)
 	if !valid || !has_servers || len(root) != 1 {
 		return nil, nil, fmt.aprintf("%s must be a JSON object with one member, \"servers\"", path, allocator = allocator)

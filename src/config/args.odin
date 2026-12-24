@@ -19,6 +19,7 @@ Command :: enum {
 	Doctor,
 	Completion,
 	Bundle,
+	Acp,
 }
 
 LATEST :: "latest"
@@ -43,6 +44,7 @@ Args :: struct {
 	no_network: bool,   // for commands
 	folder:     string, // of `trust remove`; the session of `export`; the channel of `gateway add`; a shell
 	words:      []string, // after `bundle`
+	setup:      bool,     // `stdio`: another program says more before the start
 	no_mcp:     bool,
 	plain:      bool,
 	output:     Output,
@@ -72,6 +74,8 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 				args.command = .Sessions
 			case args.command == .Repl && arg == "stdio" && !only_positional:
 				args.command = .Stdio
+			case args.command == .Repl && arg == "acp" && !only_positional:
+				args.command = .Acp
 			case args.command == .Repl && arg == "doctor" && !only_positional:
 				args.command = .Doctor
 			case args.command == .Repl && arg == "completion" && !only_positional:
@@ -159,6 +163,8 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 			args.no_sandbox = true
 		case "--plain":
 			args.plain = true
+		case "--setup":
+			args.setup = true
 		case "--no-mcp":
 			args.no_mcp = true
 		case "--no-network":
@@ -174,6 +180,12 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 	}
 	if args.output != .Text && args.command != .Run {
 		return {}, "--output is for 'openvoid run'"
+	}
+	if args.setup && args.command != .Stdio {
+		return {}, "--setup is for 'openvoid stdio'"
+	}
+	if args.command == .Acp && (args.resume != "" || args.plain) {
+		return {}, "the editor chooses the session"
 	}
 	if args.fork && args.resume == "" {
 		return {}, "--fork needs --continue or --resume"

@@ -22,6 +22,7 @@ Output_Event :: struct {
 	arguments: string `json:"arguments,omitempty"`,
 	text:      string `json:"text,omitempty"`,
 	failed:    bool `json:"failed,omitempty"`,
+	mode:      string `json:"mode,omitempty"`,
 }
 
 Output_Usage :: struct {

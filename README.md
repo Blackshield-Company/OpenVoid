@@ -144,6 +144,11 @@ conversation is summarized, because every request sends all of them again.
 for each chat. Only the people you list can use it.
 [docs/gateway.md](docs/gateway.md) explains how to set it up.
 
+## Editors
+
+`openvoid acp` works in Zed and other editors that speak the Agent Client Protocol, see
+[docs/editors.md](docs/editors.md).
+
 ## Trust
 
 The first time you start OpenVoid in a folder, it asks whether you trust it.

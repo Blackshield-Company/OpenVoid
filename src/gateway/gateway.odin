@@ -6,10 +6,10 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:sync"
-import "core:sys/posix"
 import "core:thread"
 import "core:time"
 
+import "../client"
 import "../interrupt"
 import "../textutil"
 import "../userfile"
@@ -54,13 +54,11 @@ Chat :: struct {
 	used:     time.Tick,
 }
 
-// It belongs to its thread, except that `input` is written and closed by others
-// under the mutex of the gateway.
+// It belongs to its thread, except that its input is written and closed by
+// others under the mutex of the gateway.
 Child :: struct {
+	using client: client.Client,
 	chat:    ^Chat,
-	process: os.Process,
-	input:   ^os.File, // nil: closed
-	output:  ^os.File,
 	started: bool, // it said so
 }
 
@@ -84,11 +82,7 @@ log :: proc(format: string, args: ..any) {
 
 // Runs until Ctrl-C or SIGTERM.
 serve :: proc(g: ^Gateway) {
-	// As in package mcp: a process that has ended must not end this one.
-	action: posix.sigaction_t
-	action.sa_handler = proc "c" (_: posix.Signal) {}
-	posix.sigaction(.SIGPIPE, &action, nil)
-
+	client.ignore_broken_pipes()
 	load_state(g)
 	channels := make([]Channel, len(g.config.channels))
 	threads := make([]^thread.Thread, len(channels))
@@ -293,30 +287,13 @@ start_child :: proc(g: ^Gateway, chat: ^Chat) -> (problem: string) {
 	}
 	append(&command, "stdio")
 
-	FAILED :: "OpenVoid cannot start."
-	child_input, input, input_err := os.pipe()
-	if input_err != nil {
-		return FAILED
-	}
-	defer os.close(child_input)
-	output, child_output, output_err := os.pipe()
-	if output_err != nil {
-		os.close(input)
-		return FAILED
-	}
-	defer os.close(child_output)
-	process, err := os.process_start({
-		command = command[:], working_dir = g.config.folders[chat.folder] or_else g.config.folder,
-		stdin = child_input, stdout = child_output, stderr = os.stderr,
-	})
+	started, err := client.start(command[:], g.config.folders[chat.folder] or_else g.config.folder)
 	if err != nil {
 		log("cannot start %s: %s", g.program, os.error_string(err))
-		os.close(input)
-		os.close(output)
-		return FAILED
+		return "OpenVoid cannot start."
 	}
 	child := new(Child)
-	child^ = {chat = chat, process = process, input = input, output = output}
+	child^ = {client = started, chat = chat}
 	chat.child, chat.waiting, chat.asking = child, 0, false
 	thread.create_and_start_with_data(child, read_child, self_cleanup = true)
 	return ""
@@ -326,65 +303,29 @@ start_child :: proc(g: ^Gateway, chat: ^Chat) -> (problem: string) {
 @(private)
 end_child :: proc(chat: ^Chat) {
 	if chat.child != nil {
-		write_child(chat, {type = "stop"})
-		os.close(chat.child.input)
-		chat.child.input, chat.child = nil, nil
+		client.finish(chat.child)
+		chat.child = nil
 	}
 	chat.waiting, chat.asking = 0, false
 }
 
 @(private)
-Line :: struct {
-	type, text: string,
-	images:     []string `json:"images,omitempty"`,
-}
-
-@(private)
-write_child :: proc(chat: ^Chat, line: Line) -> bool {
-	if chat.child == nil || chat.child.input == nil {
-		return false
-	}
-	line := line
-	line.text = strings.to_valid_utf8(line.text, "\ufffd", context.temp_allocator)
-	data, err := json.marshal(line, allocator = context.temp_allocator)
-	if err != nil {
-		return false
-	}
-	_, write_err := os.write_string(chat.child.input, strings.concatenate({string(data), "\n"}, context.temp_allocator))
-	return write_err == nil
+write_child :: proc(chat: ^Chat, line: client.Line) -> bool {
+	return client.send(chat.child, line)
 }
 
 @(private)
 read_child :: proc(data: rawptr) {
 	child := (^Child)(data)
-	line: [dynamic]byte
-	defer delete(line)
-	block: [16 * 1024]byte
-	for {
-		count, err := os.read(child.output, block[:])
-		if err != nil || count <= 0 {
-			break
-		}
-		for c in block[:count] {
-			if c == '\n' {
-				hear(child, string(line[:]))
-				clear(&line)
-				free_all(context.temp_allocator)
-			} else {
-				append(&line, c)
-			}
-		}
-	}
-	os.close(child.output)
-	_, _ = os.process_wait(child.process)
+	client.listen(child, child, hear)
 
 	chat := child.chat
 	ended_early := false
 	{
 		sync.guard(&chat.channel.gateway.mutex)
 		if chat.child == child { // nobody asked it to end
-			os.close(child.input)
-			child.input, chat.child = nil, nil
+			client.finish(child)
+			chat.child = nil
 			ended_early = chat.waiting > 0
 			chat.waiting, chat.asking = 0, false
 			if !child.started {
@@ -400,11 +341,8 @@ read_child :: proc(data: rawptr) {
 
 // One line of the process.
 @(private)
-hear :: proc(child: ^Child, line: string) {
-	object, ok := textutil.parse_object(line, context.temp_allocator)
-	if !ok {
-		return
-	}
+hear :: proc(data: rawptr, object: json.Object) {
+	child := (^Child)(data)
 	chat := child.chat
 	g := chat.channel.gateway
 	type, _ := textutil.string_field(object, "type")
@@ -441,7 +379,7 @@ hear :: proc(child: ^Child, line: string) {
 			chat.asking, chat.waiting, chat.used = false, max(chat.waiting - 1, 0), time.tick_now()
 			message = text
 			if failed, _ := textutil.string_field(object, "error"); failed == "interrupted" {
-				message, chat.waiting = "Stopped.", 0
+				message = "Stopped." if chat.waiting == 0 else "" // each prompt that waited says so
 			} else if failed != "" {
 				message = fmt.tprintf("That did not work: %s", failed)
 			}

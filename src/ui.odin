@@ -269,7 +269,7 @@ ui_choose :: proc(data: rawptr, question: string, options: []string) -> (answer:
 	if ui.screen != nil {
 		answer, ok = screen_choose(ui.screen, text)
 	} else if ui.pipe != nil {
-		answer, ok = pipe_ask(ui.pipe, text, "", open = true)
+		answer, ok = pipe_ask(ui.pipe, textutil.printable(question, context.temp_allocator) if len(options) > 0 else text, "", open = true, options = options)
 	} else {
 		ui_end_line(ui)
 		fmt.eprintf("%s\n%s> ", text, "number or text" if len(options) > 0 else "")

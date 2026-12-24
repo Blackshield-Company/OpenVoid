@@ -5,6 +5,7 @@ import "core:fmt"
 import "core:os"
 import "core:slice"
 import "core:strings"
+import "core:time"
 
 import "../provider"
 import "../textutil"
@@ -17,6 +18,7 @@ Summary :: struct {
 	workspace: string,
 	name:      string, // given by the user, or ""
 	title:     string, // the first prompt, "" if there is none
+	updated:   time.Time,
 }
 
 @(private)
@@ -24,7 +26,8 @@ directory :: proc(home: string) -> string {
 	return fmt.tprintf("%s/.local/share/openvoid/sessions", home)
 }
 
-// The transcripts of a workspace that contain a prompt, newest first.
+// The transcripts of a workspace, or with "" of all, that contain a prompt,
+// newest first.
 list :: proc(home, workspace: string, limit: int, allocator := context.allocator) -> []Summary {
 	result := make([dynamic]Summary, allocator)
 	entries, err := os.read_all_directory_by_path(directory(home), context.temp_allocator)
@@ -40,9 +43,10 @@ list :: proc(home, workspace: string, limit: int, allocator := context.allocator
 			continue
 		}
 		summary, ok := summarize(entry.fullpath, allocator)
-		if ok && summary.workspace == workspace && summary.title != "" {
+		if ok && (summary.workspace == workspace || workspace == "") && summary.title != "" {
 			summary.name = read_name(entry.fullpath, allocator)
 			summary.id = strings.clone(strings.trim_suffix(entry.name, ".jsonl"), allocator)
+			summary.updated = entry.modification_time
 			append(&result, summary)
 		}
 	}

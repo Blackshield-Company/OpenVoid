@@ -1,0 +1,621 @@
+// The Agent Client Protocol: editors and apps have conversations with OpenVoid.
+// Each session is an `openvoid stdio` process in its folder. See
+// docs/editors.md and https://agentclientprotocol.com.
+package acp
+
+import "core:encoding/json"
+import "core:fmt"
+import "core:os"
+import "core:strings"
+import "core:sync"
+import "core:thread"
+import "core:time"
+
+import "../client"
+import "../permissions"
+import "../session"
+import "../textutil"
+
+LIST_LIMIT :: 100
+
+INVALID_REQUEST  :: -32600
+NOT_FOUND        :: -32601
+INVALID_PARAMS   :: -32602
+INTERNAL         :: -32603
+UNKNOWN_SESSION  :: -32002
+
+// One editor or app. It must stay where it is, and its sessions keep it in use
+// until `wait_for_sessions`.
+Connection :: struct {
+	program:   string, // openvoid itself
+	options:   []string, // for each session
+	version:   string,
+	home:      string,
+	write:     proc(data: rawptr, message: string), // called under the mutex
+	data:      rawptr,
+	mutex:     sync.Mutex, // for everything below, and all of the sessions
+	greeted:   bool,
+	gone:      bool, // nobody listens any more
+	sessions:  [dynamic]^Session,
+	running:   int, // processes
+	asked:     int, // the number of the last question
+	created:   int,
+}
+
+@(private)
+Session :: struct {
+	connection: ^Connection,
+	child:      client.Client,
+	id:         string, // for the editor
+	real_id:    string, // of the transcript, "" until it starts
+	folder:     string,
+	opening:    string, // id of the request that opened it, as JSON; "" when it is answered
+	fresh:      bool, // opened with session/new
+	started:    bool,
+	ended:      bool, // taken from the list
+	work:       [dynamic]Work, // the first one is with the process
+	calls:      [dynamic]Call, // tool calls without a result
+	question:   Question,
+	early:      strings.Builder, // said before there was a prompt
+	state:      State,
+	commands:   string, // the update, as JSON
+	configuring: string, // id of a request for a setting that has been made, as JSON
+}
+
+// Something for the process that ends with a result.
+@(private)
+Work :: struct {
+	request: string, // its id as JSON, or "" if nobody waits
+	line:    client.Line,
+	config:  bool, // the answer is the list of settings
+	title:   string,
+	quiet:   bool, // what the process says is not for the conversation
+}
+
+@(private)
+Call :: struct {
+	id, name: string,
+}
+
+@(private)
+Question :: struct {
+	number:  int, // 0: there is none
+	held:    bool, // until there is a prompt
+	text:    string,
+	always:  string,
+	options: []string,
+	open:    bool,
+}
+
+@(private)
+State :: struct {
+	mode, model, effort: string,
+	models:              []string,
+}
+
+// ---------------------------------------------------------------- messages out
+
+@(private)
+quoted :: proc(text: string) -> string {
+	data, _ := json.marshal(strings.to_valid_utf8(text, "\ufffd", context.temp_allocator), {}, context.temp_allocator)
+	return string(data)
+}
+
+@(private)
+put :: proc(c: ^Connection, format: string, args: ..any) {
+	if !c.gone {
+		c.write(c.data, fmt.tprintf(format, ..args))
+	}
+}
+
+@(private)
+respond :: proc(c: ^Connection, request, result: string) {
+	if request != "" {
+		put(c, `{{"jsonrpc":"2.0","id":%s,"result":%s}}`, request, result)
+	}
+}
+
+@(private)
+fail :: proc(c: ^Connection, request: string, code: int, message: string) {
+	if request != "" {
+		put(c, `{{"jsonrpc":"2.0","id":%s,"error":{{"code":%d,"message":%s}}}}`, request, code, quoted(message))
+	}
+}
+
+// `body` starts with the kind: "agent_message_chunk","content":...
+@(private)
+update :: proc(s: ^Session, body: string) {
+	put(s.connection, `{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":%s,"update":{{"sessionUpdate":%s}}}}}}`, quoted(s.id), body)
+}
+
+@(private)
+chunk :: proc(s: ^Session, kind, text: string) {
+	if text != "" {
+		update(s, fmt.tprintf(`"%s","content":{{"type":"text","text":%s}}`, kind, quoted(text)))
+	}
+}
+
+// -------------------------------------------------------------------- requests
+
+// One message of the editor.
+receive :: proc(c: ^Connection, text: string) {
+	message, ok := textutil.parse_object(text, context.temp_allocator)
+	sync.guard(&c.mutex)
+	if !ok {
+		put(c, `{{"jsonrpc":"2.0","id":null,"error":{{"code":-32700,"message":"this is not a JSON object"}}}}`)
+		return
+	}
+	id := ""
+	if value, has := message["id"]; has {
+		data, _ := json.marshal(textutil.whole_numbers(value), {}, context.temp_allocator)
+		id = string(data)
+	}
+	method, is_request := textutil.string_field(message, "method")
+	if !is_request {
+		number, _ := message["id"].(json.Float)
+		result, _ := message["result"].(json.Object)
+		answered(c, int(number), result)
+		return
+	}
+	params, _ := message["params"].(json.Object)
+	if method == "initialize" {
+		c.greeted = true
+		respond(c, id, fmt.tprintf(
+			`{{"protocolVersion":1,"agentInfo":{{"name":"openvoid","title":"OpenVoid","version":%s}},"authMethods":[],` +
+			`"agentCapabilities":{{"loadSession":true,"promptCapabilities":{{"image":true,"audio":false,"embeddedContext":true}},` +
+			`"mcpCapabilities":{{"http":true,"sse":false}},"sessionCapabilities":{{"list":{{}},"resume":{{}},"close":{{}},"title":{{}}}}}}}}`,
+			quoted(c.version),
+		))
+		return
+	}
+	if !c.greeted {
+		fail(c, id, INVALID_REQUEST, "initialize comes first")
+		return
+	}
+	switch method {
+	case "session/new", "session/load", "session/resume":
+		open_session(c, id, method, params)
+		return
+	case "session/list":
+		list_sessions(c, id, params)
+		return
+	case "$/cancel_request":
+		data, _ := json.marshal(textutil.whole_numbers(params["requestId"]), {}, context.temp_allocator)
+		for s in c.sessions {
+			for work, i in s.work {
+				if work.request == string(data) {
+					cancel(s, i)
+					return
+				}
+			}
+		}
+		return
+	}
+	switch method {
+	case "session/prompt", "session/cancel", "session/close", "session/set_mode", "session/set_config_option", "session/set_title":
+	case:
+		fail(c, id, NOT_FOUND, "there is no such method")
+		return
+	}
+	name, _ := textutil.string_field(params, "sessionId")
+	s := find(c, name)
+	if s == nil {
+		if method == "session/close" {
+			respond(c, id, "{}")
+		} else {
+			fail(c, id, UNKNOWN_SESSION, "there is no such session")
+		}
+		return
+	}
+	switch method {
+	case "session/prompt":
+		line := prompt_line(s, params)
+		if line.text == "" && len(line.images) == 0 && line.ctx == "" {
+			fail(c, id, INVALID_PARAMS, "the prompt is empty")
+			return
+		}
+		add(s, {request = id, line = line})
+		ask_now(s)
+	case "session/cancel":
+		cancel(s, -1)
+	case "session/close":
+		cancel(s, -1)
+		end(s)
+		respond(c, id, "{}")
+	case "session/set_mode":
+		mode, _ := textutil.string_field(params, "modeId")
+		if !s.started || !allows(s, mode) {
+			fail(c, id, INVALID_PARAMS, "there is no such mode")
+			return
+		}
+		client.send(&s.child, {type = "mode", text = mode})
+		respond(c, id, "{}")
+	case "session/set_config_option":
+		config, _ := textutil.string_field(params, "configId")
+		value, _ := textutil.string_field(params, "value")
+		if !s.started || value == "" || strings.contains_any(value, "\n\r") {
+			fail(c, id, INVALID_PARAMS, "there is no such setting")
+			return
+		}
+		switch config {
+		case "mode":
+			if !allows(s, value) {
+				fail(c, id, INVALID_PARAMS, "there is no such mode")
+				return
+			}
+			client.send(&s.child, {type = "mode", text = value})
+			set(&s.state.mode, value)
+			respond(c, id, fmt.tprintf(`{{"configOptions":%s}}`, settings(s)))
+		case "model", "effort":
+			known := config == "effort" && strings.contains(EFFORTS, fmt.tprintf(" %s ", value))
+			for each in s.state.models {
+				known ||= config == "model" && each == value
+			}
+			if !known {
+				fail(c, id, INVALID_PARAMS, "there is no such value")
+				return
+			}
+			add(s, {request = id, config = true, quiet = true, line = {type = "prompt", text = fmt.tprintf("/%s %s", config, value)}})
+		case:
+			fail(c, id, INVALID_PARAMS, "there is no such setting")
+		}
+	case "session/set_title":
+		title, _ := textutil.string_field(params, "title")
+		title = textutil.printable_line(strings.trim_space(title), context.temp_allocator)
+		if title == "" {
+			fail(c, id, INVALID_PARAMS, "the title is empty")
+			return
+		}
+		add(s, {request = id, title = title, quiet = true, line = {type = "prompt", text = fmt.tprintf("/name %s", title)}})
+	}
+}
+
+@(private)
+EFFORTS :: " default low medium high xhigh max "
+
+// Nobody listens any more. Work that has begun is finished, and what would need
+// an answer is refused.
+hang_up :: proc(c: ^Connection) {
+	sync.guard(&c.mutex)
+	c.gone = true
+	#reverse for s in c.sessions {
+		if len(s.work) == 0 {
+			end(s)
+		} else if s.question.number > 0 {
+			reply(s, "n")
+		}
+	}
+}
+
+// After `hang_up`. The connection can be freed then.
+wait_for_sessions :: proc(c: ^Connection, stop: proc() -> bool = nil) {
+	for {
+		{
+			sync.guard(&c.mutex)
+			if c.running == 0 {
+				break
+			}
+			if stop != nil && stop() {
+				#reverse for s in c.sessions {
+					end(s)
+				}
+			}
+		}
+		time.sleep(50 * time.Millisecond)
+	}
+	delete(c.sessions)
+}
+
+@(private)
+find :: proc(c: ^Connection, id: string) -> ^Session {
+	for s in c.sessions {
+		if id != "" && (s.id == id || s.real_id == id) {
+			return s
+		}
+	}
+	return nil
+}
+
+@(private)
+open_session :: proc(c: ^Connection, id, method: string, params: json.Object) {
+	folder, _ := textutil.string_field(params, "cwd")
+	root, exists := permissions.canonical(folder, context.temp_allocator)
+	if !strings.has_prefix(folder, "/") || !exists || !os.is_directory(root) {
+		fail(c, id, INVALID_PARAMS, "\"cwd\" must be the absolute path of a folder")
+		return
+	}
+	servers, problem := convert_servers(params)
+	if problem != "" {
+		fail(c, id, INVALID_PARAMS, problem)
+		return
+	}
+	command := make([dynamic]string, context.temp_allocator)
+	append(&command, c.program)
+	append(&command, ..c.options)
+	wanted := ""
+	if method != "session/new" {
+		wanted, _ = textutil.string_field(params, "sessionId")
+		if old := find(c, wanted); old != nil {
+			if old.real_id != "" {
+				wanted = strings.clone(old.real_id, context.temp_allocator)
+			}
+			cancel(old, -1)
+			end(old)
+		}
+		found := false
+		for each in session.list(c.home, root, max(int), context.temp_allocator) {
+			found ||= each.id == wanted
+		}
+		if !found {
+			fail(c, id, UNKNOWN_SESSION, "there is no such session in this folder")
+			return
+		}
+		append(&command, "--resume", wanted)
+	}
+	append(&command, "stdio", "--setup")
+	child, err := client.start(command[:], root)
+	if err != nil {
+		fail(c, id, INTERNAL, "OpenVoid cannot start")
+		return
+	}
+	s := new(Session)
+	s.connection, s.child, s.folder = c, child, strings.clone(root)
+	s.opening, s.fresh = strings.clone(id), method == "session/new"
+	if s.fresh {
+		c.created += 1
+	}
+	s.id = strings.clone(wanted if wanted != "" else fmt.tprintf("new-%d", c.created))
+	append(&c.sessions, s)
+	c.running += 1
+	client.send(&s.child, {type = "setup", servers = servers, history = method == "session/load"})
+	thread.create_and_start_with_data(s, listen, self_cleanup = true)
+}
+
+// To the form of mcp.json.
+@(private)
+convert_servers :: proc(params: json.Object) -> (servers: json.Object, problem: string) {
+	servers = make(json.Object, context.temp_allocator)
+	pairs :: proc(value: json.Value) -> json.Object {
+		result := make(json.Object, context.temp_allocator)
+		list, _ := value.(json.Array)
+		for each in list {
+			entry, _ := each.(json.Object)
+			name, _ := textutil.string_field(entry, "name")
+			result[name] = entry["value"]
+		}
+		return result
+	}
+	list, _ := params["mcpServers"].(json.Array)
+	for each in list {
+		entry, _ := each.(json.Object)
+		given, _ := textutil.string_field(entry, "name")
+		type, _ := textutil.string_field(entry, "type")
+		b := strings.builder_make(context.temp_allocator)
+		for char in given {
+			switch char {
+			case 'a' ..= 'z', 'A' ..= 'Z', '0' ..= '9', '-', '_': strings.write_rune(&b, char)
+			case:                                                 strings.write_byte(&b, '_')
+			}
+		}
+		name := strings.to_string(b)
+		name = name[:min(len(name), 24)]
+		server := make(json.Object, context.temp_allocator)
+		switch type {
+		case "", "stdio":
+			command := make(json.Array, context.temp_allocator)
+			append(&command, entry["command"])
+			arguments, _ := entry["args"].(json.Array)
+			append(&command, ..arguments[:])
+			server["command"], server["env"] = command, pairs(entry["env"])
+		case "http":
+			server["url"], server["headers"] = entry["url"], pairs(entry["headers"])
+		case:
+			return nil, fmt.tprintf("the MCP server %s uses %q, which is not supported", name, type)
+		}
+		if name == "" || name in servers {
+			return nil, "each MCP server needs a name of its own"
+		}
+		servers[name] = server
+	}
+	return
+}
+
+@(private)
+list_sessions :: proc(c: ^Connection, id: string, params: json.Object) {
+	folder, only := textutil.string_field(params, "cwd")
+	if only {
+		folder = permissions.canonical(folder, context.temp_allocator) or_else folder
+	}
+	b := strings.builder_make(context.temp_allocator)
+	for each, i in session.list(c.home, folder, LIST_LIMIT, context.temp_allocator) {
+		title, _ := strings.replace_all(each.name if each.name != "" else each.title, "\n", " ", context.temp_allocator)
+		if strings.rune_count(title) > 100 {
+			title = strings.cut(title, 0, 100)
+		}
+		updated, _ := time.time_to_rfc3339(each.updated, allocator = context.temp_allocator)
+		fmt.sbprintf(&b, `%s{{"sessionId":%s,"cwd":%s,"title":%s,"updatedAt":%s}}`, "," if i > 0 else "", quoted(each.id), quoted(each.workspace), quoted(title), quoted(updated))
+	}
+	respond(c, id, fmt.tprintf(`{{"sessions":[%s]}}`, strings.to_string(b)))
+}
+
+// ------------------------------------------------------------------------ work
+
+@(private)
+add :: proc(s: ^Session, work: Work) {
+	kept := work
+	kept.request, kept.title = strings.clone(work.request), strings.clone(work.title)
+	kept.line.text, kept.line.ctx = strings.clone(work.line.text), strings.clone(work.line.ctx)
+	kept.line.images = make([]string, len(work.line.images))
+	for image, i in work.line.images {
+		kept.line.images[i] = strings.clone(image)
+	}
+	append(&s.work, kept)
+	if len(s.work) == 1 && s.started {
+		begin(s)
+	}
+}
+
+@(private)
+destroy_work :: proc(work: Work) {
+	delete(work.request)
+	delete(work.title)
+	delete(work.line.text)
+	delete(work.line.ctx)
+	for image in work.line.images {
+		delete(image)
+	}
+	delete(work.line.images)
+}
+
+// Hands the first piece of work to the process. The next one follows after the
+// result, so it is always clear what a result belongs to.
+@(private)
+begin :: proc(s: ^Session) {
+	if !s.work[0].quiet && strings.builder_len(s.early) > 0 {
+		chunk(s, "agent_message_chunk", strings.to_string(s.early))
+		strings.builder_reset(&s.early)
+	}
+	client.send(&s.child, s.work[0].line)
+}
+
+// All prompts, or only one.
+@(private)
+cancel :: proc(s: ^Session, only: int) {
+	// A question about the folder comes before the first prompt begins.
+	#reverse for work, i in s.work {
+		if work.quiet || only >= 0 && i != only {
+			continue
+		}
+		if i == 0 && s.started {
+			client.send(&s.child, {type = "stop"}) // the result follows
+		} else {
+			respond(s.connection, work.request, `{"stopReason":"cancelled"}`)
+			destroy_work(work)
+			ordered_remove(&s.work, i)
+		}
+	}
+	if s.question.number > 0 && !s.started {
+		reply(s, "n")
+	}
+}
+
+// The process ends by itself then, and its thread frees the session.
+@(private)
+end :: proc(s: ^Session) {
+	if s.ended {
+		return
+	}
+	s.ended = true
+	for each, i in s.connection.sessions {
+		if each == s {
+			ordered_remove(&s.connection.sessions, i)
+			break
+		}
+	}
+	fail(s.connection, s.configuring, INTERNAL, "the session is closed")
+	for work in s.work {
+		if work.quiet {
+			fail(s.connection, work.request, INTERNAL, "the session is closed")
+		} else {
+			respond(s.connection, work.request, `{"stopReason":"cancelled"}`)
+		}
+		destroy_work(work)
+	}
+	clear(&s.work)
+	client.finish(&s.child)
+}
+
+// What the user wrote, and what the editor adds to it. That is kept apart,
+// because "@" in it names no file.
+@(private)
+prompt_line :: proc(s: ^Session, params: json.Object) -> (line: client.Line) {
+	text, added := strings.builder_make(context.temp_allocator), strings.builder_make(context.temp_allocator)
+	pictures := make([dynamic]string, context.temp_allocator)
+	after_path := false
+	join :: proc(b: ^strings.Builder, after_path: ^bool, part: string, is_path: bool) {
+		if after_path^ && part != "" && !strings.contains_rune(" \t\n.,;:!?)]'\"", rune(part[0])) {
+			strings.write_byte(b, ' ')
+		}
+		strings.write_string(b, part)
+		after_path^ = is_path
+	}
+	blocks, _ := params["prompt"].(json.Array)
+	for value in blocks {
+		block, _ := value.(json.Object)
+		type, _ := textutil.string_field(block, "type")
+		switch type {
+		case "text":
+			part, _ := textutil.string_field(block, "text")
+			join(&text, &after_path, part, false)
+		case "image":
+			data, _ := textutil.string_field(block, "data")
+			append(&pictures, data)
+		case "resource_link":
+			uri, _ := textutil.string_field(block, "uri")
+			join(&text, &after_path, mention(s, uri), true)
+		case "resource":
+			resource, _ := block["resource"].(json.Object)
+			uri, _ := textutil.string_field(resource, "uri")
+			content, has_text := textutil.string_field(resource, "text")
+			place := plain_path(s, uri)
+			join(&text, &after_path, place, true)
+			if has_text {
+				fmt.sbprintf(&added, "(The user's editor shows %s:\n%s)\n\n", place, content)
+			}
+		}
+	}
+	return {type = "prompt", text = strings.trim_space(strings.to_string(text)), ctx = strings.trim_space(strings.to_string(added)), images = pictures[:]}
+}
+
+// A file of the workspace becomes "@path", which adds it to the prompt.
+@(private)
+mention :: proc(s: ^Session, uri: string) -> string {
+	path := plain_path(s, uri)
+	if strings.has_prefix(uri, "file://") && !strings.has_prefix(path, "/") && !strings.contains_any(path, " \t#") {
+		return fmt.tprintf("@%s", path)
+	}
+	return path
+}
+
+// Relative to the workspace, if it is in there.
+@(private)
+plain_path :: proc(s: ^Session, uri: string) -> string {
+	if !strings.has_prefix(uri, "file://") {
+		return uri
+	}
+	b := strings.builder_make(context.temp_allocator)
+	rest := uri[len("file://"):]
+	for i := 0; i < len(rest); i += 1 {
+		if rest[i] == '%' && i + 2 < len(rest) {
+			high, low := hex(rest[i + 1]), hex(rest[i + 2])
+			if high >= 0 && low >= 0 {
+				strings.write_byte(&b, byte(high * 16 + low))
+				i += 2
+				continue
+			}
+		}
+		strings.write_byte(&b, rest[i])
+	}
+	path := strings.to_string(b)
+	if inside := strings.concatenate({s.folder, "/"}, context.temp_allocator); strings.has_prefix(path, inside) {
+		return path[len(inside):]
+	}
+	return path
+}
+
+@(private)
+hex :: proc(c: byte) -> int {
+	switch c {
+	case '0' ..= '9': return int(c - '0')
+	case 'a' ..= 'f': return int(c - 'a') + 10
+	case 'A' ..= 'F': return int(c - 'A') + 10
+	}
+	return -1
+}
+
+@(private)
+set :: proc(text: ^string, value: string) {
+	fresh := strings.clone(value)
+	delete(text^)
+	text^ = fresh
+}
