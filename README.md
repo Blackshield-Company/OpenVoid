@@ -362,9 +362,9 @@ Missing or limited:
 
 - The Anthropic provider is tested against a local fake server only, not yet
   against the real API.
-- Claude's thinking is not shown. A reply is
-  limited to 64,000 tokens; a longer one ends in an error.
-- Tool calls run one after another.
+- Claude shows a summary of its thinking, not all of it. Older models than 4.6 answer
+  without thinking.
+- Tool calls run one after another, except helpers that only read.
 - The gateway for chats is tested against local copies of the four services only, not
   yet against the real ones.
 - Logins to MCP servers are tested against a local copy of such a service only.

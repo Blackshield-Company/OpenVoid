@@ -76,7 +76,8 @@ anthropic_apply :: proc(a: ^Anthropic_Assembler, data: string) -> bool {
 
 	// The API may add event types, so unknown ones are skipped.
 	type, _ := textutil.string_field(event, "type")
-	if type != "ping" {
+	// While it thinks, a Claude may send nothing else for a long time.
+	if type != "ping" || len(a.blocks) > 0 && !a.blocks[len(a.blocks) - 1].closed {
 		watch_news(&a.watch)
 	}
 	switch type {
@@ -158,7 +159,7 @@ anthropic_finish :: proc(a: ^Anthropic_Assembler, allocator := context.allocator
 	reason := strings.to_string(a.stop_reason)
 	switch reason {
 	case "max_tokens":
-		return {}, fmt.tprintf("the reply was cut off at the limit of %d tokens", ANTHROPIC_MAX_TOKENS)
+		return {}, "the reply was cut off because it is longer than the model may write at once"
 	case "model_context_window_exceeded":
 		return {}, "the reply was cut off because the conversation fills the model's context window"
 	case "refusal":

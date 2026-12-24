@@ -346,3 +346,39 @@ anthropic_key_is_not_in_errors_or_redirects :: proc(t: ^testing.T) {
 	testing.expect_value(t, err.kind, provider.Error_Kind.Failed)
 	testing.expect_value(t, len(server_stop(&other)), 0)
 }
+
+@(test)
+anthropic_asks_newer_models_to_show_their_thoughts :: proc(t: ^testing.T) {
+	for model in ([]string{"claude-opus-5-6", "claude-sonnet-4-6", "claude-haiku-5-5", "claude-fable-5", "claude-sonnet-5", "claude-later-7"}) {
+		body, _ := provider.anthropic_encode(model, USER_GO, context.temp_allocator)
+		testing.expect(t, strings.contains(string(body), `"max_tokens":128000`), model)
+		testing.expect(t, strings.contains(string(body), `"thinking":{"type":"adaptive","display":"summarized"}`), model)
+	}
+	for model in ([]string{"claude-haiku-4-5", "claude-haiku-4-5-20251001", "claude-opus-4-5-20251101", "claude-sonnet-4-20250514", "claude-opus-4-1", "claude-3-7-sonnet-latest", "kimi-k3"}) {
+		body, _ := provider.anthropic_encode(model, USER_GO, context.temp_allocator)
+		testing.expect(t, strings.contains(string(body), `"max_tokens":64000`), model)
+		testing.expect(t, !strings.contains(string(body), "thinking"), model)
+	}
+}
+
+@(test)
+anthropic_shows_a_summary_of_the_thoughts :: proc(t: ^testing.T) {
+	shown: Shown
+	message, err, _ := ask_claude(t, {event_stream(
+		START,
+		`{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}`,
+		`{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":""}}`,
+		`{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Add tax."}}`,
+		`{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"c2ln"}}`,
+		`{"type":"content_block_stop","index":0}`,
+		`{"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}`,
+		`{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"42"}}`,
+		`{"type":"content_block_stop","index":1}`,
+		stop_with("end_turn"),
+		STOP,
+	)}, &shown)
+	testing.expect_value(t, err, provider.Error{})
+	testing.expect_value(t, message.content, "42")
+	testing.expect_value(t, message.native, `{"type":"thinking","thinking":"Add tax.","signature":"c2ln"},{"type":"text","text":"42"}`)
+	testing.expect_value(t, strings.to_string(shown.text), "Add tax.42") // thoughts first
+}

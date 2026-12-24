@@ -9,8 +9,10 @@ import "core:time"
 import "../textutil"
 
 ANTHROPIC_VERSION :: "2026-10-21"
-// Covers thinking and text. The highest value every current model accepts.
-ANTHROPIC_MAX_TOKENS :: 64000
+// Both cover thinking and text. The first is the most that every model accepts, the
+// second is for those that `thinks_by_itself` knows.
+ANTHROPIC_MAX_TOKENS  :: 64000
+ANTHROPIC_MORE_TOKENS :: 128000
 
 // The Anthropic Messages API with streaming and prompt caching.
 @(private)
@@ -90,6 +92,20 @@ anthropic_attempt :: proc(p: ^Anthropic, body: []byte, sink: Sink, allocator: ru
 	return message, {message = problem, retry = assembler.busy && !assembler.emitted}
 }
 
+// Whether this is a Claude that decides itself how much to think ("adaptive"): all
+// since 4.6. Other models behind the same API keep the plain request.
+thinks_by_itself :: proc(model: string) -> bool {
+	if !strings.has_prefix(model, "claude-") || strings.has_prefix(model, "claude-3") {
+		return false
+	}
+	for old in ([]string{"-4-0", "-4-1", "-4-5", "-4-2025"}) {
+		if strings.contains(model, old) {
+			return false
+		}
+	}
+	return true
+}
+
 // Encodes a request. The text is built by hand for two reasons: JSON from the
 // model and the tool schemas is copied as it is, and the output is the same
 // every time. Both the prompt cache and the check on thinking blocks need an
@@ -107,8 +123,12 @@ anthropic_encode :: proc(model: string, request: Request, allocator := context.a
 
 	strings.write_string(&b, `{"model":`)
 	write_json_string(&b, model)
-	fmt.sbprintf(&b, `,"max_tokens":%d,"stream":true,`, ANTHROPIC_MAX_TOKENS)
+	fmt.sbprintf(&b, `,"max_tokens":%d,"stream":true,`, ANTHROPIC_MORE_TOKENS if thinks_by_itself(model) else ANTHROPIC_MAX_TOKENS)
 	strings.write_string(&b, CACHE)
+	if thinks_by_itself(model) {
+		// Newer models leave the text out unless asked for it. The price is the same.
+		strings.write_string(&b, `,"thinking":{"type":"adaptive","display":"summarized"}`)
+	}
 	if effort != "" {
 		strings.write_string(&b, `,"output_config":{"effort":`)
 		write_json_string(&b, effort)
