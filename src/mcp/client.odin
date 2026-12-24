@@ -287,7 +287,7 @@ offer :: proc(hub: ^Hub, server: ^Server, entry: json.Object, allocator: runtime
 	}
 	description, _ := textutil.string_field(entry, "description")
 	append(&hub.tools, Tool {
-		spec   = {full, strings.clone(cut_text(description, MAX_DESCRIPTION), allocator), parameters},
+		spec   = {full, strings.clone(textutil.cut_text(description, MAX_DESCRIPTION), allocator), parameters},
 		server = server,
 		name   = strings.clone(name, allocator),
 		free   = slice.contains(server.allow, name),
@@ -328,7 +328,7 @@ call :: proc(data: rawptr, name, arguments: string, allocator: runtime.Allocator
 	}
 	text, pictures := result_text(result, allocator)
 	is_error, _ := result["isError"].(json.Boolean)
-	shown := cut_text(text, MAX_RESULT)
+	shown := textutil.cut_text(text, MAX_RESULT)
 	if len(shown) < len(text) {
 		return {fmt.aprintf("%s\n[truncated: first %d of %d bytes]", shown, len(shown), len(text), allocator = allocator), is_error, pictures}
 	}
@@ -537,7 +537,7 @@ stopped :: proc(server: ^Server) -> (problem: string) {
 		return "the MCP server has stopped"
 	}
 	last = strings.to_valid_utf8(last, "\ufffd", context.temp_allocator)
-	return fmt.tprintf("the MCP server has stopped: %s", textutil.printable(cut_text(last, 500), context.temp_allocator))
+	return fmt.tprintf("the MCP server has stopped: %s", textutil.printable(textutil.cut_text(last, 500), context.temp_allocator))
 }
 
 @(private)
@@ -550,18 +550,6 @@ to_text :: proc(value: json.Value, allocator: runtime.Allocator) -> string {
 quoted :: proc(text: string) -> string {
 	data, _ := json.marshal(strings.to_valid_utf8(text, "\ufffd", context.temp_allocator), {}, context.temp_allocator)
 	return string(data)
-}
-
-@(private)
-cut_text :: proc(text: string, limit: int) -> string {
-	if len(text) <= limit {
-		return text
-	}
-	end := limit
-	for end > 0 && text[end] & 0xc0 == 0x80 {
-		end -= 1
-	}
-	return text[:end]
 }
 
 @(private)

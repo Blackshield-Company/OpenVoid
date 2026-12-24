@@ -11,6 +11,7 @@ import "core:strings"
 
 import "../hooks"
 import "../interrupt"
+import "../lsp"
 import "../permissions"
 import "../provider"
 import "../session"
@@ -49,6 +50,7 @@ Options :: struct {
 	max_thinking:   int, // tokens of reasoning before the model must act; 0: any
 	external:       []tools.External, // must outlive the agent
 	hooks:          []hooks.Hook, // must outlive the agent
+	languages:      ^lsp.Servers, // must outlive the agent; may be nil
 	instructions:   string, // added to the system prompt, see `load_instructions`
 	helper:         bool, // works for another agent, see `Helpers`
 	helper_tools:   []string, // all that a helper has
@@ -336,6 +338,9 @@ run_calls :: proc(a: ^Agent, calls: []provider.Tool_Call) {
 			a.worked ||= !slice.contains(READING_TOOLS[:], call.name) && !slice.contains(TALKING_TOOLS[:], call.name)
 			if !result.failed {
 				result.output = hooks.after_tool(a.hooks, a.gate, call, result.output)
+				if path, content, written := hooks.written_file(a.gate, call); written {
+					result.output = strings.concatenate({result.output, lsp.check(a.languages, path, content)}, context.temp_allocator)
+				}
 			}
 			result.output = textutil.redact(result.output, a.secrets, context.temp_allocator)
 			if a.observer.tool_result != nil {

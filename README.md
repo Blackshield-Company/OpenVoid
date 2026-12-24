@@ -183,6 +183,9 @@ OpenVoid looks in `~/.config/openvoid/skills`, and in `.agents/skills` and
 sees the descriptions and loads a skill when it needs it. `/name` loads one
 yourself, with an optional task after it.
 
+[Language servers](docs/language-servers.md) tell the model about errors right after
+an edit; `clangd` works without any settings.
+
 [Hooks](docs/hooks.md) run your own commands before or after a tool, or when the
 model says that it is done. They can format files, forbid calls, or send the
 model back to work while tests fail.

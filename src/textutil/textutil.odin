@@ -221,3 +221,15 @@ strip_controls :: proc(state: ^Strip_State, s: string, allocator := context.allo
 	}
 	return strings.to_string(b)
 }
+
+// The beginning of a text, without cutting a character apart.
+cut_text :: proc(text: string, limit: int) -> string {
+	if len(text) <= limit {
+		return text
+	}
+	end := limit
+	for end > 0 && text[end] & 0xc0 == 0x80 {
+		end -= 1
+	}
+	return text[:end]
+}

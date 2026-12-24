@@ -153,6 +153,12 @@ still not followed when OpenVoid reads instructions and skills at the start.
 OpenVoid still redacts its own API keys from what the model sees. Use it on a
 computer you have backups of.
 
+### Language servers
+
+They start without a question after an edit, in the sandbox if commands have one.
+Only `clangd` does so by itself; a server that you add may run code of the project,
+see [language servers](docs/language-servers.md).
+
 ### Rules
 
 [Rules](docs/permissions.md) allow, ask for or forbid uses of tools. They come from

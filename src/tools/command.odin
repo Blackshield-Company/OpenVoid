@@ -245,7 +245,6 @@ kill_running :: proc(process: os.Process) {
 
 // The environment without the API keys, which commands have no use for. Unless
 // the user turned the sandbox off, everything that looks secret goes as well.
-@(private)
 child_environment :: proc(isolation: permissions.Isolation, allocator: runtime.Allocator) -> []string {
 	inherited, _ := os.environ(allocator)
 	kept := make([dynamic]string, 0, len(inherited), allocator)

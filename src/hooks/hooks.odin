@@ -219,7 +219,6 @@ run :: proc(hook: ^Hook, gate: ^permissions.Gate, call: provider.Tool_Call, resu
 }
 
 // The file that a call has just written, if it was one that does so.
-@(private)
 written_file :: proc(gate: ^permissions.Gate, call: provider.Tool_Call) -> (path, content: string, ok: bool) {
 	if call.name != "edit_file" && call.name != "write_file" {
 		return

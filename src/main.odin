@@ -12,6 +12,7 @@ import "config"
 import "credentials"
 import "hooks"
 import "interrupt"
+import "lsp"
 import "mcp"
 import "models"
 import "notes"
@@ -219,6 +220,11 @@ run :: proc() -> int {
 		fmt.eprintfln("openvoid: %s", textutil.printable(servers_problem, startup))
 		return EXIT_USAGE
 	}
+	language_servers, languages_problem := lsp.load_config(home, startup)
+	if languages_problem != "" {
+		fmt.eprintfln("openvoid: %s", textutil.printable(languages_problem, startup))
+		return EXIT_USAGE
+	}
 	user_hooks, hooks_problem := hooks.load_config(home, startup)
 	if hooks_problem != "" {
 		fmt.eprintfln("openvoid: %s", textutil.printable(hooks_problem, startup))
@@ -333,6 +339,10 @@ run :: proc() -> int {
 		ui_notice(&ui, fmt.tprintf("instructions from %s", source))
 	}
 
+	languages: lsp.Servers
+	lsp.init(&languages, language_servers, &gate, ui_warning, &ui, startup)
+	defer lsp.destroy(&languages)
+
 	a: agent.Agent
 	options := agent.Options {
 		model    = models.as_provider(&available),
@@ -345,6 +355,7 @@ run :: proc() -> int {
 		max_thinking   = cfg.max_thinking,
 		instructions   = instructions,
 		hooks          = user_hooks,
+		languages      = &languages,
 		restored       = restored,
 	}
 	helpers := agent.Helpers{options = &options, own = library.agents}

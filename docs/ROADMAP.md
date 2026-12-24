@@ -31,7 +31,7 @@ OpenClaw and Hermes Agent. In this order:
 7. Agents: own agents from files, several at once, commands in the background. Done.
 8. Memory: `/init`, notes that OpenVoid keeps for a project. Done.
 9. Pictures in prompts, from the clipboard, `read_file` and MCP tools. Done.
-10. Code intelligence: errors from language servers after an edit.
+10. Code intelligence: errors from language servers after an edit. Done.
 11. Interface: themes, key bindings, own status line, external editor, history
     search, diff view, colored source code, notifications.
 12. MCP over HTTP, MCP prompts, bundles of skills, commands, agents and hooks.
