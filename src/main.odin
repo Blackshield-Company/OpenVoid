@@ -38,6 +38,10 @@ Usage:
   openvoid [options]                 start an interactive session
   openvoid run [options] "<prompt>"  answer one prompt and exit; with - as the
                                      prompt, read it from standard input
+  openvoid stdio                     a session for another program: JSON lines in
+                                     and out, see docs/scripts.md
+  openvoid gateway                   answer in Telegram, Discord, Slack and Matrix
+  openvoid gateway add <channel>     set one of them up
   openvoid sessions                  show earlier sessions in this folder
   openvoid export [id or name]       print a session as Markdown
   openvoid auth login anthropic      ask for an Anthropic API key and store it
@@ -147,9 +151,17 @@ run :: proc() -> int {
 		fmt.eprintln("openvoid: cannot resolve HOME")
 		return EXIT_FAILURE
 	}
+	if args.command == .Gateway {
+		return gateway_command(real_home) if args.folder == "" else gateway_add(real_home, root, args.folder)
+	}
 	ui: UI
 	ui_init(&ui)
 	ui.output = args.output
+	@(static) pipe: Pipe // its thread is never joined
+	if args.command == .Stdio {
+		ui.output, ui.can_ask, ui.pipe = .Stream_Json, true, &pipe
+		pipe_start(&pipe)
+	}
 	gate := permissions.Gate {
 		root        = root,
 		home        = real_home,
@@ -392,6 +404,9 @@ run :: proc() -> int {
 	}
 	interactive := Interactive{agent = &a, ui = &ui, journal = &journal, hub = &hub, library = &library, jobs = &jobs, book = &book, models = &available, home = home}
 	defer delete(interactive.marks)
+	if args.command == .Stdio {
+		return serve_stdio(&interactive)
+	}
 	if !args.plain && can_use_full_screen(&ui) {
 		code := full_screen(&interactive, restored)
 		if session_err == nil && len(a.history) > 1 {

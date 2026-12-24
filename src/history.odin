@@ -69,7 +69,7 @@ history_add :: proc(home, folder, text: string, secrets: []string) {
 	if err != nil {
 		return
 	}
-	os.mkdir_all(os.dir(path), os.perm(userfile.DIRECTORY_MODE))
+	userfile.make_folder(os.dir(path))
 	file, open_err := os.open(path, {.Write, .Create, .Append}, os.perm(userfile.FILE_MODE))
 	if open_err != nil {
 		return

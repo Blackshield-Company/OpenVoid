@@ -8,13 +8,27 @@ import "core:os"
 DIRECTORY_MODE :: 0o700
 FILE_MODE      :: 0o600
 
+// Makes a private folder and those above it, if they are missing.
+make_folder :: proc(path: string) -> os.Error {
+	for _ in 0 ..< 20 {
+		// It gives up with .Exist when another OpenVoid makes one of the folders at
+		// the same moment, although those below are still missing.
+		err := os.mkdir_all(path, os.perm(DIRECTORY_MODE))
+		if err != nil && err != .Exist {
+			return err
+		}
+		if os.is_directory(path) {
+			return nil
+		}
+	}
+	return .Not_Exist
+}
+
 // Replaces a file. The new one is complete and private before it gets its
 // final name, so no reader sees a partial or public one.
 store :: proc(name: string, data: []byte) -> os.Error {
 	dir := os.dir(name)
-	if err := os.mkdir_all(dir, os.perm(DIRECTORY_MODE)); err != nil && err != .Exist {
-		return err
-	}
+	make_folder(dir) or_return
 	os.change_mode(dir, os.perm(DIRECTORY_MODE)) or_return
 
 	temporary := fmt.tprintf("%s.%d.tmp", name, os.get_pid())

@@ -35,8 +35,34 @@ at the end:
 | `notice`, `warning` | `text` |
 | `result` | as above |
 
-Members that are empty or false are left out, except in the result. Ignore types and
+Members that are empty may be left out, except in the result. Ignore types and
 members that you do not know; there will be more.
 
 To go on with a conversation, pass its `session`:
 `openvoid run --resume "$id" "and now the docs"`.
+
+## A whole conversation
+
+`openvoid stdio` is for programs that want more than one answer: chats, editors, apps.
+It reads one JSON object per line from standard input:
+
+| `type` | Meaning |
+| --- | --- |
+| `prompt` | `text`: a prompt, or a command such as `/compact`; `images`: files in base64, if any |
+| `answer` | `text`: the answer to a question |
+| `stop` | stop the work, and forget the prompts that wait |
+
+It writes the events of `stream-json`, and also:
+
+| `type` | Members |
+| --- | --- |
+| `question` | `text`. The answer is `y`, or `n`; or `a` if there is `always`, which says what that allows. With `open`, any text or the number of an option is an answer |
+| `info` | `text`: what a command says |
+| `error` | `text` |
+| `draft` | `text`: a prompt that `/rewind` gives back for editing |
+| `session` | `session`: it changed, after `/resume` or `/fork` |
+
+After `start`, each prompt ends with one `result`; that of a command has no text.
+`requests` and `usage` count from the start of the process. It ends when its standard
+input is closed. Prompts wait for their turn. An answer that comes before the question
+is ignored. Pass `--trust`, or the first question is about the folder.

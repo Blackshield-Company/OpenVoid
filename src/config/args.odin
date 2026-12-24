@@ -14,6 +14,8 @@ Command :: enum {
 	Trust_Remove,
 	Sessions,
 	Export,
+	Stdio,
+	Gateway,
 }
 
 LATEST :: "latest"
@@ -36,7 +38,7 @@ Args :: struct {
 	full_access, no_full_access: bool, // for this session, whatever config.json says
 	allow, deny:  []string, // rules, see `permissions.parse_rule`
 	no_network: bool,   // for commands
-	folder:     string, // of `trust remove`; the session of `export`
+	folder:     string, // of `trust remove`; the session of `export`; the channel of `gateway add`
 	no_mcp:     bool,
 	plain:      bool,
 	output:     Output,
@@ -64,6 +66,10 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 				return parse_trust(argv[i + 1:])
 			case args.command == .Repl && arg == "sessions" && !only_positional:
 				args.command = .Sessions
+			case args.command == .Repl && arg == "stdio" && !only_positional:
+				args.command = .Stdio
+			case args.command == .Repl && arg == "gateway" && !only_positional:
+				return parse_gateway(argv[i + 1:])
 			case args.command == .Repl && arg == "export" && !only_positional:
 				args.command = .Export
 			case args.command == .Export && args.folder == "":
@@ -191,6 +197,23 @@ parse_auth :: proc(words: []string) -> (args: Args, problem: string) {
 		}
 	}
 	return {}, "use 'openvoid auth login anthropic' or 'openvoid auth logout anthropic'; the key is asked for, never an argument"
+}
+
+// The words after "gateway".
+@(private)
+parse_gateway :: proc(words: []string) -> (args: Args, problem: string) {
+	for word in words {
+		if word == "--help" || word == "-h" {
+			return {command = .Help}, ""
+		}
+	}
+	switch {
+	case len(words) == 0:
+		return {command = .Gateway}, ""
+	case len(words) == 2 && words[0] == "add":
+		return {command = .Gateway, folder = words[1]}, ""
+	}
+	return {}, "use 'openvoid gateway' or 'openvoid gateway add telegram' (or discord, slack, matrix)"
 }
 
 // The words after "trust".

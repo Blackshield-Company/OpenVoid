@@ -25,6 +25,7 @@ UI :: struct {
 	strip:    textutil.Strip_State, // of the streamed text
 	output:   config.Output,
 	tally:    [dynamic]Tally,
+	pipe:     ^Pipe, // set for `stdio`: another program asks and answers
 	screen:   ^Screen, // set while the full-screen interface runs: everything goes there
 }
 
@@ -211,6 +212,10 @@ ui_error :: proc(ui: ^UI, message: string) {
 		screen_push(ui.screen, {kind = .Text, block = .Error, text = message})
 		return
 	}
+	if ui.pipe != nil {
+		emit({type = "error", text = message})
+		return
+	}
 	ui_end_line(ui)
 	fmt.eprintfln("openvoid: %s", textutil.printable(message, context.temp_allocator))
 }
@@ -232,6 +237,9 @@ ui_ask :: proc(data: rawptr, question, offer: string) -> permissions.Answer {
 	if ui.screen != nil {
 		// Visible codes instead of control characters, as below.
 		return screen_ask(ui.screen, textutil.printable(question, context.temp_allocator), offer)
+	}
+	if ui.pipe != nil {
+		return pipe_permission(ui.pipe, textutil.printable(question, context.temp_allocator), offer)
 	}
 	ui_end_line(ui)
 	fmt.eprintln(textutil.printable(question, context.temp_allocator))
@@ -260,6 +268,8 @@ ui_choose :: proc(data: rawptr, question: string, options: []string) -> (answer:
 	text := textutil.printable(strings.to_string(b), context.temp_allocator)
 	if ui.screen != nil {
 		answer, ok = screen_choose(ui.screen, text)
+	} else if ui.pipe != nil {
+		answer, ok = pipe_ask(ui.pipe, text, "", open = true)
 	} else {
 		ui_end_line(ui)
 		fmt.eprintf("%s\n%s> ", text, "number or text" if len(options) > 0 else "")

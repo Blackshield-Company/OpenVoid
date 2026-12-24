@@ -195,6 +195,21 @@ and contain everything else the model saw. The same holds for
 What you select with the mouse goes to the clipboard, which every program of your
 desktop can read. The model cannot write to it.
 
+### Chats
+
+`openvoid gateway` lets in the user ids you list, as the service reports them. So your
+account there is a key to this computer: whoever takes it over can give prompts, say
+yes to questions and run commands with `!`, inside the same sandbox and rules as in
+the terminal. Protect it with two-factor login. The service, and in a group all its
+members, can read everything OpenVoid writes there, including the commands and file
+contents in questions.
+
+Full access never comes from `config.json` here, only from `gateway.json`. The tokens
+are in `gateway.json`, a file only you can read, in a folder that the tools and the
+sandbox keep closed. They are taken out of messages and of the log. Others are
+ignored before anything of their message is read, except their id and name. Names and
+links cannot call a whole server together.
+
 ### Hooks
 
 Hooks run without a question, so only you can add them. They run in the command

@@ -8,12 +8,17 @@ import "core:sys/posix"
 @(private)
 flag: bool
 
-install :: proc() {
+// `terminate`: a request to end the process counts too.
+install :: proc(terminate := false) {
 	action: posix.sigaction_t
 	action.sa_handler = on_signal
 	// No SA_RESTART: a blocking read at the prompt must return with EINTR.
 	posix.sigemptyset(&action.sa_mask)
 	posix.sigaction(.SIGINT, &action, nil)
+	if terminate {
+		posix.sigaction(.SIGTERM, &action, nil)
+		posix.sigaction(.SIGHUP, &action, nil)
+	}
 }
 
 requested :: proc "contextless" () -> bool {

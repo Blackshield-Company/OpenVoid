@@ -10,6 +10,7 @@ import "core:time"
 
 import "../provider"
 import "../textutil"
+import "../userfile"
 
 Session :: struct {
 	file:    ^os.File,
@@ -47,7 +48,7 @@ Message_Record :: struct {
 
 open :: proc(home: string, secrets: []string, allocator := context.allocator) -> (s: Session, err: os.Error) {
 	dir := directory(home)
-	if dir_err := os.mkdir_all(dir, os.perm(0o700)); dir_err != nil && dir_err != .Exist {
+	if dir_err := userfile.make_folder(dir); dir_err != nil {
 		return {}, dir_err
 	}
 

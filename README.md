@@ -132,6 +132,12 @@ If the server does not take pictures, OpenVoid says so and goes on without them.
 They are kept in the [session](#sessions). After more than 20 of them the
 conversation is summarized, because every request sends all of them again.
 
+## Chats
+
+`openvoid gateway` answers you in Telegram, Discord, Slack and Matrix, with a session
+for each chat. Only the people you list can use it.
+[docs/gateway.md](docs/gateway.md) explains how to set it up.
+
 ## Trust
 
 The first time you start OpenVoid in a folder, it asks whether you trust it.
@@ -327,6 +333,8 @@ Missing or limited:
 - Claude's thinking is not shown. A reply is
   limited to 64,000 tokens; a longer one ends in an error.
 - Tool calls run one after another. MCP servers must be local programs.
+- The gateway for chats is tested against local copies of the four services only, not
+  yet against the real ones.
 - Linux only.
 
 [docs/ROADMAP.md](docs/ROADMAP.md) says what comes next, and

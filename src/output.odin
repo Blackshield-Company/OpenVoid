@@ -3,13 +3,14 @@ package main
 import "core:encoding/json"
 import "core:fmt"
 import "core:strings"
+import "core:sync"
 import "core:time"
 
 import "agent"
 import "provider"
 import "session"
 
-// One line of `--output stream-json`; `--output json` prints only the last,
+// One line of `stdio` or `--output stream-json`; `--output json` prints only the last,
 // the result. Members that say nothing are left out.
 Output_Event :: struct {
 	type:      string,
@@ -51,12 +52,16 @@ emit :: proc(event: Output_Event) {
 }
 
 @(private = "file")
+output_mutex: sync.Mutex
+
 print_json :: proc(value: any) {
 	data, err := json.marshal(value, {}, context.temp_allocator)
 	if err != nil {
 		fmt.eprintln("openvoid: cannot write an event as JSON")
 		return
 	}
+	// `stdio` has two threads that write.
+	sync.guard(&output_mutex)
 	fmt.println(string(data))
 }
 
@@ -68,10 +73,11 @@ emit_usage :: proc(usage: provider.Usage) {
 	print_json(Usage_Event{"usage", {usage.input, usage.cache_read, usage.cache_write, usage.output}})
 }
 
-emit_result :: proc(ui: ^UI, a: ^agent.Agent, err: provider.Error, code: int, took: time.Duration) {
+// `silent`: the last answer belongs to an earlier prompt.
+emit_result :: proc(ui: ^UI, a: ^agent.Agent, err: provider.Error, code: int, took: time.Duration, silent := false) {
 	result := Output_Result{type = "result", ok = code == 0, exit_code = code, duration_ms = i64(time.duration_milliseconds(took))}
 	last := a.history[len(a.history) - 1]
-	if code == 0 && last.role == .Assistant {
+	if code == 0 && !silent && last.role == .Assistant {
 		result.text = strings.to_valid_utf8(last.content, "\ufffd", context.temp_allocator)
 	}
 	result.error = strings.to_valid_utf8(err.message, "\ufffd", context.temp_allocator)

@@ -40,9 +40,11 @@ OpenClaw and Hermes Agent. In this order:
     and mobile apps, connect to it.
 14. Worktrees, repeated prompts, `openvoid doctor`, shell completion.
 
+15. Chats: a gateway for Telegram, Discord, Slack and Matrix, on top of `openvoid
+    stdio`, a session for other programs. Done, not yet tried with the real services.
+
 Then: the desktop app and the mobile app.
 
-Not planned for the CLI: chat channels, a messaging gateway, voice, and image
-generation. They belong to an assistant that is always on.
+Not planned for the CLI: voice and image generation.
 
 Speed targets to measure: startup time, idle memory, tool execution overhead. Model latency is outside the harness's control.
