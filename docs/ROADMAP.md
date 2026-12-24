@@ -21,6 +21,6 @@ features that people know from other harnesses.
 
 - Try by hand what only has automatic tests so far: a phone, editors, the four chat
   services, and Claude's real API. Reports are welcome.
-- Ready-made downloads
+- Downloads for more kinds of computers
 
 Not planned: voice and image generation.

@@ -24,17 +24,32 @@ It is young: it works and has more than 200 automatic tests, but some parts have
 
 ## Quick start
 
-**1. Build it.** You need Linux, [Odin](https://odin-lang.org/docs/install/) (developed
-with `dev-2026-10`), libcurl 7.85 or newer and zlib with their development files, and
-`setsid` from util-linux. [bubblewrap](https://github.com/containers/bubblewrap) is
-strongly recommended: it keeps commands in a sandbox.
+**1. Get it.** Download the program for 64-bit x86 Linux from the
+[latest release](https://github.com/synthalorian/OpenVoid/releases/latest), then:
+
+```sh
+tar xzf openvoid-*-linux-x86_64.tar.gz
+install -Dm755 openvoid-*/openvoid ~/.local/bin/openvoid   # if that folder is in your PATH
+```
+
+It needs glibc 2.34 and libcurl 7.85 or newer, such as in Debian 12, Ubuntu 24.04 or
+Fedora. [bubblewrap](https://github.com/containers/bubblewrap) is strongly recommended:
+it keeps commands in a sandbox.
+
+<details><summary>Or build it yourself</summary>
+
+You need [Odin](https://odin-lang.org/docs/install/) (developed with `dev-2026-10`),
+libcurl 7.85 or newer and zlib with their development files, and `setsid` from
+util-linux.
 
 ```sh
 git clone https://github.com/synthalorian/OpenVoid
 cd OpenVoid
 ./build.sh build
-install -Dm755 build/openvoid ~/.local/bin/openvoid   # if that folder is in your PATH
+install -Dm755 build/openvoid ~/.local/bin/openvoid
 ```
+
+</details>
 
 **2. Choose a model.** Pick one:
 
