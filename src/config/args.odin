@@ -16,6 +16,8 @@ Command :: enum {
 	Export,
 	Stdio,
 	Gateway,
+	Doctor,
+	Completion,
 }
 
 LATEST :: "latest"
@@ -38,7 +40,7 @@ Args :: struct {
 	full_access, no_full_access: bool, // for this session, whatever config.json says
 	allow, deny:  []string, // rules, see `permissions.parse_rule`
 	no_network: bool,   // for commands
-	folder:     string, // of `trust remove`; the session of `export`; the channel of `gateway add`
+	folder:     string, // of `trust remove`; the session of `export`; the channel of `gateway add`; a shell
 	no_mcp:     bool,
 	plain:      bool,
 	output:     Output,
@@ -68,6 +70,10 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 				args.command = .Sessions
 			case args.command == .Repl && arg == "stdio" && !only_positional:
 				args.command = .Stdio
+			case args.command == .Repl && arg == "doctor" && !only_positional:
+				args.command = .Doctor
+			case args.command == .Repl && arg == "completion" && !only_positional:
+				return {command = .Completion, folder = argv[i + 1] if i + 1 < len(argv) else ""}, ""
 			case args.command == .Repl && arg == "gateway" && !only_positional:
 				return parse_gateway(argv[i + 1:])
 			case args.command == .Repl && arg == "export" && !only_positional:

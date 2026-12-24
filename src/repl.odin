@@ -40,6 +40,7 @@ REPL_HELP :: `/help     this list
 /notes    what OpenVoid remembers about this project; /notes add TEXT, /notes remove NUMBER
 /skills   skills, your own commands (/name uses one) and your own agents
 /mcp      MCP servers and their tools
+/loop     /loop 10m TEXT repeats a prompt while the full screen is open; /loop stop ends that
 /jobs     commands in the background; /jobs stop NUMBER ends one
 /copy     copy the last answer to the clipboard
 /theme    the colors of the full screen; /theme NAME takes another one
@@ -145,6 +146,7 @@ run_line :: proc(s: ^Interactive, line: string) -> (action: Line_Action, said, p
 	case "/resume": return .Done, resume_command(s, argument), ""
 	case "/rewind": return .Done, rewind_command(s, argument), ""
 	case "/export": return .Done, export_command(s, argument), ""
+	case "/loop":   return .Done, "/loop works only in the full screen.", ""
 	case "/theme":  return .Done, theme_command(s.home, argument), ""
 	case "/name":   return .Done, name_command(s, argument), ""
 	}

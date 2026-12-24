@@ -55,6 +55,11 @@ openvoid --continue                   # goes on with the latest session here
 | `-h`, `--help` | show help |
 | `--version` | show the version |
 
+`openvoid doctor` checks the settings, the server and the sandbox.
+`openvoid completion fish > ~/.config/fish/completions/openvoid.fish` lets the shell
+complete options; for bash or zsh, put `source <(openvoid completion bash)`, or `zsh`,
+into `~/.bashrc` or `~/.zshrc`.
+
 With `run`, the answer goes to stdout and everything else to stderr. Exit codes:
 0 success, 1 failure, 2 bad arguments or settings, 130 interrupted.
 
@@ -107,6 +112,7 @@ only Ctrl-C and a `\` at the end of a line work.
 | `/copy` | copy the last answer |
 | `/theme`, `/theme <name>` | list the colors, or take others |
 | `/paste` | show the model the picture in the clipboard, with your next prompt |
+| `/loop 10m <text>`, `/loop stop` | repeat a prompt while OpenVoid is open, or end that |
 | `/jobs`, `/jobs stop <number>` | list commands in the background, or end one |
 | `/skills`, `/mcp` | list skills, your own commands and agents, or MCP servers and their tools |
 | `/status`, `/help`, `/exit` | |

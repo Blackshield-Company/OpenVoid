@@ -36,6 +36,13 @@ last 1000 or more are kept. API keys that OpenVoid knows are taken out. A prompt
 that starts with a space is not added to that file, as in a shell; like every prompt
 it is in the file of its session.
 
+## Repeat
+
+`/loop 10m check the build and tell me what broke` sends that prompt now and every ten
+minutes, as long as the full screen is open and nothing else is waiting. `/loop` shows
+it, `/loop stop` ends it. For something that runs without a terminal, use `openvoid
+run` with cron or a systemd timer.
+
 ## Settings
 
 `~/.config/openvoid/ui.json`:

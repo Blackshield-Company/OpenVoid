@@ -236,6 +236,9 @@ Desk :: struct {
 	appearance:   Appearance,
 	branch:       string, // owned
 	away:         bool, // the terminal is not in front
+	repeated:     string, // the prompt of /loop; owned
+	every:        time.Duration,
+	repeat_at:    time.Tick, // the last time
 	edit:         bool, // the editor outside was asked for
 }
 
@@ -317,6 +320,10 @@ full_screen :: proc(session: ^Interactive, restored: []provider.Message) -> int 
 		if d.view.asking && !d.armed && time.tick_since(d.touched) > ANSWER_PAUSE {
 			d.armed = true
 		}
+		if d.repeated != "" && !d.busy && len(d.queue) == 0 && time.tick_since(d.repeat_at) >= d.every {
+			d.repeat_at = time.tick_now()
+			append(&d.queue, strings.clone(d.repeated))
+		}
 		next(&d)
 
 		new_rows, new_columns := tui.terminal_size()
@@ -357,6 +364,7 @@ full_screen :: proc(session: ^Interactive, restored: []provider.Message) -> int 
 	delete(d.model)
 	delete(d.branch)
 	delete(d.before)
+	delete(d.repeated)
 	delete(d.appearance.status)
 	for entry in d.past {
 		delete(entry.folder)
@@ -612,6 +620,10 @@ handle_key :: proc(d: ^Desk, key: tui.Key) {
 			tui.redraw_blocks(view)
 			return
 		}
+		if line == "/loop" || strings.has_prefix(line, "/loop ") {
+			tui.add_text(view, .Info, loop_command(d, strings.trim_space(line[len("/loop"):])))
+			return
+		}
 		if line == "/copy" {
 			if answer := tui.last_answer(view); answer != "" {
 				copy_to_clipboard(d, answer)
@@ -762,6 +774,50 @@ menu_key :: proc(d: ^Desk, key: tui.Key) -> bool {
 		return false
 	}
 	return true
+}
+
+// Such as "10m" or "1h30m".
+read_interval :: proc(text: string) -> (interval: time.Duration, ok: bool) {
+	number, digits := 0, 0
+	for c in text {
+		switch c {
+		case '0' ..= '9':
+			number, digits = number * 10 + int(c - '0'), digits + 1
+			if digits > 4 {
+				return
+			}
+			continue
+		case 'h': interval += time.Duration(number) * time.Hour
+		case 'm': interval += time.Duration(number) * time.Minute
+		case:     return
+		}
+		if digits == 0 {
+			return
+		}
+		number, digits = 0, 0
+	}
+	return interval, digits == 0 && interval > 0
+}
+
+@(private = "file")
+loop_command :: proc(d: ^Desk, argument: string) -> string {
+	if argument == "" {
+		return fmt.tprintf("Every %s: %s\n/loop stop ends that.", strings.trim_suffix(fmt.tprint(d.every), "0s"), d.repeated) if d.repeated != "" else "Nothing is repeated. /loop 10m TEXT sends a prompt every ten minutes."
+	}
+	if argument == "stop" {
+		delete(d.repeated)
+		d.repeated = ""
+		return "Nothing is repeated any more."
+	}
+	interval, _, text := strings.partition(argument, " ")
+	text = strings.trim_space(text)
+	every, ok := read_interval(interval)
+	if !ok || every < time.Minute || text == "" {
+		return "/loop 10m TEXT sends a prompt every ten minutes; also 1h or 1h30m, and at least 1m."
+	}
+	delete(d.repeated)
+	d.repeated, d.every, d.repeat_at = strings.clone(text), every, time.Tick{} // the first time now
+	return fmt.tprintf("Every %s, while OpenVoid is open and has nothing else to do: %s", strings.trim_suffix(fmt.tprint(every), "0s"), d.repeated)
 }
 
 @(private = "file")

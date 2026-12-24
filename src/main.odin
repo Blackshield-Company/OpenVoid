@@ -42,6 +42,8 @@ Usage:
                                      and out, see docs/scripts.md
   openvoid gateway                   answer in Telegram, Discord, Slack and Matrix
   openvoid gateway add <channel>     set one of them up
+  openvoid doctor                    check the settings, the server and the sandbox
+  openvoid completion <shell>        completion for bash, zsh or fish
   openvoid sessions                  show earlier sessions in this folder
   openvoid export [id or name]       print a session as Markdown
   openvoid auth login anthropic      ask for an Anthropic API key and store it
@@ -121,6 +123,8 @@ run :: proc() -> int {
 	case .Version:
 		fmt.println("openvoid", VERSION)
 		return 0
+	case .Completion:
+		return completion_script(args.folder)
 	}
 
 	home := os.get_env("HOME", startup)
@@ -150,6 +154,9 @@ run :: proc() -> int {
 	if !home_ok {
 		fmt.eprintln("openvoid: cannot resolve HOME")
 		return EXIT_FAILURE
+	}
+	if args.command == .Doctor {
+		return doctor(real_home, root, args.flags)
 	}
 	if args.command == .Gateway {
 		return gateway_command(real_home) if args.folder == "" else gateway_add(real_home, root, args.folder)
