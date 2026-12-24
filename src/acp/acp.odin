@@ -53,6 +53,7 @@ Session :: struct {
 	child:      client.Client,
 	id:         string, // for the editor
 	real_id:    string, // of the transcript, "" until it starts
+	named:      bool, // the app knows `real_id`
 	folder:     string,
 	opening:    string, // id of the request that opened it, as JSON; "" when it is answered
 	fresh:      bool, // opened with session/new
@@ -364,7 +365,7 @@ open_session :: proc(c: ^Connection, id, method: string, params: json.Object) {
 		wanted, _ = textutil.string_field(params, "sessionId")
 		if old := find_any(hub, wanted); old != nil && old.folder == root {
 			if old.started && len(old.work) > 0 {
-				take_over(c, old, id, method == "session/load")
+				take_over(c, old, wanted, id, method == "session/load")
 				return
 			}
 			if old.real_id != "" {
@@ -403,7 +404,7 @@ open_session :: proc(c: ^Connection, id, method: string, params: json.Object) {
 
 // Gives a session that is at work to this connection.
 @(private)
-take_over :: proc(c: ^Connection, s: ^Session, id: string, history: bool) {
+take_over :: proc(c: ^Connection, s: ^Session, wanted, id: string, history: bool) {
 	if s.connection != nil && s.connection != c {
 		for work in s.work {
 			fail(s.connection, work.request, INTERNAL, "this session is open somewhere else now")
@@ -411,6 +412,7 @@ take_over :: proc(c: ^Connection, s: ^Session, id: string, history: bool) {
 		leave(s)
 	}
 	s.connection = c
+	set(&s.id, wanted) // the name this connection knows
 	if s.question.number > 0 {
 		s.question.held = true
 	}

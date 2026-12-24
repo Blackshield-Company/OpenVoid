@@ -237,6 +237,12 @@ with full access or `--no-sandbox` the model can read it. The token allows as mu
 you have in the terminal, without full access. The connection is not encrypted, so use a
 tunnel from another device, see [apps](docs/apps.md).
 
+The page of the app is served to everyone who can reach the port; it has no secret. A
+browser that has the token keeps it in its storage for that address until you choose
+"Forget the token", and so do its extensions that may read the page. The page shows
+text of the model, tools and files only as text, and its rules for the browser (CSP)
+allow no scripts and no connections but its own.
+
 ### Hooks
 
 Hooks run without a question, so only you can add them. They run in the command

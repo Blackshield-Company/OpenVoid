@@ -14,6 +14,7 @@ import "core:thread"
 import "core:time"
 
 import "acp"
+import "app"
 import "client"
 import "interrupt"
 import "sandbox"
@@ -88,7 +89,7 @@ serve_command :: proc(home, port_text: string, full_access: bool) -> int {
 	}
 	s.hub = {program = program, version = VERSION, home = home, options = options[:], patient = true}
 	s.token = token
-	fmt.printfln("OpenVoid listens on ws://127.0.0.1:%d/acp. 'openvoid serve token' shows the token for apps.", endpoint.port)
+	fmt.printfln("OpenVoid listens on http://127.0.0.1:%d/. 'openvoid serve token' shows the token for apps.", endpoint.port)
 	if full_access {
 		fmt.println("Apps have FULL ACCESS to this computer.")
 	}
@@ -159,6 +160,14 @@ converse :: proc(v: ^Visitor) {
 	head, ok := web.read_head(v.socket)
 	if !ok {
 		return
+	}
+	// The app itself is no secret. Everything it does needs the token.
+	if web.head_value(head, "Upgrade") == "" {
+		if file, found := app.find(head.path); found && head.method == "GET" {
+			web.send_all(v.socket, transmute([]byte)fmt.tprintf("HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %d\r\n%sConnection: close\r\n\r\n", file.type, len(file.data), app.HEADERS))
+			web.send_all(v.socket, transmute([]byte)file.data)
+			return
+		}
 	}
 	// Browsers cannot set a header, so they offer the token as a protocol.
 	OFFER :: "openvoid.token."

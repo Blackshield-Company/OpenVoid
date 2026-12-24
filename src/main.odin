@@ -45,8 +45,9 @@ Usage:
   openvoid acp [options]             work in an editor that speaks the Agent Client
                                      Protocol, see docs/editors.md
   openvoid serve [--port N] [options]
-                                     let apps on this computer have sessions, see
-                                     docs/apps.md; 'serve token' shows the token
+                                     OpenVoid in the browser, also on your phone, and
+                                     for other apps, see docs/apps.md; 'serve token'
+                                     shows the token
   openvoid gateway                   answer in Telegram, Discord, Slack and Matrix
   openvoid gateway add <channel>     set one of them up
   openvoid bundle add <source>       install skills, commands, agents, hooks and MCP

@@ -1,0 +1,229 @@
+"""Uses the app of `openvoid serve` in Chromium, without a window or the graphics
+card, with a fake model on 127.0.0.1.
+Arguments: openvoid, home, workspace, and maybe a folder for pictures."""
+import base64, json, os, re, signal, socket, struct, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+PROGRAM, HOME, WORK = sys.argv[1:4]
+PICTURES = sys.argv[4] if len(sys.argv) > 4 else None
+EVIL = '<img src=x onerror="document.title=\'owned\'"><script>document.title="owned"</script>'
+ANSWER = "## Result\n\nSome **bold** text, `code` and [a link](https://example.com/x).\n\n- one\n  - inner\n- two\n\n```\nlet x = 1\n```\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\n" + EVIL
+images = []
+
+
+class Model(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def do_POST(self):
+        messages = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["messages"]
+        content = messages[-1]["content"]
+        if not isinstance(content, str):
+            images.extend(part["image_url"]["url"] for part in content if part["type"] == "image_url")
+            content = json.dumps(content)
+        deltas, reason = [{"content": "echo: " + content}], "stop"
+        if messages[-1]["role"] == "tool":
+            deltas = [{"content": "done"}]
+        elif "WRITE" in content:
+            deltas, reason = [{"tool_calls": [{"index": 0, "id": "c%d" % len(messages), "type": "function", "function": {"name": "write_file", "arguments": json.dumps({"path": "made.txt", "content": "hello\n"})}}]}], "tool_calls"
+        elif "RICH" in content:
+            deltas = [{"reasoning_content": "hm " + EVIL}] + [{"content": ANSWER[i:i + 9]} for i in range(0, len(ANSWER), 9)]
+        elif "SLOW" in content:
+            time.sleep(1.5)
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            for delta in deltas:
+                self.wfile.write(b"data: " + json.dumps({"choices": [{"delta": delta}]}).encode() + b"\n\n")
+            self.wfile.write(b"data: " + json.dumps({"choices": [{"delta": {}, "finish_reason": reason}], "usage": {"prompt_tokens": 900, "completion_tokens": 9}}).encode() + b"\n\ndata: [DONE]\n\n")
+        except OSError:
+            pass
+
+
+class Browser:
+    """One page, over the DevTools protocol."""
+
+    def __init__(self, profile):
+        self.process = subprocess.Popen(["/usr/bin/chromium", "--headless", "--disable-gpu", "--no-first-run", "--mute-audio", "--disable-background-networking",
+            "--remote-debugging-port=0", "--user-data-dir=" + profile, "about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        file = profile + "/DevToolsActivePort"
+        until(lambda: os.path.exists(file) and open(file).read().count("\n"), "the browser starts")
+        self.port = int(open(file).read().split()[0])
+        self.last, self.problems = 0, []
+        page = next(p for p in json.load(urllib.request.urlopen("http://127.0.0.1:%d/json" % self.port)) if p["type"] == "page")
+        self.socket = socket.create_connection(("127.0.0.1", self.port), 20)
+        self.file = self.socket.makefile("rb")
+        self.socket.sendall(("GET %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: %s\r\n\r\n"
+            % ("/" + page["webSocketDebuggerUrl"].split("/", 3)[3], self.port, base64.b64encode(os.urandom(16)).decode())).encode())
+        while self.file.readline() != b"\r\n":
+            pass
+        for domain in ("Page", "Runtime", "Log"):
+            self.call(domain + ".enable")
+
+    def call(self, method, **params):
+        self.last += 1
+        data = json.dumps({"id": self.last, "method": method, "params": params}).encode()
+        size = bytes([0x80 | len(data)]) if len(data) < 126 else b"\xfe" + struct.pack(">H", len(data)) if len(data) < 65536 else b"\xff" + struct.pack(">Q", len(data))
+        self.socket.sendall(b"\x81" + size + bytes(4) + data)
+        while True:
+            head = self.file.read(2)
+            size = head[1]
+            if size > 125:
+                size = struct.unpack(">H" if size == 126 else ">Q", self.file.read(2 if size == 126 else 8))[0]
+            message = json.loads(self.file.read(size))
+            if message.get("method") == "Runtime.exceptionThrown":
+                self.problems.append(message["params"]["exceptionDetails"])
+            elif message.get("method") == "Log.entryAdded" and message["params"]["entry"]["level"] == "error":
+                self.problems.append(message["params"]["entry"]["text"])
+            if message.get("id") == self.last:
+                assert "error" not in message, message
+                return message["result"]
+
+    def run(self, code):
+        result = self.call("Runtime.evaluate", expression=code, awaitPromise=True, returnByValue=True)
+        assert "exceptionDetails" not in result, (code, result["exceptionDetails"])
+        return result["result"].get("value")
+
+    def see(self, code, what=None):
+        until(lambda: self.run("!!(%s)" % code), what or code, lambda: self.run("JSON.stringify([view && [view.id, view.working, [...view.names]], [...document.querySelectorAll(\"#sessions button\")].map(b => [b.dataset.id, b.innerText])]) + document.body.innerText"))
+
+    def say(self, text):
+        self.run("$('prompt').value = %s; $('composer').requestSubmit()" % json.dumps(text))
+
+    def size(self, width, height, phone=False):
+        self.call("Emulation.setDeviceMetricsOverride", width=width, height=height, deviceScaleFactor=2, mobile=phone)
+
+    def picture(self, name):
+        if PICTURES:
+            time.sleep(0.3)
+            with open(PICTURES + "/" + name + ".png", "wb") as file:
+                file.write(base64.b64decode(self.call("Page.captureScreenshot")["data"]))
+
+
+def until(check, what, more=lambda: ""):
+    end = time.monotonic() + 6
+    while not check():
+        assert time.monotonic() < end, "never happened: %s\n%s" % (what, more())
+        time.sleep(0.03)
+
+
+def serve(model, port=0):
+    process = subprocess.Popen([PROGRAM, "serve", "--port", str(port), "--no-sandbox", "--base-url", "http://127.0.0.1:%d/v1" % model], stdout=subprocess.PIPE, env=ENVIRONMENT, cwd="/", text=True)
+    return process, int(re.search(r"http://127\.0\.0\.1:(\d+)/", process.stdout.readline()).group(1))
+
+
+ENVIRONMENT = {"HOME": HOME, "PATH": "/usr/bin:/bin"}
+
+
+def main(profile):
+    model = ThreadingHTTPServer(("127.0.0.1", 0), Model)
+    model.daemon_threads = True
+    threading.Thread(target=model.serve_forever, daemon=True).start()
+    token = subprocess.run([PROGRAM, "serve", "token"], env=ENVIRONMENT, capture_output=True, text=True).stdout.strip()
+    server, port = serve(model.server_port)
+    page = None
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:%d/" % port) as reply:
+            assert "script-src 'self'" in reply.headers["Content-Security-Policy"] and token not in reply.read().decode()
+        for path in ("/../serve_command.odin", "/acp", "/nothing"):
+            try:
+                urllib.request.urlopen("http://127.0.0.1:%d%s" % (port, path))
+                raise AssertionError(path)
+            except urllib.error.HTTPError as error:
+                assert error.code == 401, error
+
+        page = Browser(profile)
+        page.size(1200, 800)
+        page.call("Page.navigate", url="http://127.0.0.1:%d/" % port)
+        page.see("document.readyState === 'complete' && !$('login').hidden")
+        page.run("$('token').value = 'wrong'; $('login').requestSubmit()")
+        page.see("$('login-note').textContent.includes('did not accept')")
+        page.problems.clear()  # the browser reports the refusal
+        page.run("$('token').value = %s; $('login').requestSubmit()" % json.dumps(token))
+        page.see("!$('shell').hidden && ready")
+
+        # A new folder: the question about trust comes with the first prompt.
+        page.run("$('new').click(); $('folder').value = '/nowhere'; $('start').requestSubmit()")
+        page.see("$('start-note').textContent.includes('absolute path')")
+        page.run("$('folder').value = %s; $('start').requestSubmit()" % json.dumps(WORK))
+        page.see("!$('composer').hidden")
+        page.say("RICH please")
+        page.see("$('questions').innerText.includes('trust')")
+        page.see("!$('questions').querySelector('button').disabled")
+        page.run("$('questions').querySelector('button').click()")
+        page.see("document.querySelector('.answer table') && view.working === 0")
+        assert page.run("[...document.querySelectorAll('.answer h3, .answer strong, .answer li li, .answer pre code, .answer td')].map(n => n.textContent.trim()).join('|')") == "Result|bold|inner|let x = 1|1|2"
+        assert page.run("document.querySelector('.answer a').href + document.querySelector('.answer p').textContent") == "https://example.com/xSome bold text, code and a link (example.com)."
+        assert page.run("document.querySelector('.answer').textContent.includes('onerror') && !document.querySelector('#talk img, #talk script') && !document.title.includes('owned')")
+        page.see("view.id.length > 10 && document.querySelector('#sessions button[aria-current=true]')", "the session is in the list under its own name")
+        page.see("$('mode').options.length > 1 && $('usage').textContent.includes('%')")
+
+        # A tool, its question, and the diff.
+        page.say("WRITE it")
+        page.see("$('questions').innerText.includes('made.txt') && document.title.startsWith('❓')")
+        page.picture("question")
+        page.see("!$('questions').querySelector('button').disabled")
+        page.run("$('questions').querySelector('button').click()")
+        page.see("document.querySelector('.tool.completed .add') && view.working === 0")
+        assert open(WORK + "/made.txt").read() == "hello\n"
+        page.run("pictures.push({type: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='})")
+        page.say("look")
+        page.see("view.working === 0 && document.querySelector('#talk').innerText.includes('1 picture')")
+        assert images, "the picture did not arrive"
+        page.run("$('mode').value = 'plan'; $('mode').onchange()")
+        page.see("$('mode').value === 'plan' && !document.querySelector('.note')")
+        page.run("$('mode').value = 'ask'; $('mode').onchange()")
+        page.see("$('mode').value === 'ask'")
+        page.run("$('prompt').value = '/mod'; $('prompt').oninput()")
+        page.see("$('commands').innerText.includes('/model')")
+        page.run("$('prompt').value = ''; $('prompt').oninput()")
+
+        # The connection breaks while OpenVoid works; the page comes back by itself.
+        page.say("SLOW one")
+        page.see("view.working === 1")
+        time.sleep(0.5)
+        page.run("socket.close()")
+        page.see("ready && view.working === 1 && $('talk').innerText.includes('SLOW one')")
+        page.see("view.working === 0 && $('talk').innerText.includes('echo: SLOW one')")
+
+        # Another session while the first one works.
+        first = page.run("view.id")
+        page.say("SLOW two")
+        page.run("$('new').click(); $('folder').value = %s; $('start').requestSubmit()" % json.dumps(WORK))
+        page.see("view.id !== %s && view.id.length > 10" % json.dumps(first))
+        page.see("document.querySelector('#sessions .working')")
+        page.run("document.querySelector('#sessions .working').click()")
+        page.see("view.id === %s && view.working === 0 && $('talk').innerText.includes('echo: SLOW two')" % json.dumps(first))
+        page.say("SLOW three")
+        time.sleep(0.3)
+        page.run("$('stop').click()")
+        page.see("view.working === 0 && document.querySelector('.note').textContent === 'Stopped.'")
+        page.call("Emulation.setEmulatedMedia", features=[{"name": "prefers-color-scheme", "value": "dark"}])
+        page.picture("desktop")
+        page.size(390, 780, phone=True)
+        page.see("$('talk').scrollHeight - $('talk').scrollTop - $('talk').clientHeight < 2")
+        page.picture("phone")
+        assert page.run("document.documentElement.scrollWidth <= innerWidth")
+        page.run("$('menu').click()")
+        page.picture("phone-menu")
+
+        # The server ends and starts again. The token must survive that.
+        assert not page.problems, page.problems
+        server.send_signal(signal.SIGTERM)
+        assert server.wait(5) == 0
+        page.see("!$('status').hidden")
+        server, _ = serve(model.server_port, port)
+        page.see("ready && $('status').hidden && $('talk').innerText.includes('SLOW two')")
+        page.run("$('logout').click()")
+        page.see("!$('login').hidden && !localStorage.length")
+    finally:
+        if page:
+            page.process.terminate()
+            page.process.wait(10)
+        server.terminate()
+        server.wait(5)
+
+
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
+    main(profile)

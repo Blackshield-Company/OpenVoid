@@ -46,6 +46,11 @@ OpenClaw and Hermes Agent. In this order:
 
 Then: the desktop app and the mobile app.
 
+1. A page that `openvoid serve` delivers, for browsers on the computer and the phone.
+   Done, tested in Chromium only.
+2. `openvoid app`: opens it in a window of its own, without typing the token.
+3. Getting a phone in without typing the token, and notifications.
+
 Not planned for the CLI: voice and image generation.
 
 Speed targets to measure: startup time, idle memory, tool execution overhead. Model latency is outside the harness's control.

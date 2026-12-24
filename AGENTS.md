@@ -32,6 +32,8 @@
 - `src/sandbox`: the bubblewrap command line and what else contains commands
 - `src/trust`: the folders the user trusts
 - `src/userfile`: writes OpenVoid's own files in `~/.config/openvoid`
+- `src/app`: the page that `openvoid serve` delivers, compiled into the program; no
+  library, no build step, and text from outside only as text nodes
 - `src/banner`: the start banner; `banner.txt` is finished art, do not redraw it
 - `src/session`: transcripts
 - `src/interrupt`: the Ctrl-C flag

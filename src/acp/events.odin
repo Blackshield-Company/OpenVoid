@@ -65,6 +65,7 @@ hear :: proc(data: rawptr, event: json.Object) {
 		if s.opening != "" && s.fresh && id != "" && find_any(s.hub, id) == s {
 			set(&s.id, id)
 		}
+		tell_name(s)
 	case "prompt": // of an earlier session
 		chunk(s, "user_message_chunk", text)
 	case "text":
@@ -135,6 +136,17 @@ hear :: proc(data: rawptr, event: json.Object) {
 	}
 }
 
+// A session that begins with a question gets its name before it has a transcript.
+// To come back to it, an app needs the one in the list.
+@(private)
+tell_name :: proc(s: ^Session) {
+	if s.named || s.connection == nil || s.opening != "" || s.real_id == "" || s.id == s.real_id {
+		return
+	}
+	s.named = true
+	update(s, fmt.tprintf(`"session_info_update","_meta":{{"openvoid/session":%s}}`, quoted(s.real_id)))
+}
+
 // Tells how things are now. The first one means that the session is ready.
 @(private)
 new_state :: proc(s: ^Session, event: json.Object) {
@@ -163,6 +175,7 @@ new_state :: proc(s: ^Session, event: json.Object) {
 	if !told {
 		opened(s)
 	}
+	tell_name(s)
 	if first {
 		update(s, s.commands)
 	}
