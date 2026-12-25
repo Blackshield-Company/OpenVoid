@@ -4,6 +4,8 @@
 usage: bench/run.py [--harness openvoid,opencode] [--task easy|hard|all|a,b] [--runs N]
                     [--url http://127.0.0.1:8080/v1] --model NAME [--out DIR]
 OPENVOID_BIN chooses another OpenVoid program than build/openvoid.
+BENCH_API_KEY optionally authenticates the proxy to the upstream server. It is
+read from the environment, never passed to either harness or written to logs.
 
 Both talk to the model through a counting proxy, so requests and tokens are
 measured the same way. Each run gets a fresh workspace and a fresh home.
@@ -77,7 +79,12 @@ def says_something(data):
     return any(delta.get(key) for key in ("content", "reasoning_content", "tool_calls"))
 
 
-def start_proxy(counter):
+def upstream_connection(target):
+    connection = http.client.HTTPSConnection if target.scheme == "https" else http.client.HTTPConnection
+    return connection(target.hostname, target.port, timeout=TIMEOUT)
+
+
+def start_proxy(counter, api_key=None):
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, *_):
             pass
@@ -93,10 +100,12 @@ def start_proxy(counter):
                 pass
             call = counter.enter()
             target = counter.target
-            connection = http.client.HTTPConnection(target.hostname, target.port, timeout=TIMEOUT)
+            connection = upstream_connection(target)
+            headers = {"Content-Type": "application/json", "User-Agent": self.headers.get("User-Agent", "bench")}
+            if api_key:
+                headers["Authorization"] = "Bearer " + api_key
             try:
-                connection.request("POST", target.path + self.path, body, {
-                    "Content-Type": "application/json", "User-Agent": self.headers.get("User-Agent", "bench")})
+                connection.request("POST", target.path + self.path, body, headers)
                 reply = connection.getresponse()
                 self.send_response(reply.status)
                 self.send_header("Content-Type", reply.getheader("Content-Type", "application/json"))
@@ -231,7 +240,7 @@ def main():
     out = pathlib.Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     counter = Counter(args.url)
-    url = start_proxy(counter)
+    url = start_proxy(counter, os.environ.get("BENCH_API_KEY"))
     results = []
     with open(out / "results.jsonl", "a") as log:
         for number in range(args.runs):
