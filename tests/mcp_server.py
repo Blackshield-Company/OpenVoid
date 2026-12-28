@@ -57,8 +57,11 @@ for line in sys.stdin:
             send({"id": id, "result": {"tools": [tool("echo"), tool("environment"), tool("bad name")], "nextCursor": "n\"2"}})
         else:
             assert message["params"]["cursor"] == "n\"2"
-            send({"id": id, "result": {"tools": [tool(name) for name in ("fail", "big", "structured", "die", "hang", "unknown")]}})
+            send({"id": id, "result": {"tools": [tool(name) for name in ("fail", "big", "structured", "die", "hang", "unknown", "unversioned")]}})
     elif method == "tools/call":
+        if message["params"]["name"] == "unversioned":
+            print(json.dumps({"jsonrpc": "1.0", "id": id, "result": {"content": [{"type": "text", "text": "wrong"}]}}), flush=True)
+            continue
         result = call(message["params"]["name"], message["params"]["arguments"])
         send({"method": "notifications/progress", "params": {}})
         send({"id": 9999, "result": {}})

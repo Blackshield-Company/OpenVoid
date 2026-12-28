@@ -573,6 +573,10 @@ handle :: proc(server: ^Server, line: string, id: int) -> (result: json.Object, 
 	if !has_number || number != f64(id) {
 		return // late answer to a request that was given up
 	}
+	version, has_version := textutil.string_field(message, "jsonrpc")
+	if !has_version || version != "2.0" {
+		return nil, "the MCP server sent an invalid answer", true
+	}
 	if error, failed := message["error"].(json.Object); failed {
 		text, _ := textutil.string_field(error, "message")
 		return nil, fmt.tprintf("the MCP server reports: %s", text if text != "" else "an error without details"), true

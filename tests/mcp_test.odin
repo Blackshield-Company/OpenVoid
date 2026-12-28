@@ -46,7 +46,7 @@ mcp_servers_offer_and_run_tools :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(said, "server missing is not available"), said)
 	testing.expect(t, strings.contains(said, `"bad name"`), said)
 	specs := mcp.specs(&hub, context.temp_allocator)
-	if !testing.expect_value(t, len(specs), 8) {
+	if !testing.expect_value(t, len(specs), 9) {
 		return
 	}
 	testing.expect_value(t, specs[0].name, "mcp__fake__echo")
@@ -71,6 +71,8 @@ mcp_servers_offer_and_run_tools :: proc(t: ^testing.T) {
 	testing.expect_value(t, call(&hub, "unknown").output, "the MCP server reports: no such tool")
 	testing.expect(t, call(&hub, "nothing").failed)
 	testing.expect_value(t, call(&hub, "echo", "[1]").output, "arguments are not a valid JSON object")
+	testing.expect_value(t, call(&hub, "unversioned").output, "the MCP server sent an invalid answer")
+	testing.expect_value(t, call(&hub, "structured").output, `{"a":2,"b":1}`)
 
 	gate.read_only = true
 	testing.expect(t, call(&hub, "echo").failed, "ran in plan mode")
