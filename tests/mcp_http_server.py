@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 TOKEN = sys.argv[1]
 sessions = []
+recovery_attempts = 0
 ponged = threading.Event()
 cancelled = threading.Event()
 
@@ -37,6 +38,7 @@ class Handler(BaseHTTPRequestHandler):
         self.answer(405)
 
     def do_POST(self):
+        global recovery_attempts
         message = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         method, id = message.get("method"), message.get("id")
         session = self.headers["Mcp-Session-Id"]
@@ -50,6 +52,11 @@ class Handler(BaseHTTPRequestHandler):
 
         if method == "initialize":
             assert session is None
+            if sessions and sessions[-1] == "unstable":
+                sessions.pop()
+                recovery_attempts += 1
+                if recovery_attempts == 1:
+                    return self.answer(500, b"not yet")
             sessions.append("s%d" % (len(sessions) + 1))
             return reply({"protocolVersion": "2025-03-26", "capabilities": {"tools": {}, "prompts": {}}, "serverInfo": {"name": "web", "version": "1"}}, mcp_session_id=sessions[-1])
         if session != sessions[-1]:
@@ -63,7 +70,7 @@ class Handler(BaseHTTPRequestHandler):
         if id is None:
             return self.answer(202)
         if method == "tools/list":
-            return reply({"tools": [{"name": name, "inputSchema": {"type": "object"}} for name in ("plain", "stream", "forget", "hang", "broken", "refuse", "was_cancelled")]})
+            return reply({"tools": [{"name": name, "inputSchema": {"type": "object"}} for name in ("plain", "stream", "forget", "hang", "broken", "refuse", "was_cancelled", "recover")]})
         if method == "prompts/list":
             return reply({"prompts": [
                 {"name": "review", "description": "Reviews a file", "arguments": [{"name": "file", "required": True}, {"name": "style"}]},
@@ -77,6 +84,9 @@ class Handler(BaseHTTPRequestHandler):
                 {"role": "user", "content": {"type": "image", "data": "x"}}]})
         tool = message["params"]["name"]
         text = lambda text: {"content": [{"type": "text", "text": text}]}
+        if tool == "recover":
+            sessions.append("unstable")
+            return self.answer(404)
         if tool == "plain":
             return reply(text("plain answer"))
         if tool == "was_cancelled":

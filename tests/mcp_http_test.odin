@@ -71,7 +71,7 @@ mcp_servers_behind_a_url :: proc(t: ^testing.T) {
 	said := strings.to_string(warnings)
 	testing.expect(t, strings.contains(said, "server bad is not available: the MCP server refused the access (status 401)"), said)
 	testing.expect(t, strings.contains(said, "server gone is not available: cannot reach the MCP server: "), said)
-	testing.expect_value(t, len(hub.tools), 7)
+	testing.expect_value(t, len(hub.tools), 8)
 
 	testing.expect_value(t, call(&hub, "plain").output, "plain answer")
 	start := time.tick_now()
@@ -103,6 +103,21 @@ mcp_servers_behind_a_url :: proc(t: ^testing.T) {
 	requests := web_server_stop(&server)
 	testing.expect(t, strings.contains(requests, "initialize None None\nnotifications/initialized s1 2025-03-26\n"), requests)
 	testing.expect(t, strings.contains(requests, "DELETE s3"), requests)
+}
+
+@(test)
+mcp_url_retries_a_failed_session_restart :: proc(t: ^testing.T) {
+	server := web_server_start(t, "t")
+	gate := permissions.Gate{root = make_dir(t), assume_yes = true}
+	warnings := strings.builder_make(context.temp_allocator)
+	hub: mcp.Hub
+	mcp.start(&hub, {{name = "web", url = server.url, headers = {"Authorization: Bearer t"}}}, &gate, collect, &warnings, context.temp_allocator)
+	result := call(&hub, "recover")
+	testing.expect(t, result.failed && strings.contains(result.output, "status 500"), result.output)
+	testing.expect_value(t, call(&hub, "plain").output, "plain answer")
+	mcp.destroy(&hub)
+	requests := web_server_stop(&server)
+	testing.expect_value(t, strings.count(requests, "initialize None None\n"), 3)
 }
 
 @(test)

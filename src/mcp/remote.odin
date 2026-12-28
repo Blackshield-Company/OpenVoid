@@ -48,19 +48,34 @@ introduce :: proc(server: ^Server) -> (hello: json.Object, problem: string) {
 	return
 }
 
+@(private)
+reopen :: proc(server: ^Server) -> (problem: string) {
+	_, problem = introduce(server)
+	if problem != "" {
+		return
+	}
+	problem = send(server, INITIALIZED, START_TIMEOUT)
+	if problem != "" {
+		forget(server)
+	}
+	return
+}
+
 // Like `request`. A server may forget a session at any time; then a new one is
 // started, once.
 @(private)
 ask :: proc(server: ^Server, message: string, id: int, timeout: time.Duration) -> (result: json.Object, problem: string) {
+	if server.version == "" {
+		if problem = reopen(server); problem != "" {
+			return
+		}
+	}
 	lost: bool
 	result, problem, lost = post(server, message, id, timeout)
 	if !lost {
 		return
 	}
-	if _, problem = introduce(server); problem != "" {
-		return
-	}
-	if problem = send(server, INITIALIZED, START_TIMEOUT); problem != "" {
+	if problem = reopen(server); problem != "" {
 		return
 	}
 	result, problem, _ = post(server, message, id, timeout)
