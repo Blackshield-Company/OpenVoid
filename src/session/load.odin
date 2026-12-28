@@ -101,7 +101,7 @@ summarize_start :: proc(path: string, size: int, allocator: runtime.Allocator) -
 			return summary, true, false
 		}
 	}
-	return summary, summary.workspace != "", more
+	return summary, summary.workspace != "", more || count == size
 }
 
 // Reads the conversation of a transcript, without the system prompt. `problem`
@@ -195,9 +195,25 @@ parse_messages :: proc(data: string, allocator := context.allocator) -> []provid
 			continue
 		}
 		if type == "drop" {
-			close_calls(&messages, &open_calls)
 			count, _ := record["count"].(json.Float)
 			resize(&messages, len(messages) - int(clamp(count, 0, f64(len(messages)))))
+			clear(&open_calls)
+			first_result := len(messages)
+			for first_result > 0 && messages[first_result - 1].role == .Tool {
+				first_result -= 1
+			}
+			if first_result > 0 && messages[first_result - 1].role == .Assistant {
+				for call in messages[first_result - 1].tool_calls {
+					answered := false
+					for result in messages[first_result:] {
+						answered |= result.tool_call_id == call.id
+					}
+					if !answered {
+						append(&open_calls, call.id)
+					}
+				}
+			}
+			close_calls(&messages, &open_calls)
 			continue
 		}
 		if type == "image" && len(messages) > 0 {

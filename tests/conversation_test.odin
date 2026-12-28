@@ -283,6 +283,28 @@ session_goes_back_and_knows_what_was_typed :: proc(t: ^testing.T) {
 }
 
 @(test)
+session_drops_keep_tool_calls_answered :: proc(t: ^testing.T) {
+	messages := session.parse_messages(`{"type":"message","role":"user","content":"before"}
+{"type":"message","role":"assistant","tool_calls":[{"id":"a","name":"x","arguments":"{}"}]}
+{"type":"drop","count":1}
+{"type":"message","role":"user","content":"after"}
+`, context.temp_allocator)
+	if testing.expect_value(t, len(messages), 2) {
+		testing.expect(t, messages[0].role == .User && messages[1].role == .User)
+	}
+
+	messages = session.parse_messages(`{"type":"message","role":"assistant","tool_calls":[{"id":"a","name":"x","arguments":"{}"}]}
+{"type":"message","role":"tool","content":"done","tool_call_id":"a"}
+{"type":"drop","count":1}
+`, context.temp_allocator)
+	if testing.expect_value(t, len(messages), 2) {
+		testing.expect(t, messages[0].role == .Assistant && messages[1].role == .Tool)
+		testing.expect_value(t, messages[1].tool_call_id, "a")
+		testing.expect(t, messages[1].failed)
+	}
+}
+
+@(test)
 sessions_can_be_named_copied_and_switched :: proc(t: ^testing.T) {
 	home, project := make_project(t)
 	put(t, join(project, "f"), "old")
@@ -405,6 +427,27 @@ sessions_are_listed_by_their_last_use :: proc(t: ^testing.T) {
 	if testing.expect_value(t, len(all), 2) {
 		testing.expect(t, strings.has_prefix(all[0].title, "long long") && len(all[0].title) == 300, all[0].title)
 		testing.expect_value(t, all[1].title, "newer")
+	}
+}
+
+@(test)
+session_list_continues_at_a_buffer_boundary :: proc(t: ^testing.T) {
+	home := make_dir(t)
+	folder := join(home, ".local/share/openvoid/sessions")
+	testing.expect_value(t, os.mkdir_all(folder), nil)
+	start := `{"type":"start","workspace":"/w"}` + "\n"
+	OPEN :: `{"type":"padding","content":"`
+	CLOSE :: `"}` + "\n"
+	padding := 256 * 1024 - len(start) - len(OPEN) - len(CLOSE)
+	data := strings.concatenate({
+		start, OPEN, strings.repeat("x", padding, context.temp_allocator), CLOSE,
+		`{"type":"message","role":"user","content":"after the boundary"}` + "\n",
+	}, context.temp_allocator)
+	testing.expect_value(t, len(start) + len(OPEN) + padding + len(CLOSE), 256 * 1024)
+	put(t, join(folder, "20260101T000000Z-1.jsonl"), data)
+	all := session.list(home, "/w", 10, context.temp_allocator)
+	if testing.expect_value(t, len(all), 1) {
+		testing.expect_value(t, all[0].title, "after the boundary")
 	}
 }
 
