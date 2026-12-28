@@ -70,12 +70,10 @@ jobs_destroy :: proc(jobs: ^Jobs) {
 		intrinsics.atomic_store(&job.stop, true)
 	}
 	for job in jobs.list {
-		thread.join(job.thread)
-		thread.destroy(job.thread)
-		os.close(job.reader)
+		reap_job(job)
 		delete(job.fresh)
-		delete(job.command)
-		free(job)
+		delete(job.command, runtime.heap_allocator())
+		free(job, runtime.heap_allocator())
 	}
 	delete(jobs.list)
 	jobs.list = nil
@@ -89,7 +87,20 @@ job_line :: proc(job: ^Job) -> string {
 
 job_stop :: proc(job: ^Job) {
 	intrinsics.atomic_store(&job.stop, true)
-	thread.join(job.thread)
+	reap_job(job)
+}
+
+@(private)
+reap_job :: proc(job: ^Job) {
+	if job.thread != nil {
+		thread.join(job.thread)
+		thread.destroy(job.thread)
+		job.thread = nil
+	}
+	if job.reader != nil {
+		os.close(job.reader)
+		job.reader = nil
+	}
 }
 
 @(private)
@@ -128,8 +139,14 @@ start_job :: proc(jobs: ^Jobs, args: json.Object, allocator: runtime.Allocator) 
 	}
 	running := 0
 	for job in jobs.list {
-		sync.guard(&job.mutex)
-		running += 0 if job.exited else 1
+		sync.lock(&job.mutex)
+		exited := job.exited
+		sync.unlock(&job.mutex)
+		if exited {
+			reap_job(job)
+		} else {
+			running += 1
+		}
 	}
 	if running >= MAX_JOBS {
 		return failure(allocator, "%d commands already run in the background; stop one first", running)
@@ -141,10 +158,16 @@ start_job :: proc(jobs: ^Jobs, args: json.Object, allocator: runtime.Allocator) 
 	if problem != "" {
 		return failure(allocator, "%s", problem)
 	}
-	job := new(Job)
-	job.command, job.process, job.reader = strings.clone(command), process, reader
+	job := new(Job, runtime.heap_allocator())
+	job.command, job.process, job.reader = strings.clone(command, runtime.heap_allocator()), process, reader
 	job.fresh = make([dynamic]byte, runtime.heap_allocator())
+	previous := context.allocator
+	context.allocator = runtime.heap_allocator()
 	job.thread = thread.create_and_start_with_data(job, follow_job)
+	context.allocator = previous
+	if jobs.list == nil {
+		jobs.list = make([dynamic]^Job, runtime.heap_allocator())
+	}
 	append(&jobs.list, job)
 	return {output = fmt.aprintf("started, id %d", len(jobs.list), allocator = allocator)}
 }
@@ -161,9 +184,10 @@ read_job :: proc(job: ^Job, seconds: int, allocator: runtime.Allocator) -> Resul
 		}
 		time.sleep(50 * time.Millisecond)
 	}
-	sync.guard(&job.mutex)
+	sync.lock(&job.mutex)
+	exited := job.exited
 	b := strings.builder_make(allocator)
-	if job.exited {
+	if exited {
 		fmt.sbprintf(&b, "ended, exit code: %d\n", job.code)
 	} else {
 		strings.write_string(&b, "still running\n")
@@ -177,6 +201,10 @@ read_job :: proc(job: ^Job, seconds: int, allocator: runtime.Allocator) -> Resul
 	strings.write_bytes(&b, job.fresh[:])
 	clear(&job.fresh)
 	job.lost = 0
+	sync.unlock(&job.mutex)
+	if exited {
+		reap_job(job)
+	}
 	return {output = strings.to_string(b)}
 }
 

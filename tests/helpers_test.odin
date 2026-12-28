@@ -1,5 +1,6 @@
 package tests
 
+import "base:runtime"
 import "core:fmt"
 import "core:os"
 import "core:strings"
@@ -144,8 +145,14 @@ background_commands :: proc(t: ^testing.T) {
 	run :: proc(source: tools.External, name, arguments: string) -> string {
 		return source.call(source.data, name, arguments, context.temp_allocator).output
 	}
-	testing.expect_value(t, run(source, "start_command", `{"command":"echo one; exit 3"}`), "started, id 1")
+	{
+		runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+		testing.expect_value(t, run(source, "start_command", `{"command":"echo one; exit 3"}`), "started, id 1")
+	}
 	testing.expect(t, strings.contains(run(source, "read_command", `{"id":1,"wait":5}`), "one"))
+	if testing.expect_value(t, len(jobs.list), 1) {
+		testing.expect(t, jobs.list[0].thread == nil && jobs.list[0].reader == nil, "a finished command still owns process resources")
+	}
 	testing.expect_value(t, run(source, "start_command", `{"command":"echo $$ > pid; sleep 1000 & sleep 1000"}`), "started, id 2")
 	testing.expect_value(t, run(source, "read_command", `{"id":2}`), "still running\nno new output")
 	testing.expect_value(t, run(source, "read_command", `{"id":2,"wait":0}`), "still running\nno new output")
