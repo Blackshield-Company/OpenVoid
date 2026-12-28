@@ -118,6 +118,7 @@ grep_finds_lines_and_respects_the_rules :: proc(t: ^testing.T) {
 	for arguments in ([]string {
 		`{}`, `{"pattern":""}`, `{"pattern":"("}`, `{"pattern":"x","path":".."}`, `{"pattern":"x","path":"up"}`, `{"pattern":"x","path":"link"}`,
 		`{"pattern":"x","path":".ssh"}`, `{"pattern":"x","path":"missing"}`, `{"pattern":"((a{99}){99}){99}"}`, `{"pattern":"a\nb"}`, `{"pattern":"\\x61lpha"}`, `{"pattern":"(?i)a"}`,
+		`{"pattern":"x{9223372036854775808}"}`, `{"pattern":"x{9223372036854775808,}"}`, `{"pattern":"x{1,9223372036854775808}"}`,
 	}) {
 		result = run_tool(&gate, "grep", arguments)
 		testing.expectf(t, result.failed, "%s gave %s", arguments, result.output)

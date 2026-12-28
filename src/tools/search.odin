@@ -7,7 +7,6 @@ import "core:encoding/json"
 import "core:fmt"
 import "core:os"
 import "core:slice"
-import "core:strconv"
 import "core:strings"
 import "core:sys/linux"
 import "core:text/regex"
@@ -434,6 +433,27 @@ read_searchable :: proc(path: string, buffer: ^[dynamic]byte, result: ^File_Matc
 	return true
 }
 
+@(private)
+repetition_count :: proc(text: string) -> (value: int, overflow: bool) {
+	digits := text
+	if len(digits) > 1 && digits[0] == '+' {
+		digits = digits[1:]
+	}
+	for c in digits {
+		if c == '_' {
+			continue
+		}
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		value = value * 10 + int(c - '0')
+		if value > 10_000 {
+			return 0, true
+		}
+	}
+	return
+}
+
 // The library turns "x{1000}" into a thousand copies, and these multiply.
 @(private)
 pattern_problem :: proc(pattern: string) -> string {
@@ -466,8 +486,11 @@ pattern_problem :: proc(pattern: string) -> string {
 			continue
 		}
 		low, _, high := strings.partition(rest[:end], ",")
-		a, _ := strconv.parse_int(low, 10)
-		b, _ := strconv.parse_int(high, 10)
+		a, a_overflow := repetition_count(low)
+		b, b_overflow := repetition_count(high)
+		if a_overflow || b_overflow {
+			return "the repetition counts in the pattern are too large"
+		}
 		copies *= clamp(max(a, b), 1, 10_000)
 		if copies > 2000 {
 			return "the repetition counts in the pattern are too large"
