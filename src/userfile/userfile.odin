@@ -40,6 +40,9 @@ store :: proc(path: string, data: []byte) -> os.Error {
 		}
 		name = target if os.is_absolute_path(target) else fmt.tprintf("%s/%s", os.dir(name), target)
 	}
+	if _, err := os.read_link(name, context.temp_allocator); err == nil {
+		return .Invalid_Path
+	}
 
 	temporary := fmt.tprintf("%s.%d.tmp", name, os.get_pid())
 	os.remove(temporary) // left by a crashed process with the same id

@@ -119,3 +119,19 @@ stored_files_stay_links :: proc(t: ^testing.T) {
 	info, err := os.lstat(join(home, "own/a.json"), context.temp_allocator)
 	testing.expect(t, err == nil && info.type == .Symlink)
 }
+
+@(test)
+stored_files_reject_symlink_loops :: proc(t: ^testing.T) {
+	when ODIN_OS == .Windows {
+		return
+	}
+	home := make_dir(t)
+	first, second := join(home, "first"), join(home, "second")
+	testing.expect_value(t, os.symlink("second", first), nil)
+	testing.expect_value(t, os.symlink("first", second), nil)
+	testing.expect(t, userfile.store(first, transmute([]byte)string("new")) != nil)
+	for path in ([]string{first, second}) {
+		info, err := os.lstat(path, context.temp_allocator)
+		testing.expect(t, err == nil && info.type == .Symlink)
+	}
+}
