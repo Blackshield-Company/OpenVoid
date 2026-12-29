@@ -141,3 +141,65 @@ glob_lists_files_newest_first :: proc(t: ^testing.T) {
 	testing.expect_value(t, run_tool(&gate, "glob", `{"pattern":"**/id"}`).output, "no files match")
 	testing.expect(t, run_tool(&gate, "glob", `{"pattern":"*","path":"up"}`).failed)
 }
+
+@(test)
+glob_enforces_the_pattern_length_limit :: proc(t: ^testing.T) {
+	pattern := strings.repeat("a", search.MAX_PATTERN, context.temp_allocator)
+	glob, ok := search.compile_glob(pattern, context.temp_allocator)
+	if testing.expect(t, ok) {
+		testing.expect(t, search.glob_matches(glob, pattern))
+		testing.expect(t, !search.glob_matches(glob, pattern[:len(pattern) - 1]))
+	}
+	_, ok = search.compile_glob(strings.repeat("a", search.MAX_PATTERN + 1, context.temp_allocator), context.temp_allocator)
+	testing.expect(t, !ok)
+}
+
+@(test)
+glob_classes_and_escapes_cover_boundary_cases :: proc(t: ^testing.T) {
+	Case :: struct {
+		pattern: string,
+		yes, no: []string,
+	}
+	cases := []Case{
+		{"*", {"", "abc", ".hidden"}, {"a/b"}},
+		{`[^a]`, {"b", "é"}, {"a", "/"}},
+		{`[a\-c]`, {"a", "-", "c"}, {"b"}},
+		{"[😀-😁]", {"😀", "😁"}, {"😂"}},
+		{`a\`, {`a\`}, {"a"}},
+	}
+	for c in cases {
+		glob, ok := search.compile_glob(c.pattern, context.temp_allocator)
+		if !testing.expect(t, ok) {
+			continue
+		}
+		for path in c.yes {
+			testing.expectf(t, search.glob_matches(glob, path), "%s should match %s", c.pattern, path)
+		}
+		for path in c.no {
+			testing.expectf(t, !search.glob_matches(glob, path), "%s should not match %s", c.pattern, path)
+		}
+	}
+}
+
+@(test)
+brace_expansion_handles_empty_and_literal_alternatives :: proc(t: ^testing.T) {
+	patterns, ok := search.expand_braces("x{a,,b}", context.temp_allocator)
+	if testing.expect(t, ok) && testing.expect_value(t, len(patterns), 3) {
+		for expected in ([]string{"xa", "x", "xb"}) {
+			found := false
+			for pattern in patterns {
+				found ||= pattern == expected
+			}
+			testing.expectf(t, found, "missing %s in %v", expected, patterns)
+		}
+	}
+	for literal in ([]string{"plain", "{a}", "a{b,c", "a{b}c"}) {
+		patterns, ok = search.expand_braces(literal, context.temp_allocator)
+		if testing.expect(t, ok) && testing.expect_value(t, len(patterns), 1) {
+			testing.expect_value(t, patterns[0], literal)
+		}
+	}
+	patterns, ok = search.expand_braces("{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}", context.temp_allocator)
+	testing.expect(t, ok)
+	testing.expect_value(t, len(patterns), 64)
+}
