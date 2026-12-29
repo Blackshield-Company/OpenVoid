@@ -366,6 +366,10 @@ tag_end :: proc(text: string) -> int {
 after_element :: proc(text, name: string) -> string {
 	for i := 0; i + len(name) + 2 <= len(text); i += 1 {
 		if text[i] == '<' && text[i + 1] == '/' && strings.equal_fold(text[i + 2:][:len(name)], name) {
+			after := i + 2 + len(name)
+			if after >= len(text) || strings.index_byte(" \t\r\n/>", text[after]) < 0 {
+				continue
+			}
 			end := strings.index_byte(text[i:], '>')
 			return text[i + end + 1:] if end >= 0 else ""
 		}

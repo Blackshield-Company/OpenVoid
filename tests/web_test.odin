@@ -32,6 +32,12 @@ html_ignores_lookalike_href_attributes :: proc(t: ^testing.T) {
 }
 
 @(test)
+html_raw_text_ends_at_exact_tag_name :: proc(t: ^testing.T) {
+	html := `<script>ignored</scripture>also ignored</script><p>shown</p>`
+	testing.expect_value(t, tools.html_text(html, context.temp_allocator), "shown")
+}
+
+@(test)
 web_pages_need_a_yes_each :: proc(t: ^testing.T) {
 	server: Fake_Server
 	server_start(t, &server, {
