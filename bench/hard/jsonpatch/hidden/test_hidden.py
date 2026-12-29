@@ -38,6 +38,17 @@ class Hidden(unittest.TestCase):
         self.check({"a": None}, [{"op": "test", "path": "/a", "value": None}, {"op": "remove", "path": "/a"}], {})
         self.check({"-": 1, "0": 2}, [{"op": "remove", "path": "/-"}, {"op": "remove", "path": "/0"}], {})
 
+    def test_whole_document_operations(self):
+        self.check({"a": 1}, [{"op": "remove", "path": ""}], None)
+        self.check({"a": {"b": [1]}}, [{"op": "move", "from": "/a", "path": ""}], {"b": [1]})
+        self.check({"a": 1}, [{"op": "copy", "from": "", "path": "/snapshot"}], {"a": 1, "snapshot": {"a": 1}})
+        self.fails({"a": 1}, {"op": "move", "from": "", "path": "/b"})
+
+    def test_array_update_boundaries(self):
+        self.check([1, 2], [{"op": "replace", "path": "/1", "value": 3}], [1, 3])
+        self.check([1, 2, 3, 4], [{"op": "move", "from": "/3", "path": "/1"}], [1, 4, 2, 3])
+        self.check([1, 2], [{"op": "move", "from": "/1", "path": "/1"}], [1, 2])
+
     def test_escapes(self):
         self.check({"a/b": 1, "m~n": 2, "~1": 3}, [
             {"op": "replace", "path": "/a~1b", "value": 10}, {"op": "replace", "path": "/m~0n", "value": 20}, {"op": "replace", "path": "/~01", "value": 30},
@@ -54,6 +65,7 @@ class Hidden(unittest.TestCase):
         self.fails({"a": 1}, {"op": "add", "path": "/b"})
         self.fails({"a": 1}, {"op": "add", "value": 1})
         self.fails({"a": 1}, {"op": "frobnicate", "path": "/a"})
+        self.fails({"a": 1}, {"op": ["add"], "path": "/b", "value": 1})
         self.fails({"a": 1}, {"path": "/a"})
         self.fails({"a": 1}, {"op": "move", "path": "/b"})
         self.fails({"a": 1}, {"op": "copy", "from": "/x", "path": "/b"})
@@ -103,6 +115,14 @@ class Hidden(unittest.TestCase):
             new = old[:place] + ["new"] + old[place:]
             self.assertEqual(len(diff(old, new)), 1)
             self.assertEqual(len(diff(new, old)), 1)
+
+    def test_diff_owns_its_values(self):
+        new = {"a": [1]}
+        patch = diff({}, new)
+        new["a"].append(2)
+        self.assertEqual(apply({}, patch), {"a": [1]})
+        patch[0]["value"].append(3)
+        self.assertEqual(new, {"a": [1, 2]})
 
     def test_diff_of_random_documents(self):
         rng = random.Random(7)
