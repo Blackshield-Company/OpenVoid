@@ -58,6 +58,7 @@ config_keeps_the_key_of_the_file_for_its_server :: proc(t: ^testing.T) {
 		{{}, {base_url = "http://file/v1"}, "file-key"},
 		{{base_url = "http://other/v1"}, {base_url = "http://file/v1/"}, "file-key"},
 		{{api_key = "env-key"}, {base_url = "http://other/v1"}, "env-key"},
+		{{}, {base_url = "http://other/v1", api_key = "flag-key"}, "flag-key"},
 	}) {
 		cfg, problem := config.load(home, c.environment, c.flags, context.temp_allocator)
 		testing.expect_value(t, problem, "")

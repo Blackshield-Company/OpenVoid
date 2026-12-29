@@ -159,7 +159,7 @@ load :: proc(home: string, environment, flags: Overrides, allocator := context.a
 	// The key in the file belongs to the server in the file. When a variable
 	// or an option names another server, that one must not get it.
 	file_url := file.base_url if file.base_url != "" else DEFAULT_BASE_URL
-	if environment.api_key == "" && !same_url(merged.base_url, file_url) {
+	if environment.api_key == "" && flags.api_key == "" && !same_url(merged.base_url, file_url) {
 		api_key = ""
 	}
 
