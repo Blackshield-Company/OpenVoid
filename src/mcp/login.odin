@@ -64,7 +64,7 @@ load_logins :: proc(path: string, allocator := context.allocator) -> (logins: ma
 	if info.mode & os.perm(0o077) != {} {
 		return nil, fmt.aprintf("%s is accessible to other users; run: chmod 600 %s", path, path, allocator = allocator)
 	}
-	if json.unmarshal(data, &logins, allocator = allocator) != nil {
+	if json.unmarshal(data, &logins, allocator = allocator) != nil || logins == nil {
 		return nil, fmt.aprintf("%s is damaged; delete it and log in again", path, allocator = allocator)
 	}
 	return

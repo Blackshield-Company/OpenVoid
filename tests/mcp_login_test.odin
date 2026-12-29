@@ -11,6 +11,7 @@ import "core:thread"
 import "../src/mcp"
 import "../src/permissions"
 import "../src/tools"
+import "../src/userfile"
 import "../src/web"
 
 // A browser, for one login at a time: the tests here share it.
@@ -118,6 +119,20 @@ mcp_login_in_the_browser :: proc(t: ^testing.T) {
 	requests := web_server_stop(&server)
 	testing.expect_value(t, strings.count(requests, "refresh_token"), 2) // once well, once in vain
 	testing.expect(t, strings.contains(requests, "scope read write\nbasic\nauthorization_code\nscope just this\n"), requests)
+}
+
+@(test)
+mcp_null_login_file_is_damaged :: proc(t: ^testing.T) {
+	home := make_dir(t)
+	path := mcp.logins_path(home, context.temp_allocator)
+	testing.expect_value(t, os.mkdir_all(os.dir(path)), nil)
+	testing.expect_value(t, userfile.store(path, transmute([]byte)string("null")), nil)
+	expected := fmt.tprintf("%s is damaged; delete it and log in again", path)
+	_, problem := mcp.load_logins(path, context.temp_allocator)
+	testing.expect_value(t, problem, expected)
+	existed, forget_problem := mcp.forget_login(home, "web")
+	testing.expect(t, !existed)
+	testing.expect_value(t, forget_problem, expected)
 }
 
 @(test)
