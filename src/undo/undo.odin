@@ -47,8 +47,11 @@ record :: proc(data: rawptr, change: permissions.Change) {
 	append(&j.entries, entry)
 	j.bytes += size(entry)
 	for j.bytes > MAX_BYTES && len(j.entries) > 0 {
-		release(j, j.entries[0])
-		ordered_remove(&j.entries, 0)
+		prompt := j.entries[0].prompt
+		for len(j.entries) > 0 && j.entries[0].prompt == prompt {
+			release(j, j.entries[0])
+			ordered_remove(&j.entries, 0)
+		}
 	}
 }
 

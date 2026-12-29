@@ -204,6 +204,19 @@ undo_restores_files_of_the_last_prompt :: proc(t: ^testing.T) {
 }
 
 @(test)
+undo_forgets_an_oversized_prompt_as_a_whole :: proc(t: ^testing.T) {
+	journal: undo.Journal
+	defer undo.destroy(&journal)
+	undo.begin_prompt(&journal)
+	path := "large"
+	undo.record(&journal, {path = path, after = strings.repeat("x", undo.MAX_BYTES - len(path), context.temp_allocator)})
+	testing.expect_value(t, journal.bytes, undo.MAX_BYTES)
+	undo.record(&journal, {path = "small", after = "x"})
+	testing.expect_value(t, len(undo.undo_last(&journal)), 0)
+	testing.expect_value(t, journal.bytes, 0)
+}
+
+@(test)
 openai_retries_and_counts_tokens :: proc(t: ^testing.T) {
 	server: Fake_Server
 	server_start(t, &server, {
