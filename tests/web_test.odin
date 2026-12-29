@@ -26,6 +26,12 @@ html_becomes_text :: proc(t: ^testing.T) {
 }
 
 @(test)
+html_ignores_lookalike_href_attributes :: proc(t: ^testing.T) {
+	testing.expect_value(t, tools.html_text(`<a data-href="/wrong">plain</a>`, context.temp_allocator), "plain")
+	testing.expect_value(t, tools.html_text(`<a data-href="/wrong" href="/right">link</a>`, context.temp_allocator), "link (/right)")
+}
+
+@(test)
 web_pages_need_a_yes_each :: proc(t: ^testing.T) {
 	server: Fake_Server
 	server_start(t, &server, {

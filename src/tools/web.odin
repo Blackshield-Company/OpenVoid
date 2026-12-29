@@ -375,24 +375,29 @@ after_element :: proc(text, name: string) -> string {
 
 @(private)
 attribute :: proc(tag, name: string) -> string {
-	at := strings.index(tag, name)
-	if at < 0 {
-		return ""
+	rest := tag
+	for {
+		at := strings.index(rest, name)
+		if at < 0 {
+			return ""
+		}
+		if at > 0 && strings.index_byte(" \t\r\n", rest[at - 1]) >= 0 {
+			after := strings.trim_left_space(rest[at + len(name):])
+			if strings.has_prefix(after, "=") {
+				after = strings.trim_left_space(after[1:])
+				if after == "" {
+					return ""
+				}
+				if after[0] == '"' || after[0] == '\'' {
+					end := strings.index_byte(after[1:], after[0])
+					return decode_entities(after[1:][:end]) if end >= 0 else ""
+				}
+				end := strings.index_any(after, " \t\r\n")
+				return decode_entities(after if end < 0 else after[:end])
+			}
+		}
+		rest = rest[at + len(name):]
 	}
-	rest := strings.trim_left_space(tag[at + len(name):])
-	if !strings.has_prefix(rest, "=") {
-		return ""
-	}
-	rest = strings.trim_left_space(rest[1:])
-	if rest == "" {
-		return ""
-	}
-	if rest[0] == '"' || rest[0] == '\'' {
-		end := strings.index_byte(rest[1:], rest[0])
-		return decode_entities(rest[1:][:end]) if end >= 0 else ""
-	}
-	end := strings.index_any(rest, " \t\r\n")
-	return decode_entities(rest if end < 0 else rest[:end])
 }
 
 // Ends the line, and leaves `lines` - 1 empty ones.
