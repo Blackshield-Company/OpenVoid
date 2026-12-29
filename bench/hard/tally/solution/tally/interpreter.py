@@ -62,6 +62,19 @@ class Return(Exception):
     pass
 
 
+def invoke(function, arguments):
+    count = len(arguments)
+    if count == 0:
+        return function()
+    if count == 1:
+        return function(arguments[0])
+    if count == 2:
+        return function(arguments[0], arguments[1])
+    if count == 3:
+        return function(arguments[0], arguments[1], arguments[2])
+    return function(arguments[0], arguments[1], arguments[2], arguments[3])
+
+
 def show(value, inside=False):
     if value is None:
         return "nil"
@@ -98,7 +111,7 @@ class Interpreter:
         outer, self.scope = self.scope, scope
         try:
             for statement in statements:
-                getattr(self, "do_" + statement[0])(*statement[1:])
+                invoke(getattr(self, "do_" + statement[0]), statement[1:])
         finally:
             self.scope = outer
 
@@ -133,7 +146,7 @@ class Interpreter:
         self.evaluate(value)
 
     def evaluate(self, node):
-        return getattr(self, "get_" + node[0])(*node[1:])
+        return invoke(getattr(self, "get_" + node[0]), node[1:])
 
     def get_literal(self, value):
         return value
@@ -174,8 +187,10 @@ class Interpreter:
         if function is self.builtins["push"] and len(arguments) == 2 and type(arguments[0]) is list:
             arguments[0].append(arguments[1])
             return None
-        if not isinstance(function, Function) or function.scope is None or len(arguments) != len(function.parameters) or self.depth > 9000:
+        if not isinstance(function, Function) or function.scope is None or len(arguments) != len(function.parameters):
             raise TallyError("bad call", token.line, token.column)
+        if self.depth > 9000:
+            raise TallyError("too much recursion", token.line, token.column)
         scope = Scope(function.scope)
         scope.variables.update(zip(function.parameters, arguments))
         self.depth += 1
