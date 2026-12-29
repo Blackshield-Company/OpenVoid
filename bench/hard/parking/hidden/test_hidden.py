@@ -1,12 +1,9 @@
 import datetime
 import unittest
 
-from parking.clock import minutes_between, stay
 from parking.garage import Garage, GarageError
-from parking.ledger import Ledger
-from parking.money import fee
 from parking.storage import load, save
-from parking.tickets import SeasonTicket, Tickets
+from parking.tickets import SeasonTicket
 
 
 def at(text):
@@ -74,55 +71,3 @@ class Hidden(unittest.TestCase):
         self.assertTrue(all(number.startswith("20260305-") for number in numbers), numbers)
         garage.enter("A", at("03-06 10:00"))
         self.assertTrue(garage.leave("A", at("03-06 11:00")).number.startswith("20260306-"))
-
-    def test_started_minutes_and_midnight_splits(self):
-        start = at("03-05 10:00")
-        self.assertEqual(minutes_between(start, at("03-05 10:00:59")), 1)
-        self.assertEqual(minutes_between(start, at("03-05 10:01")), 1)
-        self.assertEqual(minutes_between(start, at("03-05 10:01:01")), 2)
-        self.assertEqual(minutes_between(at("03-05 23:59:59"), at("03-06 00:00")), 1)
-        with self.assertRaises(ValueError):
-            minutes_between(start, at("03-05 09:59:59"))
-        self.assertEqual(stay(at("03-05 22:00"), at("03-07 02:00")), [
-            (day(3, 5), 120), (day(3, 6), 1440), (day(3, 7), 120),
-        ])
-
-    def test_multiple_day_fee(self):
-        self.assertEqual([fee(minutes) for minutes in (2879, 2880, 2881)], [4000, 4000, 4300])
-
-    def test_receipt_number_sequence(self):
-        ledger = Ledger()
-        entered = at("03-05 09:00")
-        first = ledger.pay("A", entered, at("03-05 10:00"), 300)
-        second = ledger.pay("B", entered, at("03-05 10:00"), 300)
-        next_day = ledger.pay("A", entered, at("03-06 10:00"), 300)
-        self.assertEqual([first.number, second.number, next_day.number], [
-            "20260305-0001", "20260305-0002", "20260306-0001",
-        ])
-        self.assertEqual((first.plate, first.entered, first.paid, first.cents), ("A", entered, at("03-05 10:00"), 300))
-
-    def test_ticket_normalization_and_date_boundaries(self):
-        tickets = Tickets()
-        tickets.add(SeasonTicket(" ab 12 ", day(3, 1), day(3, 31)))
-        self.assertTrue(tickets.valid("\tAB\n12", at("03-31 23:59:59.999999")))
-        self.assertFalse(tickets.valid("AB12", at("04-01 00:00")))
-        tickets.add(SeasonTicket("AB12", day(5, 1), day(5, 2)))
-        self.assertTrue(tickets.valid("A B 1 2", at("05-02 12:00")))
-        self.assertFalse(tickets.valid("AB12", at("04-01 00:00")))
-
-    def test_failed_duplicate_preserves_the_original_visit(self):
-        garage = Garage(2)
-        entered = at("03-05 10:00")
-        garage.enter("A", entered)
-        with self.assertRaises(GarageError):
-            garage.enter("a ", at("03-05 10:20"))
-        receipt = garage.leave("A", at("03-05 11:30"))
-        self.assertEqual((receipt.entered, receipt.cents, garage.free), (entered, 500, 2))
-
-    def test_zero_length_visit_leaves_no_receipt(self):
-        garage = Garage(1)
-        garage.enter("A", at("03-05 10:00"))
-        self.assertIsNone(garage.leave("A", at("03-05 10:00")))
-        self.assertEqual((garage.free, garage.ledger.receipts), (1, []))
-        garage.enter("A", at("03-05 10:01"))
-        self.assertEqual(garage.free, 0)

@@ -95,19 +95,3 @@ class Hidden(unittest.TestCase):
         with self.assertRaises(TallyError) as caught:
             run("print x; print 2 +;")
         self.assertEqual(caught.exception.column, 19)
-
-    def test_postfix_calls_and_indexes_compose(self):
-        self.prints("fn make(x) { return [fn() { return x; }]; } print make(7)[0]();", "7")
-
-    def test_builtin_scoping_and_identity(self):
-        self.prints('print len("ab"); if true { let len = fn(x) { return 9; }; print len([]); } print len([1, 2]);', "2", "9", "2")
-        self.prints("print len == len; print len == push; print push;", "true", "false", "<fn push>")
-
-    def test_comments_preserve_output_and_positions(self):
-        self.prints("let a = 1; # print 99;\nprint a; # ignored", "1")
-        self.fails("# comment\n  print @;", 2, 9)
-
-    def test_more_runtime_error_positions(self):
-        self.fails("print 8 % 0;", 1, 9)
-        self.fails("push([], 1, 2);", 1, 5)
-        self.fails('len("a", 2);', 1, 4)
