@@ -183,6 +183,7 @@ start_shell :: proc(dir, command: string, isolation: permissions.Isolation, wrap
 		os.close(input_end)
 		return {}, nil, fmt.tprintf("cannot start the command: %s", os.error_string(start_err))
 	}
+	interrupt.add_group(process.pid)
 	return process, input_end, ""
 }
 
@@ -232,6 +233,7 @@ drain :: proc(reader: ^os.File, output: ^Output) -> (read_any: bool) {
 @(private)
 kill_group :: proc(process: os.Process) {
 	posix.killpg(posix.pid_t(process.pid), .SIGKILL)
+	interrupt.remove_group(process.pid)
 }
 
 // For a child that has not been waited for. In the moment before setsid runs,

@@ -6,6 +6,8 @@ import "core:strings"
 import "core:sys/linux"
 import "core:sys/posix"
 
+import "../interrupt"
+
 // The real terminal in full-screen mode, and what is on it.
 Terminal :: struct {
 	rows, columns: int,
@@ -71,6 +73,7 @@ restore :: proc "contextless" () {
 @(private)
 on_fatal_signal :: proc "c" (signal: posix.Signal) {
 	restore()
+	interrupt.end_groups()
 	posix.raise(signal) // RESETHAND: now it has its usual effect
 }
 

@@ -3,8 +3,11 @@ package tests
 import "core:encoding/json"
 import "core:fmt"
 import "core:os"
+import "core:strconv"
 import "core:strings"
+import "core:sys/posix"
 import "core:testing"
+import "core:time"
 
 import "../src/credentials"
 import "../src/textutil"
@@ -124,6 +127,35 @@ program_never_gives_the_key_to_the_other_provider :: proc(t: ^testing.T) {
 	}
 	for text in ([]string{stdout, stderr, session}) {
 		testing.expect(t, !strings.contains(text, FAKE_KEY), "the key leaked")
+	}
+}
+
+// Closing the terminal must not leave a server behind, not even without a sandbox.
+@(test)
+program_takes_its_commands_along :: proc(t: ^testing.T) {
+	for signal in ([]string{"TERM", "HUP"}) {
+		home := make_dir(t)
+		server: Fake_Server
+		server_start(t, &server, {event_stream(
+			fmt.tprintf(`{{"choices":[{{"delta":{{"tool_calls":[{{"index":0,"id":"a","function":{{"name":"run_command","arguments":"{{\"command\":\"echo $$ > shell; kill -%s $PPID; sleep 20; true\"}}"}}}}]}},"finish_reason":"tool_calls"}}]}}`, signal),
+			"[DONE]",
+		)})
+		code, _, stderr := run_program(t, home, home, {}, {"--base-url", fmt.tprintf("%s/v1", server.url), "--trust", "--no-sandbox", "--yes", "run", "go"})
+		server_stop(&server)
+		testing.expect(t, code != 0, stderr)
+
+		shell, _ := strconv.parse_int(strings.trim_space(get(join(home, "shell"))), 10)
+		if !testing.expect(t, shell > 1, stderr) {
+			return
+		}
+		gone := false
+		for _ in 0 ..< 40 {
+			if gone = posix.kill(posix.pid_t(shell), .NONE) != .OK; gone {
+				break
+			}
+			time.sleep(50 * time.Millisecond)
+		}
+		testing.expect(t, gone, "the command goes on")
 	}
 }
 
