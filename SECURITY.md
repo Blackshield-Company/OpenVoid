@@ -206,7 +206,8 @@ not.
 
 Commands that look clearly destructive need your approval, also with `--yes`:
 recursive deletion of the root or home directory, `sudo` and similar, `dd` to a
-device, `mkfs`, running code straight from the network, and forced git pushes.
+device, `mkfs`, `chmod -R` on the home directory, running code straight from the
+network, and git pushes that force or delete.
 Without a terminal they are refused.
 
 This compares patterns. A variable, a script or an encoded command gets past it,

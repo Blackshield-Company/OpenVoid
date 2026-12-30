@@ -19,8 +19,80 @@ wipe_reason :: proc(command, root, home: string) -> string {
 	return scan(command, root, home, 0, true)
 }
 
+// The simple commands in a command line, for rules that ask or forbid: each with
+// one space between its words and no quotes, also behind `env` and the like and
+// inside sh -c "...". A git command is there without its global options too, and
+// a program with a path also by its name. In the temp allocator.
+simple_commands :: proc(command: string) -> []string {
+	found := make([dynamic]string, context.temp_allocator)
+	collect_commands(&found, command, 0)
+	return found[:]
+}
+
+@(private = "file")
+collect_commands :: proc(found: ^[dynamic]string, command: string, depth: int) {
+	MAX_COMMANDS :: 2000 // a real command line has a handful
+	if depth > MAX_DEPTH {
+		return
+	}
+	segments, _ := split(command)
+	for segment in segments {
+		words := command_words(segment)
+		for start in 0 ..< len(words) {
+			if !may_start_command(words, start) {
+				continue
+			}
+			if len(found) >= MAX_COMMANDS || start > 0 && len(words) > MAX_WRAPPED {
+				return // `scan` asks about these
+			}
+			current := words[start:]
+			name := os.base(current[0])
+			append(found, strings.join(current, " ", context.temp_allocator))
+			if name != current[0] {
+				append(found, strings.join({name, strings.join(current[1:], " ", context.temp_allocator)}, " ", context.temp_allocator))
+			}
+			if name == "git" {
+				if rest := git_command(current[1:]); len(rest) < len(current) - 1 {
+					append(found, strings.join({name, strings.join(rest, " ", context.temp_allocator)}, " ", context.temp_allocator))
+				}
+			}
+			if is_shell(name) || takes_command_text(name) || name == "eval" {
+				for word in current[1:] {
+					if strings.contains(word, " ") {
+						collect_commands(found, word, depth + 1)
+					}
+				}
+				if name == "eval" {
+					collect_commands(found, strings.join(current[1:], " ", context.temp_allocator), depth + 1)
+				}
+			}
+		}
+	}
+}
+
+// Without the options before the name of the git command.
+@(private = "file")
+git_command :: proc(arguments: []string) -> []string {
+	for i := 0; i < len(arguments); i += 1 {
+		switch arguments[i] {
+		case "-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env", "--super-prefix", "--attr-source":
+			i += 1 // has a value
+		case:
+			if !strings.has_prefix(arguments[i], "-") {
+				return arguments[i:]
+			}
+		}
+	}
+	return nil
+}
+
 @(private = "file")
 MAX_DEPTH :: 4 // of commands inside arguments, as in sh -c "sh -c ..."
+
+// Words after `env` and the like. Each may be a command, so the work grows with
+// the square of their number.
+@(private = "file")
+MAX_WRAPPED :: 500
 
 // One simple command: the words between two separators.
 @(private = "file")
@@ -78,6 +150,9 @@ scan :: proc(command, root, home: string, depth: int, only_wipes: bool) -> strin
 				return "it writes directly to a disk"
 			}
 		}
+		if len(words) > MAX_WRAPPED && may_start_command(words, 1) {
+			return "it is too long to check"
+		}
 		for start in 0 ..< len(words) {
 			if !may_start_command(words, start) {
 				continue
@@ -122,10 +197,15 @@ scan :: proc(command, root, home: string, depth: int, only_wipes: bool) -> strin
 // A subshell starts where its parent is and does not move it.
 @(private = "file")
 directory_of :: proc(shell: int, parents: []int, directories: []string) -> string {
-	if directories[shell] == "" {
-		directories[shell] = directory_of(parents[shell], parents, directories)
+	at := shell
+	for directories[at] == "" { // the first one has a directory
+		at = parents[at]
 	}
-	return directories[shell]
+	directory := directories[at]
+	for each := shell; each != at; each = parents[each] {
+		directories[each] = directory
+	}
+	return directory
 }
 
 // Whether a shell is one of these, or was started in one.
@@ -161,7 +241,7 @@ has_program_from_substitution :: proc(words: []string) -> bool {
 check :: proc(name: string, words: []string, directory, root, home: string, depth: int, only_wipes: bool) -> string {
 	arguments := words[1:]
 	switch name {
-	case "sudo", "doas", "pkexec", "su":
+	case "sudo", "sudoedit", "doas", "pkexec", "su", "run0", "runuser":
 		return "" if only_wipes else "it asks for administrator rights"
 
 	case "dd":
@@ -171,7 +251,7 @@ check :: proc(name: string, words: []string, directory, root, home: string, dept
 			}
 		}
 
-	case "wipefs", "blkdiscard", "shred", "sgdisk", "tee":
+	case "wipefs", "blkdiscard", "shred", "sgdisk", "sfdisk", "fdisk", "parted", "mkswap", "tee", "cp", "truncate":
 		for word in arguments {
 			if is_disk(word) {
 				return "it writes directly to a disk"
@@ -202,6 +282,19 @@ check :: proc(name: string, words: []string, directory, root, home: string, dept
 			}
 		}
 
+	case "chmod", "chown", "chgrp":
+		if only_wipes {
+			return ""
+		}
+		recursive, covers: bool
+		for word in arguments {
+			recursive ||= word == "--recursive" || strings.has_prefix(word, "-") && !strings.has_prefix(word, "--") && strings.contains(word, "R")
+			covers ||= covers_home(word, directory, home)
+		}
+		if recursive && covers {
+			return "it changes who may use everything in the root or home directory"
+		}
+
 	case "find":
 		deletes, covers, options: bool
 		for word in arguments {
@@ -229,6 +322,8 @@ check :: proc(name: string, words: []string, directory, root, home: string, dept
 			case strings.has_prefix(word, "--force"), word == "--mirror", strings.has_prefix(word, "+"),
 			     strings.has_prefix(word, "-") && !strings.has_prefix(word, "--") && strings.contains(word, "f"):
 				return "it overwrites history on a git remote"
+			case word == "--delete", word == "-d", word == "--prune", len(word) > 1 && word[0] == ':':
+				return "it deletes branches or tags on a git remote"
 			}
 		}
 
@@ -239,7 +334,7 @@ check :: proc(name: string, words: []string, directory, root, home: string, dept
 		if name == "mkfs" || strings.has_prefix(name, "mkfs.") {
 			return "it formats a file system"
 		}
-		if is_shell(name) {
+		if is_shell(name) || takes_command_text(name) {
 			for word in arguments {
 				if reason := scan(word, directory, home, depth + 1, only_wipes); reason != "" {
 					return reason
@@ -316,6 +411,16 @@ is_shell :: proc(name: string) -> bool {
 	return false
 }
 
+// Other programs with a command line among their arguments, as in env -S "make x".
+@(private = "file")
+takes_command_text :: proc(name: string) -> bool {
+	switch name {
+	case "env", "watch", "script", "flock", "trap", "parallel":
+		return true
+	}
+	return false
+}
+
 // Whether an interpreter reads its program from standard input: it has no
 // script and no program text among its arguments.
 @(private = "file")
@@ -361,7 +466,9 @@ may_start_command :: proc(words: []string, start: int) -> bool {
 		return true
 	}
 	switch os.base(words[0]) {
-	case "sudo", "doas", "pkexec", "env", "nohup", "nice", "ionice", "timeout", "exec", "command", "builtin", "xargs", "stdbuf", "setsid", "busybox":
+	case "sudo", "doas", "pkexec", "env", "nohup", "nice", "ionice", "timeout", "exec", "command", "builtin", "xargs", "stdbuf", "setsid", "busybox",
+	     "time", "coproc", "parallel", "watch", "flock", "strace", "ltrace", "taskset", "chrt", "unshare", "nsenter", "chroot", "setpriv", "systemd-run",
+	     "fakeroot", "unbuffer", "xvfb-run", "dbus-run-session":
 		return true
 	case "find":
 		return strings.has_prefix(words[start - 1], "-exec") || strings.has_prefix(words[start - 1], "-ok")

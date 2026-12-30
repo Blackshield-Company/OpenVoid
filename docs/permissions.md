@@ -32,7 +32,9 @@ If several rules fit, the strictest one wins: `deny`, then `ask`, then `allow`.
 
 - A pattern that allows commands does not cover chains, pipes, redirections or
   substitutions. `git *` does not allow `git status; make`.
-- One that asks or forbids looks at each part of a chain.
+- One that asks or forbids looks at each part of a chain, and at the command behind
+  `env`, `xargs`, `sh -c "..."` and the like. For `git push*`, options such as
+  `git -C folder push` make no difference. Variables and scripts still hide a command.
 - Destructive commands, `.env` files, `.git`, pages in your own network, and
   commands without a sandbox are asked about whatever a rule allows. Plan mode allows nothing.
 

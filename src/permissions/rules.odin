@@ -35,6 +35,7 @@ rules_path :: proc(home: string, allocator := context.allocator) -> string {
 // the order. The subject is the command, the path in the workspace, or the
 // arguments of a tool from elsewhere.
 judge :: proc(gate: ^Gate, tool, subject: string) -> (effect: Effect) {
+	commands: []string
 	for rule in gate.rules {
 		if rule.effect <= effect || rule.folder != "" && rule.folder != gate.root || !matches(rule.tool, tool) {
 			continue
@@ -48,6 +49,14 @@ judge :: proc(gate: ^Gate, tool, subject: string) -> (effect: Effect) {
 				rest := subject
 				for part in strings.split_multi_iterate(&rest, CHAINS[:]) {
 					covered ||= matches(rule.pattern, strings.trim_space(part))
+				}
+				if !covered {
+					if commands == nil {
+						commands = simple_commands(subject)
+					}
+					for each in commands {
+						covered ||= matches(rule.pattern, each)
+					}
 				}
 			}
 		}
