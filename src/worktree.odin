@@ -63,6 +63,9 @@ worktree_open :: proc(w: ^Worktree, allocator := context.allocator) -> (problem:
 	if ignore := fmt.tprintf("%s/.gitignore", parent); !os.exists(ignore) {
 		_ = os.write_entire_file(ignore, "*\n")
 	}
+	// If someone deleted just the folder, git still counts it and would not make it
+	// again. This forgets only that one, and not if it is locked.
+	_, _ = git(w.main, {"worktree", "remove", w.root}, context.temp_allocator)
 	_, known := git(w.main, {"show-ref", "--verify", "--quiet", fmt.tprintf("refs/heads/%s", w.branch)}, context.temp_allocator)
 	output: string
 	made: bool

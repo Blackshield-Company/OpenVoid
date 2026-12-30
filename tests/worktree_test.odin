@@ -47,6 +47,33 @@ worktrees_keep_work_apart :: proc(t: ^testing.T) {
 	}
 }
 
+// Whoever removes a worktree often deletes just its folder. Git still knows it.
+@(test)
+a_deleted_worktree_can_be_made_again :: proc(t: ^testing.T) {
+	home, project := make_project(t)
+	shell(t, project, "git init -q -b main . && git -c user.name=a -c user.email=a@b commit -q --allow-empty -m first")
+	reply := event_stream(OK_REPLY, "[DONE]")
+	server: Fake_Server
+	server_start(t, &server, {reply, reply})
+	arguments := []string{"--base-url", fmt.tprintf("%s/v1", server.url), "--trust", "-w", "feature", "run", "go"}
+	code, _, stderr := run_program(t, home, project, {}, arguments)
+	testing.expect(t, code == 0, stderr)
+	tree := join(project, ".openvoid/worktrees/feature")
+	shell(t, tree, "git -c user.name=a -c user.email=a@b commit -q --allow-empty -m second")
+	other := join(project, ".openvoid/other") // is also gone, but nobody asked for it
+	shell(t, project, fmt.tprintf("git worktree add -q -b other %s && rm -rf %s %s", other, other, tree))
+	code, _, stderr = run_program(t, home, project, {}, arguments)
+	testing.expect(t, code == 0 && strings.contains(stderr, "new worktree"), stderr)
+	testing.expect_value(t, shell(t, tree, "git log --format=%s"), "second\nfirst")
+	testing.expect(t, strings.contains(shell(t, project, "git worktree list"), other))
+	server_stop(&server)
+
+	// One that is locked may be on a drive that is not there now.
+	shell(t, project, fmt.tprintf("git worktree lock %s && rm -rf %s", tree, tree))
+	code, _, stderr = run_program(t, home, project, {}, arguments)
+	testing.expect(t, code != 0 && strings.contains(stderr, "locked"), stderr)
+}
+
 @(test)
 bad_worktrees_are_refused :: proc(t: ^testing.T) {
 	home, project := make_project(t)
