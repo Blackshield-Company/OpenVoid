@@ -13,20 +13,18 @@ import "../src/tools"
 
 // These tests run the real bubblewrap.
 Box :: struct {
-	home, root, outside: string,
+	home, root: string,
 	gate:                permissions.Gate,
 	readable:            []string,
 }
 
 make_box :: proc(t: ^testing.T, root := "project", network := true) -> (box: Box) {
 	box.home = make_dir(t)
-	box.outside = make_dir(t) // not in this home, so visible but read-only
 	box.root = join(box.home, root) if root != "" else box.home
 	os.mkdir_all(join(box.home, "project"))
 	os.mkdir_all(join(box.home, ".ssh"))
 	put(t, join(box.home, ".ssh/id"), "PRIVATE")
 	put(t, join(box.home, "secret"), "PRIVATE")
-	put(t, join(box.outside, "file"), "original")
 	enclose(t, &box, network)
 	return
 }
@@ -73,18 +71,28 @@ sandbox_hides_the_home_directory :: proc(t: ^testing.T) {
 @(test)
 sandbox_keeps_the_system_read_only :: proc(t: ^testing.T) {
 	box := make_box(t)
-	testing.expect_value(t, os.symlink(join(box.outside, "file"), join(box.root, "link")), nil)
+	outside := make_dir(t) // not in this home, so visible but read-only
+	if permissions.within("/tmp", outside) {
+		// The sandbox has a /tmp of its own, where this would prove nothing.
+		err: os.Error
+		outside, err = os.make_directory_temp("/var/tmp", "openvoid-test-*", context.temp_allocator)
+		testing.expect_value(t, err, nil)
+	}
+	defer os.remove_all(outside)
+	put(t, join(outside, "file"), "original")
+	testing.expect_value(t, os.symlink(join(outside, "file"), join(box.root, "link")), nil)
 	mark := fmt.tprintf("/tmp/openvoid-test-%d", os.get_pid())
 	result := in_box(&box, fmt.tprintf(
-		"echo x > link && echo ESCAPED; echo x > %s/new && echo ESCAPED; rm -f %s/file && echo ESCAPED; " +
+		"cat link; echo x > link && echo ESCAPED; echo x > %s/new && echo ESCAPED; rm -f %s/file && echo ESCAPED; " +
 		// Before mount, because some versions of it make /run/mount.
 		"ls -A /tmp; ls -A /run | grep -vxE 'systemd|current-system|NetworkManager|resolvconf' && echo ESCAPED; " +
 		"mount -o remount,rw / && echo ESCAPED; echo x > %s; true",
-		box.outside, box.outside, mark,
+		outside, outside, mark,
 	))
+	testing.expect(t, strings.contains(result.output, "\noriginal"), result.output)
 	testing.expect(t, !strings.contains(result.output, "ESCAPED"), result.output)
-	testing.expect_value(t, get(join(box.outside, "file")), "original")
-	testing.expect(t, !os.exists(join(box.outside, "new")))
+	testing.expect_value(t, get(join(outside, "file")), "original")
+	testing.expect(t, !os.exists(join(outside, "new")))
 	testing.expect(t, !os.exists(mark), "/tmp is shared with the host")
 }
 
