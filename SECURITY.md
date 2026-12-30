@@ -208,10 +208,13 @@ Commands that look clearly destructive need your approval, also with `--yes`:
 recursive deletion of the root or home directory, `sudo` and similar, `dd` to a
 device, `mkfs`, `chmod -R` on the home directory, running code straight from the
 network, and git pushes that force or delete.
-Without a terminal they are refused.
+Without a terminal they are refused. The same holds for a command such as
+`rm -rf "$DIR"/*`, which would delete everything if `DIR` were empty, unless the
+command line sets or tests the variable itself.
 
-This compares patterns. A variable, a script or an encoded command gets past it,
-so it is a safety net against accidents and not a boundary.
+This compares patterns. Variables, `$'...'` and git aliases inside the command line
+are followed, but a script, an encoded command or an alias from elsewhere gets past
+it, so it is a safety net against accidents and not a boundary.
 
 ### Terminal output and keys
 

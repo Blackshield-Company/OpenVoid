@@ -37,6 +37,21 @@ destructive_commands_are_recognized :: proc(t: ^testing.T) {
 		"env -S 'rm -rf ~'", "watch 'rm -rf ~'", "flock lock -c 'rm -rf ~'", "flock lock rm -rf ~", "script -qc 'rm -rf ~' /dev/null", "trap 'rm -rf ~' EXIT",
 		"coproc rm -rf ~", "taskset -c 0 rm -rf ~", "/usr/bin/time -v rm -rf ~", "echo x | parallel sudo tee", "run0 ls", "sudoedit /etc/hosts",
 		"chmod -R 777 ~", "chown -hR me /", "chmod --recursive a+r $HOME", "cp x.img /dev/sda", "parted /dev/nvme0n1 mklabel gpt",
+		// $'...'
+		`rm -rf $'\x7e'`, `rm -rf $'\57'`, `$'\162m' -rf ~`, `rm -rf $'\u002f'`, `rm -rf $'/\x68ome'`, `sh -c $'ls\nrm -rf ~'`, `rm $'-rf' /`,
+		// Variables
+		`X=~; rm -rf "$X"`, "X=~ && rm -rf ${X}/", "X=/; rm -rf $X*", "A=/ho; B=me; rm -rf $A$B", "X='-rf /'; rm $X", "C='rm -rf'; $C ~", "X=rm; $X -rf ~",
+		"export X=~; rm -rf $X", "local X=$HOME; rm -rf \"$X\"/*", "X=/; X+=home; rm -rf $X", "X=~; sh -c 'rm -rf $X'", "X=~ sh -c 'rm -rf \"$X\"'", "env X=/ sh -c 'rm -rf $X'",
+		"X=~; (rm -rf $X)", "X=~; echo $(rm -rf $X)", "X=~; cd $X; rm -rf *", "cd ~; X=$PWD; cd project; rm -rf $X", "cd ~; rm -rf $PWD", "for d in build ~; do rm -rf $d; done",
+		"for d in a b; do echo; done; for d in / ; do rm -rf \"$d\"; done", "if a; then X=~; else X=b; fi; rm -rf $X", "X=~; [ -d b ] && X=b; rm -rf $X", "case $1 in a) X=/;; *) X=b;; esac; rm -rf $X",
+		"rm -rf ${X:-/}", "rm -rf ${X:-$HOME}", "X=; rm -rf ${X:-~}", "X=; rm -rf /$X", "X=a; unset X; rm -rf ~/$X", "X=~/project; rm -rf ${X%/project}", "rm -rf ${HOME%/}", "X=~/project; rm -rf ${X%/*}",
+		"X=/dev/sda; dd if=a of=$X", "X=/dev/sda; echo > $X", "X='push --force'; git $X", "X='rm -rf ~'; eval $X", "X=\"rm -rf ~\"; bash -c \"$X\"",
+		// Ones that nothing here sets, where an empty one would be a disaster
+		"rm -rf $X/*", `rm -rf "$X"/`, "rm -rf /$X", "rm -rf ~/$X", "rm -rf ~/$X*", "rm -rf \"${X}\"/*", "cd $X && rm -rf *", "cd \"$X/\"; rm -rf *", "find $X/ -delete", "chmod -R 777 $X/", "clean() { rm -rf \"$1/\"; }",
+		"X=$1; rm -rf $X/*", "if [ $# = 1 ]; then X=$1; fi; rm -rf $X/", "dd if=a.img of=$DISK", "sh -c 'rm -rf $X/*'", "sh -c \"rm -rf $X/*\"",
+		// Aliases
+		"git -c alias.p='push --force' p", "git -c alias.p=push p --force", "git -C sub -c alias.x='!rm -rf ~' x", "git -c 'alias.x=!sudo ls' x", "git -c alias.a=b -c alias.b='push -f' a",
+		"git config alias.p push; git p -f", "git config --global alias.x '!rm -rf ~'", "X='push -f'; git -c alias.p=\"$X\" p", "alias x='rm -rf ~'",
 	}
 	for command in flagged {
 		testing.expectf(t, permissions.destructive_reason(command, ROOT, HOME) != "", "missed: %s", command)
@@ -54,13 +69,22 @@ destructive_commands_are_recognized :: proc(t: ^testing.T) {
 		"curl -s x -o d.json\npython3 -c \"$(cat <<'EOF'\nprint(1)\nEOF\n)\"", "> file", "cd ~ | ls",
 		"git push origin main:main", "git push origin :", "git branch -d old", "git push && git branch -d old", "chmod -R u+w build", "chmod 700 ~", "cp a b", "trap 'rm -rf $T' EXIT",
 		"env X=1 make", "watch ls", "flock lock make",
+		`rm -rf $'build\x2fa'`, `echo $'it\'s'`, `grep $'\t' f`, `printf $'\x7'`, `echo $'rm -rf ~'`, `IFS=$'\n'; ls`, `echo $"text"`,
+		"X=build; rm -rf $X", "X=build; rm -rf \"$X\"/*", "X=~; X=build; rm -rf $X", "X=~; echo $X", "X=~/project/build; rm -rf ${X}", "X=~; rm -rf $X/project/build", "X=a; (X=~); rm -rf $X/",
+		"rm -rf $X", "rm -rf \"$X\"", "rm -rf build/$X", "rm -rf $X/build", "rm -rf $HOME/.cache/$X", "rm -rf ${X%.c}", "rm -rf ${X:?}/*", ": ${X:?not set}; rm -rf $X/*", "rm -rf ${X:-build}/*", "rm -rf ${X:-a b}",
+		"T=$(mktemp -d); rm -rf \"$T\"/*", "T=`mktemp -d`; trap \"rm -rf $T/\" EXIT", "T=$(mktemp -d) && cd $T && rm -rf *", "T=$(mktemp -d); sh -c \"rm -rf $T/*\"", "T=$(mktemp -d); export T; sh -c 'rm -rf $T/*'",
+		"for d in a b; do rm -rf $d/; done", "for d in */; do rm -rf \"$d\"; done", "for d in $(ls); do rm -rf $d/; done", "ls | while read -r d; do rm -rf \"$d/\"; done", "D=(a b); rm -rf $D/ \"${D[@]}\"/",
+		"[ -n \"$X\" ] && rm -rf \"$X\"/*", "if [ -z \"$X\" ]; then exit 1; fi; rm -rf \"$X\"/*", "set -euo pipefail; rm -rf \"$X\"/*", "R=$PWD; cd /; ls; cd $R; rm -rf *", "cd $PWD/build && rm -rf *",
+		"cd \"$X\" && rm -rf *", "cd $X && rm -rf build", "cd $X/build && rm -rf *", "HOME=$(mktemp -d); rm -rf \"$HOME\"/*", "rm -rf /tmp/$USER", "rm -f $X/*", "find $X -name '*.o' -delete", "dd if=a of=$X.img", "X=a dd if=b of=c",
+		"echo ${#X} ${X[1]} ${!X} ${X/a/b} ${X^^}", "echo $ $$ ${ ${}", "make CC=$CC -j$(nproc)", "X=1; Y=$((X + 1)); echo $Y", "for ((i = 0; i < 3; i++)); do echo $i; done", "awk '{ print $1 }' f", "X=$X:~/bin; echo $X",
+		"git -c alias.s=status s", "git -c alias.p=push p origin main", "git config alias.lg 'log --graph'; git lg", "git -c user.name=x commit -m 'push --force'", "git -c alias.a=b -c alias.b=log a", "git config alias.l '!git log'", "git -c alias.log='log --oneline' log", "alias ll='ls -l'",
 	}
 	for command in harmless {
 		reason := permissions.destructive_reason(command, ROOT, HOME)
 		testing.expectf(t, reason == "", "%s: %s", command, reason)
 	}
 	// Odd ones neither end the program nor stall it.
-	for part in ([]string{"(", "$(", "`", "env ", "xargs sh ", "sh -c '", "cat <<A\n"}) {
+	for part in ([]string{"(", "$(", "`", "env ", "xargs sh ", "sh -c '", "cat <<A\n", "$X ", "${X:-", "X=$X$X;", "X=1;(", "X=1; $(X+=$X; ", "${X:-$X}", "for x in a b; do X=$X$x$x; ", "git -c alias.a=a ", "<<\x01 $X\x03 ", "$'\\x"}) {
 		permissions.destructive_reason(strings.repeat(part, 100_000 / len(part), context.temp_allocator), ROOT, HOME)
 	}
 	testing.expect(t, permissions.destructive_reason(strings.repeat("xargs ", 1000, context.temp_allocator), ROOT, HOME) != "")
