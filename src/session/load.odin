@@ -47,7 +47,7 @@ list :: proc(home, workspace: string, limit: int, allocator := context.allocator
 			continue
 		}
 		summary, ok := summarize(entry.fullpath, allocator)
-		if ok && (summary.workspace == workspace || workspace == "") && summary.title != "" {
+		if ok && (workspace == "" || belongs(summary, workspace)) && summary.title != "" {
 			summary.name = read_name(entry.fullpath, allocator)
 			summary.id = strings.clone(strings.trim_suffix(entry.name, ".jsonl"), allocator)
 			summary.updated = entry.modification_time
@@ -104,6 +104,12 @@ summarize_start :: proc(path: string, size: int, allocator: runtime.Allocator) -
 	return summary, summary.workspace != "", more
 }
 
+// The name of a folder can be no valid text; `write_start` could not keep it then.
+@(private)
+belongs :: proc(summary: Summary, workspace: string) -> bool {
+	return summary.workspace == strings.to_valid_utf8(workspace, "\ufffd", context.temp_allocator)
+}
+
 // Reads the conversation of a transcript, without the system prompt. `problem`
 // is empty on success. In `allocator`, which should be an arena.
 read :: proc(home, id, workspace: string, allocator := context.allocator) -> (path: string, whole: bool, messages: []provider.Message, problem: string) {
@@ -127,7 +133,7 @@ read :: proc(home, id, workspace: string, allocator := context.allocator) -> (pa
 		return "", false, nil, "cannot read the session"
 	}
 	summary, _ := summarize(path, context.temp_allocator)
-	if summary.workspace != workspace {
+	if !belongs(summary, workspace) {
 		return "", false, nil, fmt.aprintf("that session belongs to %s; start OpenVoid there", summary.workspace, allocator = allocator)
 	}
 	return path, len(data) == 0 || data[len(data) - 1] == '\n', parse_messages(string(data), allocator), ""

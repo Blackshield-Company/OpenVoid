@@ -266,6 +266,23 @@ program_continues_a_session :: proc(t: ^testing.T) {
 }
 
 // Records of dropped messages and of what was typed.
+// The transcript is JSON, which cannot hold such a name as it is.
+@(test)
+program_continues_in_a_folder_that_is_not_utf8 :: proc(t: ^testing.T) {
+	home, project := make_project(t)
+	folder := join(project, "caf\xe9")
+	testing.expect_value(t, os.make_directory(folder), nil)
+	server: Fake_Server
+	reply := event_stream(OK_REPLY, "[DONE]")
+	server_start(t, &server, {reply, reply})
+	url := fmt.tprintf("%s/v1", server.url)
+	for more in ([]string{"--trust", "--continue"}) {
+		code, _, stderr := run_program(t, home, folder, {}, {"--trust", "--base-url", url, more, "run", "go"})
+		testing.expect(t, code == 0, stderr)
+	}
+	testing.expect_value(t, len(server_stop(&server)), 2)
+}
+
 @(test)
 session_goes_back_and_knows_what_was_typed :: proc(t: ^testing.T) {
 	messages := session.parse_messages(`{"type":"message","role":"user","content":"news\n\nA","typed":"A"}
