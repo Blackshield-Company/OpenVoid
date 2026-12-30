@@ -49,6 +49,10 @@ cd OpenVoid
 install -Dm755 build/openvoid ~/.local/bin/openvoid
 ```
 
+For 64-bit ARM Linux, such as a Raspberry Pi with a 64-bit system, `./build.sh arm64`
+makes `build/openvoid-arm64` on an x86 computer. It also needs
+[Zig](https://ziglang.org), which links it. This one has only run in an emulator so far.
+
 </details>
 
 **2. Choose a model.** Pick one:

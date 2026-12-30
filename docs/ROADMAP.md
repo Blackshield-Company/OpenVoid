@@ -9,7 +9,8 @@ features that people know from other harnesses.
   search, menus for commands and files, copying with the mouse, pictures
 - Tools: files, search, commands in the foreground and background, web pages, web
   search, a task list, questions with choices
-- Safety: folder trust, permission rules, a sandbox for commands, plan mode, undo
+- Safety: folder trust, permission rules, a sandbox for commands, plan mode,
+  auto mode, undo
 - Models: any OpenAI-compatible server and Claude, several models, fallback, effort
 - Sessions: resume, fork, rewind, export, summaries of long conversations
 - Extending: `AGENTS.md`, skills, own commands and agents, hooks, bundles, MCP
@@ -21,6 +22,8 @@ features that people know from other harnesses.
 
 - Try by hand what only has automatic tests so far: a phone, editors, the four chat
   services, and Claude's real API. Reports are welcome.
-- Downloads for more kinds of computers
+- Downloads for more kinds of computers. For 64-bit ARM Linux, `./build.sh arm64`
+  builds the program; it still has to be tried on a real one. macOS and Windows need
+  their own code for the terminal, processes and searching folders, and another sandbox.
 
 Not planned: voice and image generation.
