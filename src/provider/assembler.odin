@@ -13,6 +13,7 @@ MAX_TOOL_CALLS :: 64
 Assembler :: struct {
 	content:       strings.Builder,
 	reasoning:     strings.Builder,
+	short_name:    bool,            // it came as `reasoning`
 	calls:         [dynamic]Partial_Call,
 	usage:         Usage,
 	done:          bool,            // saw [DONE]
@@ -107,7 +108,13 @@ assembler_apply :: proc(a: ^Assembler, data: string) -> bool {
 	}
 	delta, _ := choice["delta"].(json.Object)
 
-	if text, has_text := textutil.string_field(delta, "reasoning_content"); has_text && text != "" {
+	// llama.cpp and others say `reasoning_content`, Ollama and vLLM `reasoning`. Who
+	// sends both means the same text, so the first name counts.
+	if strings.builder_len(a.reasoning) == 0 {
+		long, _ := textutil.string_field(delta, "reasoning_content")
+		a.short_name = long == ""
+	}
+	if text, has_text := textutil.string_field(delta, "reasoning" if a.short_name else "reasoning_content"); has_text && text != "" {
 		watch_news(&a.watch)
 		strings.write_string(&a.reasoning, text)
 		emit(a, .Reasoning, text)

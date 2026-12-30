@@ -48,4 +48,4 @@ A model can get lost in thought for many minutes. After `max_thinking_tokens`, 2
 by default, OpenVoid stops it, gives it the end of its thoughts, and asks it to act.
 Right after that it may think only a quarter as long.
 That happens at most three times per prompt. 0 means no limit. It works with
-servers that show their thoughts as `reasoning_content`.
+servers that show the thoughts, as `reasoning_content` or `reasoning`.

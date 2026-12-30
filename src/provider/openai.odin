@@ -18,6 +18,7 @@ OpenAI :: struct {
 	backoff:   time.Duration,
 	silence:   time.Duration, // see `MAX_SILENCE`
 	max_thinking: int, // of the request that is running
+	short_name: bool, // the server calls thoughts `reasoning`, not `reasoning_content`
 	allocator: runtime.Allocator,
 }
 
@@ -49,7 +50,7 @@ openai_destroy :: proc(data: rawptr) {
 openai_complete :: proc(data: rawptr, request: Request, sink: Sink, allocator := context.allocator) -> (message: Message, err: Error) {
 	o := (^OpenAI)(data)
 
-	body, encoded := encode_request(o.model, request, context.temp_allocator, o.effort)
+	body, encoded := encode_request(o.model, request, context.temp_allocator, o.effort, o.short_name)
 	if !encoded {
 		return {}, {.Failed, strings.clone("cannot encode the request", allocator)}
 	}
@@ -79,6 +80,9 @@ openai_attempt :: proc(data: rawptr, body: []byte, sink: Sink, allocator: runtim
 	if reply.problem != "" && strings.builder_len(assembler.problem) == 0 && !assembler.cut_off {
 		// A retry would repeat text that the user has already seen.
 		return {}, {message = fmt.tprintf("request failed: %s", reply.problem), silent = reply.silent, retry = reply.silent && strings.builder_len(assembler.content) == 0}
+	}
+	if strings.builder_len(assembler.reasoning) > 0 {
+		o.short_name = assembler.short_name
 	}
 	err: Error
 	message, err = assembler_finish(&assembler, allocator)
@@ -133,7 +137,9 @@ Wire_Message :: struct {
 	content:      Wire_Content,
 	tool_calls:   []Wire_Tool_Call `json:"tool_calls,omitempty"`,
 	tool_call_id: string `json:"tool_call_id,omitempty"`,
-	reasoning:    string `json:"reasoning_content,omitempty"`, // only to servers that sent it
+	// Only to servers that sent it, and under the name that they use.
+	reasoning_content: string `json:"reasoning_content,omitempty"`,
+	reasoning:         string `json:"reasoning,omitempty"`,
 }
 
 @(private)
@@ -163,7 +169,7 @@ Wire_Request :: struct {
 
 // All strings must be valid UTF-8: the JSON encoder writes invalid bytes as
 // \xNN, which is not JSON. The agent cleans text before it enters history.
-encode_request :: proc(model: string, request: Request, allocator := context.allocator, effort := "") -> (body: []byte, ok: bool) {
+encode_request :: proc(model: string, request: Request, allocator := context.allocator, effort := "", short_name := false) -> (body: []byte, ok: bool) {
 	wire := Wire_Request {
 		model    = model,
 		stream   = true,
@@ -189,7 +195,14 @@ encode_request :: proc(model: string, request: Request, allocator := context.all
 		for call, j in message.tool_calls {
 			calls[j] = {call.id, "function", {call.name, call.arguments}}
 		}
-		append(&messages, Wire_Message{role_name(message.role), content, calls, message.tool_call_id, message.reasoning})
+		append(&messages, Wire_Message {
+			role              = role_name(message.role),
+			content           = content,
+			tool_calls        = calls,
+			tool_call_id      = message.tool_call_id,
+			reasoning_content = "" if short_name else message.reasoning,
+			reasoning         = message.reasoning if short_name else "",
+		})
 	}
 	if len(seen) > 0 {
 		append(&messages, Wire_Message{role = "user", content = with_images(TOOL_IMAGES, seen[:])})
