@@ -204,6 +204,57 @@ undo_restores_files_of_the_last_prompt :: proc(t: ^testing.T) {
 }
 
 @(test)
+undo_never_restores_half_a_file :: proc(t: ^testing.T) {
+	root := make_dir(t)
+	journal: undo.Journal
+	defer undo.destroy(&journal)
+	content :: proc(letter: string) -> string {
+		return strings.repeat(letter, 9 * 1024 * 1024, context.temp_allocator)
+	}
+	change :: proc(journal: ^undo.Journal, path, before, after: string) {
+		_ = os.write_entire_file(path, after)
+		undo.record(journal, {path = path, existed = true, before = before, after = after})
+	}
+	a, b, small := join(root, "a"), join(root, "b"), join(root, "small")
+	letters := [?]string{content("0"), content("1"), content("2"), content("3"), content("4"), content("5")}
+
+	// Many edits of a large file need no more room than one.
+	undo.begin_prompt(&journal)
+	for i in 1 ..< len(letters) {
+		change(&journal, a, letters[i - 1], letters[i])
+	}
+	outcomes := undo.undo_last(&journal)
+	testing.expect(t, len(outcomes) == 1 && outcomes[0].problem == "" && get(a) == letters[0])
+	testing.expect_value(t, journal.bytes, 0)
+
+	// What was dropped is said, and such a file is not touched at all.
+	undo.begin_prompt(&journal)
+	first := journal.prompt
+	change(&journal, a, letters[0], letters[1])
+	change(&journal, small, "old", "new")
+	for i in 1 ..< len(letters) {
+		undo.begin_prompt(&journal)
+		change(&journal, b, letters[i - 1], letters[i])
+	}
+	undo.begin_prompt(&journal)
+	change(&journal, a, letters[1], letters[2])
+	outcomes = undo.undo_since(&journal, first)
+	testing.expect_value(t, len(outcomes), 3)
+	for outcome in outcomes {
+		testing.expectf(t, outcome.problem != "", "%s: %s", outcome.path, outcome.problem)
+	}
+	testing.expect(t, get(a) == letters[2] && get(b) == letters[5] && get(small) == "new")
+	testing.expect(t, !undo.has_changes_since(&journal, 0) && journal.bytes == 0 && len(undo.undo_last(&journal)) == 0)
+
+	// One change that is too large on its own.
+	undo.begin_prompt(&journal)
+	huge := strings.repeat("x", undo.MAX_BYTES, context.temp_allocator)
+	undo.record(&journal, {path = a, existed = true, before = huge, after = "y"})
+	outcomes = undo.undo_last(&journal)
+	testing.expect(t, len(outcomes) == 1 && outcomes[0].problem != "")
+}
+
+@(test)
 openai_retries_and_counts_tokens :: proc(t: ^testing.T) {
 	server: Fake_Server
 	server_start(t, &server, {

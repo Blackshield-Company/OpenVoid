@@ -16,8 +16,16 @@ Entry :: struct {
 	prompt: int,
 }
 
+// A file of which not every change is known any more.
+@(private)
+Lost :: struct {
+	path:   string,
+	prompt: int, // the latest one with such a change
+}
+
 Journal :: struct {
 	entries: [dynamic]Entry,
+	lost:    [dynamic]Lost,
 	bytes:   int,
 	prompt:  int, // the current one; undo works on whole prompts
 }
@@ -27,6 +35,10 @@ destroy :: proc(j: ^Journal) {
 		release(j, entry)
 	}
 	delete(j.entries)
+	for each in j.lost {
+		delete(each.path)
+	}
+	delete(j.lost)
 	j^ = {}
 }
 
@@ -37,6 +49,23 @@ begin_prompt :: proc(j: ^Journal) {
 // For `Gate.changed`, with the journal as data.
 record :: proc(data: rawptr, change: permissions.Change) {
 	j := (^Journal)(data)
+	// Many edits of a large file would fill the journal. Between those of one
+	// prompt nobody can go back, so the first and the last state are enough.
+	#reverse for &earlier in j.entries {
+		if earlier.prompt != j.prompt {
+			break
+		}
+		if earlier.change.path == change.path {
+			if earlier.change.after != change.before {
+				break
+			}
+			j.bytes += len(change.after) - len(earlier.change.after)
+			delete(earlier.change.after)
+			earlier.change.after = strings.clone(change.after)
+			shrink(j)
+			return
+		}
+	}
 	entry := Entry{prompt = j.prompt}
 	entry.change = {
 		path    = strings.clone(change.path),
@@ -46,9 +75,22 @@ record :: proc(data: rawptr, change: permissions.Change) {
 	}
 	append(&j.entries, entry)
 	j.bytes += size(entry)
-	for j.bytes > MAX_BYTES && len(j.entries) > 0 {
-		release(j, j.entries[0])
+	shrink(j)
+}
+
+@(private)
+shrink :: proc(j: ^Journal) {
+	drop: for j.bytes > MAX_BYTES && len(j.entries) > 0 {
+		entry := j.entries[0]
 		ordered_remove(&j.entries, 0)
+		defer release(j, entry)
+		for &each in j.lost {
+			if each.path == entry.change.path {
+				each.prompt = entry.prompt
+				continue drop
+			}
+		}
+		append(&j.lost, Lost{strings.clone(entry.change.path), entry.prompt})
 	}
 }
 
@@ -60,20 +102,38 @@ Outcome :: struct {
 // Takes back the changes of the latest prompt that made any. A file that was
 // changed again by someone else is left alone. In the temp allocator.
 undo_last :: proc(j: ^Journal) -> []Outcome {
-	if len(j.entries) == 0 {
-		return nil
-	}
-	return undo_since(j, j.entries[len(j.entries) - 1].prompt)
+	return undo_since(j, latest(j))
 }
 
 has_changes_since :: proc(j: ^Journal, prompt: int) -> bool {
-	return len(j.entries) > 0 && j.entries[len(j.entries) - 1].prompt >= prompt
+	return latest(j) >= max(prompt, 0)
+}
+
+// The last prompt that changed something, or -1.
+@(private)
+latest :: proc(j: ^Journal) -> (prompt: int) {
+	prompt = -1
+	if len(j.entries) > 0 {
+		prompt = j.entries[len(j.entries) - 1].prompt
+	}
+	for each in j.lost {
+		prompt = max(prompt, each.prompt)
+	}
+	return
 }
 
 // The same for this prompt and all later ones.
 undo_since :: proc(j: ^Journal, prompt: int) -> []Outcome {
 	outcomes := make([dynamic]Outcome, context.temp_allocator)
-	for has_changes_since(j, prompt) {
+	// Half of the way back would be a state that the file never should have.
+	#reverse for each, i in j.lost {
+		if each.prompt >= prompt {
+			append(&outcomes, Outcome{strings.clone(each.path, context.temp_allocator), "was changed by too much to remember it all"})
+			delete(each.path)
+			unordered_remove(&j.lost, i)
+		}
+	}
+	for len(j.entries) > 0 && j.entries[len(j.entries) - 1].prompt >= prompt {
 		entry := pop(&j.entries)
 		path := strings.clone(entry.change.path, context.temp_allocator)
 		known: ^Outcome
