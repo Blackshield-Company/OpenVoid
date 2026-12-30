@@ -196,6 +196,9 @@ grep :: proc(gate: ^permissions.Gate, args: json.Object, allocator: runtime.Allo
 	g.ignore_case, _ = args["ignore_case"].(json.Boolean)
 	g.literals, g.plain = required_literals(pattern)
 	flags := regex.Flags{.Unicode, .No_Capture}
+	if strings.contains_rune(pattern, '|') && has_negated_set(pattern) {
+		flags += {.No_Optimization} // it would turn [^a]|b into [^ab]
+	}
 	if g.ignore_case {
 		flags += {.Case_Insensitive}
 		for &literal in g.literals {
@@ -478,7 +481,8 @@ pattern_problem :: proc(pattern: string) -> string {
 
 // Escapes what the library reads differently from other engines: "]" at the
 // start of a class, "{" as text, "#", and a dash that is no range, after \w and the like or before
-// a backslash. The last can even stop the whole program.
+// a backslash. The last can even stop the whole program. Groups do not capture,
+// because the library counts them and allows only a few.
 @(private)
 adapted_pattern :: proc(pattern: string) -> string {
 	b := strings.builder_make(context.temp_allocator)
@@ -510,6 +514,10 @@ adapted_pattern :: proc(pattern: string) -> string {
 			continue
 		case c == ']':
 			in_class = false
+		case c == '(' && !in_class && next != '?':
+			strings.write_string(&b, "(?:")
+			after_set = false
+			continue
 		case c == '{' && !in_class && !is_repetition(pattern[i:]):
 			strings.write_byte(&b, '\\') // as in "struct {"
 		case c == '#' && !in_class:
@@ -521,6 +529,16 @@ adapted_pattern :: proc(pattern: string) -> string {
 		after_set = false
 	}
 	return strings.to_string(b)
+}
+
+@(private)
+has_negated_set :: proc(pattern: string) -> bool {
+	for part in ([]string{"[^", "\\D", "\\W", "\\S"}) {
+		if strings.contains(pattern, part) {
+			return true
+		}
+	}
+	return false
 }
 
 @(private)
