@@ -8,9 +8,10 @@ import "core:strings"
 
 // Parses exactly one strict JSON object. core:encoding/json accepts trailing
 // data after the first value, so the end of input is checked here. It also cuts
-// a string short at a raw control character or a bad escape, without an error.
+// a string short at a raw control character or a bad escape, without an error,
+// and runs out of stack where brackets are nested very deeply.
 parse_object :: proc(data: string, allocator := context.allocator) -> (object: json.Object, ok: bool) {
-	if !has_valid_strings(data) {
+	if !can_be_parsed(data) {
 		return
 	}
 	// The parser cleans up after a syntax error with the context's allocator,
@@ -50,13 +51,24 @@ whole_numbers :: proc(value: json.Value) -> json.Value {
 }
 
 @(private)
-has_valid_strings :: proc(data: string) -> bool {
+can_be_parsed :: proc(data: string) -> bool {
+	MAX_DEPTH :: 200
 	in_string := false
+	depth := 0
 	for i := 0; i < len(data); i += 1 {
 		switch c := data[i]; {
 		case c == '"':
 			in_string = !in_string
 		case !in_string:
+			switch c {
+			case '[', '{':
+				depth += 1
+				if depth > MAX_DEPTH {
+					return false
+				}
+			case ']', '}':
+				depth -= 1
+			}
 		case c < 0x20:
 			return false
 		case c == '\\':

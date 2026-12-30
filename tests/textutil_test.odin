@@ -70,3 +70,16 @@ parse_object_survives_every_cut :: proc(t: ^testing.T) {
 		testing.expect(t, !ok)
 	}
 }
+
+// A model that loses its way may write such a thing.
+@(test)
+parse_object_refuses_deep_nesting :: proc(t: ^testing.T) {
+	nested :: proc(depth: int) -> bool {
+		_, ok := textutil.parse_object(
+			strings.concatenate({`{"[[[[":`, strings.repeat("[", depth, context.temp_allocator), strings.repeat("]", depth, context.temp_allocator), "}"}, context.temp_allocator),
+			context.temp_allocator,
+		)
+		return ok
+	}
+	testing.expect(t, nested(150) && !nested(1000) && !nested(200_000))
+}
