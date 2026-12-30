@@ -207,6 +207,16 @@ write_file :: proc(gate: ^permissions.Gate, args: json.Object, allocator: runtim
 	if denied, allowed := approve(gate, "write_file", relative(gate, path), question, allocator, danger); !allowed {
 		return denied
 	}
+	// The user may have taken a while, and may have written to the file. /undo
+	// could not bring that back either.
+	changed := os.exists(path) != exists
+	if exists && !changed {
+		again, problem := read_bytes(path, MAX_EDIT_BYTES)
+		changed = problem != "" || string(again) != before
+	}
+	if changed {
+		return failure(allocator, "the file changed in the meantime; read it again")
+	}
 	if problem := replace_file(gate, path, before, content, exists); problem != "" {
 		return failure(allocator, "%s", problem)
 	}

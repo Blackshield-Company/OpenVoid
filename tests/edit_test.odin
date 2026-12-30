@@ -144,3 +144,25 @@ read_file_pages_through_long_files :: proc(t: ^testing.T) {
 	result := run_tool(&gate, "read_file", `{"path":"long"}`)
 	testing.expect(t, strings.has_suffix(result.output, "e\n[truncated: lines 1-4096 of 5000; continue with offset 4097]"))
 }
+
+// A question can stay open for hours.
+@(test)
+files_changed_during_the_question_are_kept :: proc(t: ^testing.T) {
+	root := make_dir(t)
+	put(t, join(root, "old"), "a")
+	gate := permissions.Gate{root = root, interactive = true, ask_data = &root, ask = proc(data: rawptr, question, _: string) -> permissions.Answer {
+		root := (^string)(data)^
+		name := "new" if strings.contains(question, "/new") else "old"
+		_ = os.write_entire_file(join(root, name), "a, and what the user typed")
+		return .Yes
+	}}
+	for arguments in ([]string{`{"path":"old","content":"b"}`, `{"path":"new","content":"b"}`}) {
+		result := run_tool(&gate, "write_file", arguments)
+		testing.expect(t, result.failed && strings.contains(result.output, "changed in the meantime"), result.output)
+	}
+	put(t, join(root, "old"), "a")
+	testing.expect(t, run_tool(&gate, "edit_file", `{"path":"old","old_text":"a","new_text":"b"}`).failed)
+	for name in ([]string{"old", "new"}) {
+		testing.expect_value(t, get(join(root, name)), "a, and what the user typed")
+	}
+}
