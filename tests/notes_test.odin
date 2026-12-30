@@ -45,6 +45,24 @@ notes_are_kept_for_one_folder :: proc(t: ^testing.T) {
 	testing.expect_value(t, get(book.path), "my own text\n")
 }
 
+// The name of the file starts with that of the folder.
+@(test)
+notes_for_a_folder_with_a_long_name :: proc(t: ^testing.T) {
+	home := make_dir(t)
+	paths: [2]string
+	for letter, i in ([]string{"x", "\u00e9"}) {
+		gate := permissions.Gate{root = join(home, strings.repeat(letter, 255 / len(letter), context.temp_allocator))}
+		book: notes.Book
+		notes.init(&book, &gate, home, nil, context.temp_allocator)
+		testing.expect_value(t, notes.add(&book, "first"), "")
+		list, ok := notes.load(&book)
+		testing.expect(t, ok && len(list) == 1)
+		testing.expect(t, strings.to_valid_utf8(book.path, "", context.temp_allocator) == book.path, book.path)
+		paths[i] = book.path
+	}
+	testing.expect(t, paths[0] != paths[1])
+}
+
 @(test)
 program_remembers_with_a_yes :: proc(t: ^testing.T) {
 	home, project := make_project(t)

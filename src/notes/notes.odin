@@ -18,6 +18,8 @@ MAX_NOTES :: 100
 MAX_NOTE  :: 500 // bytes
 @(private)
 MAX_FILE  :: 256 * 1024
+@(private)
+MAX_NAME  :: 220 // bytes of the folder's name in that of the file, which has at most 255
 
 Book :: struct {
 	gate:    ^permissions.Gate,
@@ -37,6 +39,9 @@ SPECS := [1]provider.Tool_Spec {
 
 init :: proc(book: ^Book, gate: ^permissions.Gate, home: string, secrets: []string, allocator := context.allocator) {
 	name := gate.root[strings.last_index_byte(gate.root, '/') + 1:]
+	if len(name) > MAX_NAME {
+		name = strings.to_valid_utf8(name[:MAX_NAME], "", context.temp_allocator)
+	}
 	book^ = {gate = gate, secrets = secrets}
 	// The first line of the file says which folder it is for.
 	book.path = fmt.aprintf("%s/.local/share/openvoid/notes/%s-%016x.md", home, name if name != "" else "root", hash.fnv64a(transmute([]byte)gate.root), allocator = allocator)
