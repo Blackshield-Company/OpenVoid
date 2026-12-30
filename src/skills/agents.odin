@@ -63,8 +63,34 @@ add_agents :: proc(found: ^[dynamic]Agent, directory: string, allocator: runtime
 		list, limited := header_field(text, "tools")
 		agent.every_tool = !limited
 		agent.tools = tool_names(list, allocator)
+		if denied, has_denied := header_field(text, "disallowedTools"); has_denied {
+			agent.tools = without(tool_names(ALL_TOOLS, allocator) if agent.every_tool else agent.tools, denied, allocator)
+			agent.every_tool = false
+		}
 		append(found, agent)
 	}
+}
+
+@(private)
+ALL_TOOLS :: "read_file list_dir grep glob edit_file write_file run_command web_fetch"
+
+// Takes away what Claude Code's `disallowedTools` mentions, also if it forbids
+// only some uses, such as "Bash(rm *)".
+@(private)
+without :: proc(tools: []string, denied: string, allocator: runtime.Allocator) -> []string {
+	left := make([dynamic]string, allocator)
+	all: for tool in tools {
+		words, _ := strings.replace_all(denied, "(", " ", context.temp_allocator)
+		for word in strings.fields_iterator(&words) {
+			for name in tool_names(word, context.temp_allocator) {
+				if name == tool {
+					continue all
+				}
+			}
+		}
+		append(&left, tool)
+	}
+	return left[:]
 }
 
 // Understands "Read, Grep" and lists with "-" or brackets, with our names and

@@ -24,6 +24,7 @@ same. `/skills` lists them. To use one, say so: "let the reviewer look at this".
 | --- | --- |
 | `description` | tells the model when to use it |
 | `tools` | what it may use; without this line, all in the list below |
+| `disallowedTools` | what it may not use, for agents made for Claude Code |
 | `model` | a name from `models` in [your settings](models.md); otherwise the current one |
 
 Tools: `read_file`, `list_dir`, `grep`, `glob`, `edit_file`, `write_file`,
