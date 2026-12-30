@@ -8,7 +8,6 @@ import "core:time"
 
 // Another program has the conversation: each step waits for a text in the
 // output and then sends a line.
-@(private = "file")
 drive :: proc(t: ^testing.T, home, project: string, arguments: []string, steps: []Step) -> (code: int, output: string) {
 	input_read, input, _ := os.pipe()
 	result, output_write, _ := os.pipe()
@@ -56,6 +55,28 @@ drive :: proc(t: ^testing.T, home, project: string, arguments: []string, steps: 
 	state, wait_err := os.process_wait(process, 10 * time.Second)
 	testing.expect(t, wait_err == nil)
 	return state.exit_code, strings.to_string(b)
+}
+
+@(test)
+auto_can_be_switched_in_a_session :: proc(t: ^testing.T) {
+	home, project := make_project(t)
+	server: Fake_Server
+	server_start(t, &server, {
+		command_reply("touch first"), event_stream(OK_REPLY, "[DONE]"),
+		command_reply("touch second"), event_stream(OK_REPLY, "[DONE]"),
+	})
+	code, output := drive(t, home, project, {"--trust", "--no-sandbox", "--base-url", fmt.tprintf("%s/v1", server.url)}, {
+		{`"type":"state"`, `{"type":"mode","text":"auto"}`},
+		{`"mode":"auto"`, `{"type":"prompt","text":"go"}`},
+		{`"type":"result"`, `{"type":"prompt","text":"/auto"}`},
+		{`Auto mode is off`, `{"type":"prompt","text":"go"}`},
+		{`"type":"question"`, `{"type":"answer","text":"n"}`},
+		{`"type":"result"`, ``},
+	})
+	server_stop(&server)
+	testing.expect_value(t, code, 0)
+	testing.expect_value(t, strings.count(output, `"type":"question"`), 1)
+	testing.expect(t, os.exists(join(project, "first")) && !os.exists(join(project, "second")), output)
 }
 
 @(test)

@@ -42,6 +42,7 @@ Args :: struct {
 	prompt:     string,
 	flags:      Overrides,
 	assume_yes: bool,
+	no_auto: bool, // for this session, whatever config.json says
 	trust:      bool,   // --trust: this session only
 	no_sandbox: bool,
 	accept_edits: bool,
@@ -167,8 +168,10 @@ parse_args :: proc(argv: []string, allocator := context.allocator) -> (args: Arg
 			return {command = .Help}, ""
 		case "--version":
 			return {command = .Version}, ""
-		case "--yes", "-y":
-			args.assume_yes = true
+		case "--yes", "-y", "--auto": // the last one of these and --no-auto counts
+			args.assume_yes, args.no_auto = true, false
+		case "--no-auto":
+			args.assume_yes, args.no_auto = false, true
 		case "--trust":
 			args.trust = true
 		case "--continue", "-c":

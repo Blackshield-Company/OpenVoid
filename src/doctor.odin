@@ -63,6 +63,8 @@ doctor :: proc(home, root: string, flags: config.Overrides) -> int {
 		check_server(&r, &cfg)
 		if cfg.full_access {
 			tell(&r, .Note, "full access is on in config.json: no sandbox, and almost nothing asks")
+		} else if cfg.auto {
+			tell(&r, .Good, "auto mode is on in config.json: only risky actions ask")
 		}
 	}
 

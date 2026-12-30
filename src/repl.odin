@@ -24,6 +24,7 @@ import "undo"
 REPL_HELP :: `/help     this list
 /plan     plan mode on or off: look and think, but change nothing
 /edits    change files without asking, on or off
+/auto     auto mode on or off: only risky actions ask
 /undo     take back the file edits of the last prompt that made any
 /model    list the models; /model NAME takes another one
 /effort   /effort high: low, medium, high, xhigh, max or default
@@ -168,14 +169,24 @@ run_line :: proc(s: ^Interactive, line: string) -> (action: Line_Action, said, p
 		strings.write_string(&b, REPL_HELP)
 	case "/plan":
 		a.gate.read_only = !a.gate.read_only
-		strings.write_string(&b, "Plan mode is on: no file is changed and no command runs." if a.gate.read_only else "Plan mode is off.")
+		strings.write_string(&b, "Plan mode is on: no file is changed and no command runs." if a.gate.read_only else "Plan mode is off, and auto mode is on." if a.gate.assume_yes && !a.gate.full_access else "Plan mode is off.")
 	case "/edits":
-		a.gate.accept_edits = !a.gate.accept_edits
+		// From auto mode it goes back to asking before commands.
+		a.gate.accept_edits = a.gate.assume_yes || !a.gate.accept_edits
+		a.gate.assume_yes = false
 		strings.write_string(&b, "Files are changed without asking. Commands still need approval." if a.gate.accept_edits else "Edits need approval again.")
-	case "/mode": // Shift-Tab: ask, accept edits, plan
+	case "/auto":
+		if !a.gate.full_access {
+			a.gate.assume_yes, a.gate.accept_edits = !a.gate.assume_yes, false
+			a.gate.read_only &&= !a.gate.assume_yes // turning it on ends plan mode
+		}
+		strings.write_string(&b, auto_text(a.gate))
+	case "/mode": // Shift-Tab: ask, accept edits, auto, plan
 		switch {
-		case a.gate.read_only:    a.gate.read_only, a.gate.accept_edits = false, false
-		case a.gate.accept_edits: a.gate.read_only, a.gate.accept_edits = true, false
+		case a.gate.read_only:    a.gate.read_only, a.gate.assume_yes, a.gate.accept_edits = false, false, false
+		case a.gate.full_access:  a.gate.read_only = true // the others change nothing then
+		case a.gate.assume_yes:   a.gate.read_only, a.gate.assume_yes, a.gate.accept_edits = true, false, false
+		case a.gate.accept_edits: a.gate.assume_yes, a.gate.accept_edits = true, false
 		case:                     a.gate.accept_edits = true
 		}
 	case "/skills":
@@ -443,10 +454,28 @@ show_status :: proc(out: ^strings.Builder, a: ^agent.Agent, model: ^config.Choic
 	case .Disabled:    commands = "without a sandbox"
 	}
 	fmt.sbprintfln(out, "Commands:  %s", commands)
-	fmt.sbprintfln(out, "Approval:  %s", "not possible (plan mode)" if a.gate.read_only else "only before wiping a disk or the home directory (full access)" if a.gate.full_access else "only for risky actions (--yes)" if a.gate.assume_yes else permissions_text(a.gate))
+	fmt.sbprintfln(out, "Approval:  %s", "not possible (plan mode)" if a.gate.read_only else "only before wiping a disk or the home directory (full access)" if a.gate.full_access else "only for risky actions (auto mode)" if a.gate.assume_yes else permissions_text(a.gate))
 	if len(a.gate.rules) > 0 {
 		fmt.sbprintfln(out, "Rules:     %d, see ~/.config/openvoid/permissions.json", len(a.gate.rules))
 	}
+}
+
+@(private = "file")
+auto_text :: proc(gate: ^permissions.Gate) -> string {
+	if gate.full_access {
+		return "Full access is on, so almost nothing asks anyway."
+	}
+	if !gate.assume_yes {
+		return "Auto mode is off: edits and commands need approval again."
+	}
+	commands: string
+	switch gate.isolation {
+	case .Sandboxed:
+	case .Unavailable: commands = " There is no sandbox here, so commands ask too."
+	case .Disabled:    commands = " Commands run without the sandbox."
+	}
+	return fmt.tprintf("Auto mode is on: files, commands, web pages and MCP tools without asking. " +
+		"Clearly destructive commands, the file tools on .env files and in .git, and your own \"ask\" rules still ask.%s", commands)
 }
 
 @(private = "file")

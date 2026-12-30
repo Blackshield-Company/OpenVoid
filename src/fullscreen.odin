@@ -64,6 +64,7 @@ Status :: struct {
 	used, limit: int,
 	plan, edits: bool,
 	full:        bool, // full access
+	auto:        bool, // only risky actions ask
 }
 
 // A key within this time after a question was still meant for the text before.
@@ -78,7 +79,7 @@ NOTIFY_AFTER :: 5 * time.Second
 KEYS :: `Enter sends, Alt-Enter or \ and Enter starts a new line
 Esc or Ctrl-C stops the reply, Ctrl-D quits
 / and @ show a menu: Up and Down choose, Tab takes, Enter takes and sends a command, Esc closes
-Shift-Tab goes from asking to accepting edits to plan mode
+Shift-Tab goes from asking to accepting edits, auto mode and plan mode
 Ctrl-R searches your earlier prompts, Ctrl-G writes the prompt in $EDITOR
 Ctrl-O shows everything: thoughts, whole results and changes
 Page Up, Page Down and the wheel scroll
@@ -104,7 +105,7 @@ screen_push :: proc(s: ^Screen, event: Event) {
 
 screen_status :: proc(s: ^Screen) {
 	a := s.session.agent
-	screen_push(s, {kind = .Status, text = models.label(models.current(s.session.models)), status = {agent.context_used(a), agent.context_limit(a), a.gate.read_only, a.gate.accept_edits, a.gate.full_access}})
+	screen_push(s, {kind = .Status, text = models.label(models.current(s.session.models)), status = {agent.context_used(a), agent.context_limit(a), a.gate.read_only, a.gate.accept_edits, a.gate.full_access, a.gate.assume_yes}})
 }
 
 // Called by the worker. Waits for the person.
@@ -391,7 +392,7 @@ full_screen :: proc(session: ^Interactive, restored: []provider.Message) -> int 
 welcome :: proc(d: ^Desk, restored: []provider.Message) {
 	a := d.session.agent
 	d.model = strings.clone(models.label(models.current(d.session.models)))
-	d.status = {agent.context_used(a), agent.context_limit(a), a.gate.read_only, a.gate.accept_edits, a.gate.full_access}
+	d.status = {agent.context_used(a), agent.context_limit(a), a.gate.read_only, a.gate.accept_edits, a.gate.full_access, a.gate.assume_yes}
 	no_color := os.get_env("NO_COLOR", context.temp_allocator)
 	d.view.color = no_color == ""
 	_, columns := tui.terminal_size()
@@ -896,6 +897,8 @@ show_state :: proc(d: ^Desk) {
 		mode = "PLAN MODE"
 	} else if d.status.full {
 		mode = "FULL ACCESS"
+	} else if d.status.auto {
+		mode = "AUTO"
 	} else if d.status.edits {
 		mode = "ACCEPTS EDITS"
 	}

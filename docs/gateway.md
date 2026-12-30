@@ -81,9 +81,10 @@ for `/at` the bot says so. If you take somebody out of `users`, their prompts st
 }
 ```
 
-`options` are those of `openvoid`. The folders in this file count as trusted. Full
-access from `config.json` does not count here; only `"full_access": true` in this
-file gives it to the chats, and then whoever holds one of these accounts can do
+`options` are those of `openvoid`. The folders in this file count as trusted. Auto
+mode and full access from `config.json` do not count here. `--auto` in `options` or
+`/auto` in a chat turns on the first; only `"full_access": true` in this
+file gives full access to the chats, and then whoever holds one of these accounts can do
 anything on this computer. A mistake in the file stops the gateway.
 
 `url` in a channel replaces the address of the service, for a server of your own.

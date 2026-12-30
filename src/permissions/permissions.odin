@@ -30,7 +30,7 @@ Gate :: struct {
 	wrapper:     []string, // command prefix that starts the sandbox
 	wrap:         proc(data: rawptr) -> []string, // makes a new one for each command; nil: `wrapper`
 	wrap_data:    rawptr,
-	assume_yes:  bool,     // --yes
+	assume_yes:  bool,     // auto mode: --auto, --yes and /auto
 	no_network:  bool,     // --no-network: no web pages either
 	accept_edits: bool,    // change files without asking
 	full_access: bool,     // any path and any action without asking, see `main.set_full_access`
@@ -153,7 +153,7 @@ decision_message :: proc(decision: Decision) -> string {
 	switch decision {
 	case .Allowed:     return "allowed"
 	case .Declined:    return "permission denied: the user declined this action"
-	case .No_Terminal: return "permission denied: approval is required but there is no terminal to ask on (--yes allows it)"
+	case .No_Terminal: return "permission denied: approval is required but there is no terminal to ask on (--auto allows it)"
 	case .Forbidden:   return "permission denied: a rule of the user forbids this"
 	case .Read_Only:   return "not done: the user turned on plan mode, which allows no changes and no commands. Look at files and describe a plan instead"
 	}

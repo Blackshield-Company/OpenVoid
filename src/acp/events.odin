@@ -227,6 +227,7 @@ Mode :: struct {
 MODES := [?]Mode {
 	{"ask", "Ask", "Asks before it changes files or runs commands"},
 	{"edits", "Accept edits", "Changes files without asking, and asks before commands"},
+	{"auto", "Auto", "Works without asking, except before risky actions"},
 	{"plan", "Plan", "Looks and thinks, and changes nothing"},
 	{"full", "Full access", "Any file and any command without asking, outside the sandbox"},
 }

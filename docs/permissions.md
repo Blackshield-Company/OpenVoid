@@ -54,4 +54,8 @@ openvoid run --accept-edits --allow 'run_command:npm test*' "fix the failing tes
 ```
 
 `--accept-edits`, `/edits` and Shift-Tab let OpenVoid change files without asking,
-while commands still need a yes. `--yes` allows both.
+while commands still need a yes.
+
+Auto mode allows both, and web pages and MCP tools as well: `"auto": true` in
+`config.json`, `--auto` (the same as `--yes`), `/auto` or Shift-Tab. `ask` and `deny`
+rules still count, so a rule can keep a question for `git push*`.

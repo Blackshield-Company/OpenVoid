@@ -82,4 +82,5 @@ use a [chat](gateway.md).
 questions and run commands, inside the same sandbox and rules as you in the terminal.
 It is in `~/.config/openvoid/server-token`; delete the file and start the server again
 to get a new one. `full_access` in `config.json` does not count here, only
-`openvoid serve --full-access`.
+`openvoid serve --full-access`. `auto` does count, and the app can switch to auto mode
+itself.

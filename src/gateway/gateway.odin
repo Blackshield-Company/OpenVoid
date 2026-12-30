@@ -75,7 +75,7 @@ HELP :: `Write what you want done. While I work, further messages wait for their
 /stop  stop what I am doing
 /folder  the folders; /folder NAME works in another one, in a new conversation
 /every 8:30 TEXT  a prompt every day; /every alone says more
-/status, /model, /effort, /plan, /edits, /undo, /compact, /usage, /rewind, /resume, /notes, /skills and /jobs work as in the terminal
+/status, /model, /effort, /plan, /edits, /auto, /undo, /compact, /usage, /rewind, /resume, /notes, /skills and /jobs work as in the terminal
 !command runs a command yourself
 Where the app keeps commands with / for itself, write a dot instead, such as .new`
 
@@ -315,6 +315,7 @@ start_child :: proc(g: ^Gateway, chat: ^Chat) -> (problem: string) {
 	append(&command, g.program)
 	append(&command, ..g.options)
 	append(&command, "--trust", "--full-access" if g.config.full_access else "--no-full-access")
+	append(&command, "--no-auto") // whatever config.json says for the terminal; "options" can hold --auto
 	append(&command, ..g.config.options)
 	if chat.session != "" {
 		append(&command, "--resume", chat.session)

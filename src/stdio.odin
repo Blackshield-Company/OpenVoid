@@ -178,6 +178,7 @@ mode_name :: proc(gate: ^permissions.Gate) -> string {
 	switch {
 	case gate.read_only:    return "plan"
 	case gate.full_access:  return "full"
+	case gate.assume_yes:   return "auto"
 	case gate.accept_edits: return "edits"
 	}
 	return "ask"
@@ -186,16 +187,20 @@ mode_name :: proc(gate: ^permissions.Gate) -> string {
 @(private = "file")
 set_mode :: proc(gate: ^permissions.Gate, name: string) -> bool {
 	switch name {
-	case "ask", "edits":
+	case "ask", "edits", "auto":
 		if gate.full_access {
 			return false
 		}
 		intrinsics.atomic_store(&gate.accept_edits, name == "edits")
+		intrinsics.atomic_store(&gate.assume_yes, name == "auto")
 	case "full":
 		if !gate.full_access {
 			return false // that is only for the start
 		}
 	case "plan":
+		// Whoever chooses from a list wants this one alone, not auto mode after it.
+		intrinsics.atomic_store(&gate.accept_edits, false)
+		intrinsics.atomic_store(&gate.assume_yes, false)
 	case:
 		return false
 	}

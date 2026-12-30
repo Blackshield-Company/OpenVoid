@@ -109,7 +109,7 @@ openvoid --continue                   # goes on with the latest session here
 | --- | --- |
 | `--model <name>` | model to use |
 | `--base-url <url>` | API base URL of the server, including `/v1` |
-| `-y`, `--yes` | allow file writes and commands without asking, with [exceptions](#tools-and-permissions) |
+| `--auto`, `-y`, `--yes` | [auto mode](#auto-mode): work without asking, except before risky actions; `--no-auto` turns it off |
 | `--accept-edits` | change files without asking, but ask before commands |
 | `--full-access` | any file and any command, without asking, see [below](#full-access) |
 | `--allow <rule>`, `--deny <rule>` | [rules](docs/permissions.md) for this session, such as `run_command:git log*` |
@@ -144,7 +144,7 @@ With `run`, the answer goes to stdout and everything else to stderr. Exit codes:
 | Enter | send; while OpenVoid works, the prompt waits for its turn |
 | Alt-Enter, or `\` and Enter | new line |
 | Esc, Ctrl-C | stop the reply or command; prompts that waited come back for editing |
-| Shift-Tab | from asking to accepting edits to plan mode, and back |
+| Shift-Tab | from asking to accepting edits, auto mode and plan mode, and back |
 | `/`, `@` | a menu of commands or files: Up, Down, Tab takes, Enter takes and sends a command, Esc closes |
 | Ctrl-R | search your earlier prompts |
 | Ctrl-G | write the prompt in `$EDITOR` |
@@ -171,6 +171,7 @@ only Ctrl-C and a `\` at the end of a line work.
 | --- | --- |
 | `/plan` | switch plan mode on or off |
 | `/edits` | change files without asking, on or off |
+| `/auto` | switch [auto mode](#auto-mode) on or off |
 | `/undo` | restore the files that the last prompt changed; not what commands did |
 | `/model`, `/model <name>` | list the [models](docs/models.md), or take another one |
 | `/effort <level>` | the same as `--effort`; `default` leaves it to the model |
@@ -314,6 +315,7 @@ These are the main ones:
 | `context_tokens` | `OPENVOID_CONTEXT_TOKENS` | 128000 |
 | `max_turns` | `OPENVOID_MAX_TURNS` | 100 |
 | `search` | none | none, see [web search](docs/web-search.md) |
+| `auto` | only `--auto` and `--no-auto` | `false` |
 | `full_access` | only `--full-access` and `--no-full-access` | `false` |
 
 An `api_key` in `config.json` only goes to the `base_url` of that file. If a
@@ -355,9 +357,19 @@ unless you pass `--no-network`. If bubblewrap does not work, OpenVoid says so an
 asks before every command.
 
 Some things need your approval even with `--yes`: commands that look clearly
-destructive, such as `sudo` or `git push --force`, reading `.env` files,
-writing in `.git` with `write_file`, and web pages on this computer or in your
+destructive, such as `sudo` or `git push --force`, reading or writing
+`.env` files and writing in `.git` with the file tools, and web pages on this computer or in your
 own network.
+
+### Auto mode
+
+`"auto": true` in `config.json` starts every session in auto mode; `--auto` does it
+for one session, and `/auto` or Shift-Tab switches it while you work. OpenVoid then
+changes files, runs commands, reads web pages and uses MCP tools without asking.
+The sandbox, the limits of the workspace, the exceptions above and your own
+[rules](docs/permissions.md) stay. `--no-auto` turns it off for one session. The
+full-screen view shows `AUTO` while it is on. `config.json` must not be writable
+by others.
 
 ### Full access
 

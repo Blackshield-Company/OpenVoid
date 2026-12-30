@@ -200,7 +200,11 @@ write_file :: proc(gate: ^permissions.Gate, args: json.Object, allocator: runtim
 	}
 	verb := "Replace" if exists else "Create"
 	question := fmt.tprintf("%s %s (%d bytes)?", verb, textutil.printable_line(path, context.temp_allocator), len(content))
-	if denied, allowed := approve(gate, "write_file", relative(gate, path), question, allocator, git_danger(gate, path, given)); !allowed {
+	danger := git_danger(gate, path, given)
+	if !gate.full_access && (permissions.is_env_file(path) || permissions.is_env_file(given)) {
+		danger = ".env files often hold secrets, and this one is overwritten" if exists else ".env files often hold secrets"
+	}
+	if denied, allowed := approve(gate, "write_file", relative(gate, path), question, allocator, danger); !allowed {
 		return denied
 	}
 	if problem := replace_file(gate, path, before, content, exists); problem != "" {

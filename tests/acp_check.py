@@ -138,7 +138,7 @@ def conversation(e, project):
     new = e.ask("session/new", cwd=project, mcpServers=[{"name": "my server", "command": "/usr/bin/python3", "args": ["-I", script, "normal"], "env": [{"name": "EXTRA", "value": "1"}]}])
     session = new["sessionId"]
     assert session.startswith("20"), session
-    assert new["modes"]["currentModeId"] == "ask" and [m["id"] for m in new["modes"]["availableModes"]] == ["ask", "edits", "plan"]
+    assert new["modes"]["currentModeId"] == "ask" and [m["id"] for m in new["modes"]["availableModes"]] == ["ask", "edits", "auto", "plan"]
     assert [o["id"] for o in new["configOptions"]] == ["mode", "model", "effort"]
     commands = [c["name"] for c in e.until("available_commands_update")["availableCommands"]]
     assert "compact" in commands and "exit" not in commands, commands

@@ -22,7 +22,7 @@ What you get in the editor:
 - answers, thoughts, the task list, each tool with its files, and changes as a diff;
 - questions before writes and commands, with the same meaning as in the terminal. For a
   folder that you have not trusted yet, the first question is about that;
-- modes: ask, accept edits, and plan; the model and its effort;
+- modes: ask, accept edits, auto, and plan; the model and its effort;
 - most commands with `/`, also your own ones, skills and prompts of MCP servers;
 - files and pictures that you add to a prompt, and MCP servers of the editor;
 - your earlier sessions, also those from the terminal, and several at once.

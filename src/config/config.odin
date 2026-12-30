@@ -69,6 +69,7 @@ Config :: struct {
 	max_thinking:   int,      // tokens before the model must act; 0: any
 	max_turns:      int,
 	full_access:    bool, // see `permissions.Gate`
+	auto:           bool, // start in auto mode, `permissions.Gate.assume_yes`
 	search:         Search,
 	// Every known key, also those not in use, for redaction.
 	secrets: []string,
@@ -96,6 +97,7 @@ Overrides :: struct {
 	effort:             string,
 	max_thinking:       string,
 	full_access:        bool, // config file only
+	auto:               bool, // config file only
 }
 
 // Reads the environment variables.
@@ -202,6 +204,7 @@ load :: proc(home: string, environment, flags: Overrides, allocator := context.a
 	}
 	cfg.effort = merged.effort
 	cfg.full_access = file.full_access
+	cfg.auto = file.auto
 	cfg.search = more.search
 	if more.search.key != "" {
 		append(&secrets, more.search.key)
@@ -383,13 +386,19 @@ load_file :: proc(path: string, allocator := context.allocator) -> (settings: Ov
 		return {}, {}, fmt.aprintf("%s is not a valid JSON object", path, allocator = allocator)
 	}
 	for key, value in object {
-		if key == "full_access" {
-			is_boolean: bool
-			if settings.full_access, is_boolean = value.(json.Boolean); !is_boolean {
+		if key == "full_access" || key == "auto" {
+			is_full := key == "full_access"
+			on, is_boolean := value.(json.Boolean)
+			if !is_boolean {
 				return {}, {}, fmt.aprintf("%s: %q must be true or false", path, key, allocator = allocator)
 			}
-			if info, stat_err := os.stat(path, context.temp_allocator); settings.full_access && (stat_err != nil || info.mode & os.perm(0o022) != {}) {
-				return {}, {}, fmt.aprintf("%s turns on full access, but other users can change it; check it, then run: chmod 600 %s", path, path, allocator = allocator)
+			if info, stat_err := os.stat(path, context.temp_allocator); on && (stat_err != nil || info.mode & os.perm(0o022) != {}) {
+				return {}, {}, fmt.aprintf("%s turns on %s, but other users can change it; check it, then run: chmod 600 %s", path, "full access" if is_full else "auto mode", path, allocator = allocator)
+			}
+			if is_full {
+				settings.full_access = on
+			} else {
+				settings.auto = on
 			}
 			continue
 		}

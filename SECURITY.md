@@ -29,7 +29,7 @@ trusted. The API server sees everything the model sees.
 | Layer | Stops | Does not stop |
 | --- | --- | --- |
 | Folder trust | Anything being read, run or sent before you agree | Anything after you agree |
-| Approval | Writes and commands you decline | What you approve without reading, or everything with `--yes` |
+| Approval | Writes and commands you decline | What you approve without reading, or everything in auto mode (`--auto`, `--yes`) |
 | File tool rules | Paths outside the workspace, credential stores | Other secrets inside the workspace |
 | Command sandbox | Changes outside the workspace, reading your home directory | See [below](#the-command-sandbox) |
 | Plan mode | All changes, commands and MCP calls | Reading |
@@ -53,8 +53,8 @@ environment and the options. The same goes for MCP servers and hooks.
 `read_file`, `list_dir`, `grep`, `glob`, `edit_file` and `write_file` run in
 OpenVoid itself, not in the sandbox. They resolve links and `..` first, and then refuse everything outside
 the workspace. They also refuse `~/.ssh`, `~/.gnupg`, `~/.aws` and
-`~/.config/openvoid`, even if the workspace contains them. Reading `.env` files
-and writing in `.git` needs your approval, also with `--yes`. `grep` skips `.env`
+`~/.config/openvoid`, even if the workspace contains them. Reading or
+writing `.env` files and writing in `.git` needs your approval, also with `--yes`. `grep` skips `.env`
 files and follows no links, and `edit_file` refuses `.env` files.
 
 `explore` starts a helper that cannot write, run commands or use MCP servers.
@@ -88,7 +88,8 @@ model could try to plant one, so OpenVoid shows each note and asks, unless you p
 
 In plan mode, OpenVoid refuses every write, every command and every MCP call,
 whatever the model tries. Reading still works, and still sends what it reads. Web
-pages still need your approval.
+pages still need your approval, unless auto mode is on underneath, as with
+`--plan --auto` or `/plan` in auto mode.
 
 ### MCP servers
 
@@ -153,6 +154,15 @@ OpenVoid in a project instead.
 Without a working bubblewrap, OpenVoid says so and asks before every command,
 also with `--yes`. With `--no-sandbox`, commands have your full rights, and only
 OpenVoid's own API keys are removed from their environment.
+
+### Auto mode
+
+`auto` in `config.json`, `--auto`, `--yes`, `/auto`, Shift-Tab and the mode menu of an
+app or editor turn off the ordinary questions. What this document says about `--yes`
+holds for all of them. A project cannot turn it on, and neither can the model, as long
+as commands run in the sandbox. OpenVoid refuses `auto` in a `config.json` that others
+can write. The network stays on, so a command can send away what is in the workspace,
+and an MCP tool can do whatever its server can. Chats do not take it from `config.json`.
 
 ### Full access
 

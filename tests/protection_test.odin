@@ -160,6 +160,12 @@ env_files_and_git_ask_even_with_yes :: proc(t: ^testing.T) {
 		asker.answer = false
 		expected += 1
 	}
+	for name in ([]string{".env", "settings", "new/.env.local"}) {
+		testing.expectf(t, run_tool(&gate, "write_file", fmt.tprintf(`{{"path":"%s","content":"x"}}`, name)).failed, "wrote %s", name)
+		expected += 1
+		testing.expect_value(t, asker.count, expected)
+	}
+	testing.expect_value(t, get(join(root, ".env")), "S=1")
 	for name in ([]string{".git/hooks/pre-commit", ".git/config", "repository/config", "sub/.git/config", ".git/new/x"}) {
 		testing.expectf(t, run_tool(&gate, "write_file", fmt.tprintf(`{{"path":"%s","content":"x"}}`, name)).failed, "wrote %s", name)
 		expected += 1

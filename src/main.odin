@@ -78,8 +78,11 @@ Options:
   --anthropic-base-url <url>
                      API of the anthropic provider, which gets your key
                      (default ` + config.DEFAULT_ANTHROPIC_BASE_URL + `)
-  -y, --yes          allow file writes and commands without asking; clearly
-                     destructive commands, .env files and .git still ask
+  --auto, -y, --yes  auto mode: change files, run commands, read web pages and use
+                     MCP tools without asking; clearly destructive commands
+                     and the file tools on .env files and in .git still ask.
+                     "auto": true in config.json makes it the default
+  --no-auto          not in this session
   --accept-edits     change files without asking, but ask before commands
   --full-access      any file on this computer and any command, without asking
                      and without the sandbox; "full_access": true in
@@ -253,6 +256,10 @@ run :: proc() -> int {
 		return EXIT_USAGE
 	}
 
+	// --accept-edits asks for less than that.
+	if cfg.auto && !args.no_auto && !args.accept_edits {
+		gate.assume_yes = true
+	}
 	if (cfg.full_access || args.full_access) && !args.no_full_access {
 		if args.no_network {
 			fmt.eprintln("openvoid: --no-network needs the sandbox; add --no-full-access")
@@ -399,6 +406,8 @@ run :: proc() -> int {
 
 	if gate.full_access {
 		ui_notice(&ui, "full access: any file and any command, without asking (--no-full-access turns it off)")
+	} else if cfg.auto && gate.assume_yes && !args.assume_yes {
+		ui_notice(&ui, "auto mode: only risky actions ask (/auto or --no-auto turns it off)" if !gate.read_only else "auto mode starts when plan mode ends (--no-auto turns it off)")
 	}
 
 	resume_id := args.resume
