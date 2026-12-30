@@ -139,7 +139,9 @@ parse_hook :: proc(value: json.Value, hook: ^Hook, allocator := context.allocato
 // reason, stops the call: a guard that is broken must not let things pass.
 before_tool :: proc(hooks: []Hook, gate: ^permissions.Gate, call: provider.Tool_Call) -> (refusal: string, refused: bool) {
 	for &hook in hooks {
-		if hook.event == .Before_Tool && matches(&hook, call.name) {
+		// A guard for commands must see those in the background as well.
+		guarded := matches(&hook, call.name) || call.name == "start_command" && matches(&hook, permissions.COMMAND_TOOL)
+		if hook.event == .Before_Tool && guarded {
 			if output, ok := run(&hook, gate, call, ""); !ok {
 				return fmt.tprintf("a hook of the user stopped this call: %s", output), true
 			}

@@ -25,7 +25,7 @@ Hooks are your own commands that OpenVoid runs at certain moments. List them in
 | Member | Meaning |
 | --- | --- |
 | `event`, `command` | required; `/bin/sh` runs the command in the workspace |
-| `tools` | patterns of tool names, such as `mcp__notes__*`; without it, every tool |
+| `tools` | patterns of tool names, such as `mcp__notes__*`; without it, every tool. A `before_tool` hook for `run_command` also runs for `start_command`, which starts commands in the background |
 | `timeout` | seconds, 60 by default and 600 at most |
 | `sandbox` | `false` runs the hook with your full rights; otherwise it runs like a command of the model |
 

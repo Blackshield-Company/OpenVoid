@@ -81,6 +81,24 @@ hooks_run_around_tools :: proc(t: ^testing.T) {
 	testing.expect(t, !os.exists(join(root, "f")), "undo left the file")
 }
 
+// "start_command" runs the same commands in the background.
+@(test)
+command_guards_see_background_commands :: proc(t: ^testing.T) {
+	gate := permissions.Gate{root = make_dir(t), isolation = .Disabled}
+	guard := []hooks.Hook{{event = .Before_Tool, tools = {"run_command"}, command = "! grep -q 'npm publish'", timeout = 5}}
+	for tool in ([]string{"run_command", "start_command"}) {
+		_, refused := hooks.before_tool(guard, &gate, {"1", tool, `{"command":"npm publish"}`})
+		testing.expectf(t, refused, "%s passed the guard", tool)
+		_, refused = hooks.before_tool(guard, &gate, {"1", tool, `{"command":"npm test"}`})
+		testing.expectf(t, !refused, "%s was stopped", tool)
+	}
+	_, refused := hooks.before_tool(guard, &gate, {"1", "write_file", `{"content":"npm publish"}`})
+	testing.expect(t, !refused)
+	// Its result is not that of the command, which has only begun.
+	after := []hooks.Hook{{event = .After_Tool, tools = {"run_command"}, command = "echo said", timeout = 5}}
+	testing.expect_value(t, hooks.after_tool(after, &gate, {"1", "start_command", `{"command":"x"}`}, "started"), "started")
+}
+
 @(test)
 hooks_that_cannot_run_refuse :: proc(t: ^testing.T) {
 	gate := permissions.Gate{root = make_dir(t), isolation = .Unavailable}
