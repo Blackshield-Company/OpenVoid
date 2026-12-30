@@ -6,6 +6,7 @@ import "core:strings"
 
 import "bundles"
 import "hooks"
+import "interrupt"
 import "mcp"
 import "permissions"
 import "skills"
@@ -34,12 +35,18 @@ bundle_command :: proc(home: string, words: []string, yes: bool) -> int {
 		return 0
 	}
 
+	// Ctrl-C ends the wait for an answer, and what was fetched is deleted.
+	interrupt.install(terminate = true)
 	staged, problem: string
 	name, staged, problem = bundles.fetch(home, words[1])
 	defer bundles.drop(staged)
 	if problem != "" {
 		fmt.eprintfln("openvoid: %s", problem)
 		return EXIT_FAILURE
+	}
+	if interrupt.requested() {
+		fmt.eprintln("Nothing was changed.")
+		return EXIT_INTERRUPTED
 	}
 	contents, fault := bundle_contents({name, staged})
 	if fault != "" {

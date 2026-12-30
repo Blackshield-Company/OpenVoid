@@ -141,7 +141,7 @@ drop :: proc(staged: string) {
 finish :: proc(home, name, staged: string) -> (problem: string) {
 	target := fmt.tprintf("%s/%s", folder(home), name)
 	old := fmt.tprintf("%s/.old-%d", folder(home), os.get_pid())
-	replaced := os.exists(target)
+	replaced := is_there(target)
 	if replaced && os.rename(target, old) != nil {
 		return "cannot replace the old one"
 	}
@@ -159,13 +159,20 @@ finish :: proc(home, name, staged: string) -> (problem: string) {
 
 remove :: proc(home, name: string) -> (problem: string) {
 	target := fmt.tprintf("%s/%s", folder(home), name)
-	if name_problem(name) != "" || !os.exists(target) {
+	if name_problem(name) != "" || !is_there(target) {
 		return "there is no such bundle"
 	}
 	if remove_entry(target) != nil {
 		return "cannot remove all of it"
 	}
 	return ""
+}
+
+// Also true for a link whose target is gone.
+@(private)
+is_there :: proc(path: string) -> bool {
+	_, err := os.lstat(path, context.temp_allocator)
+	return err == nil
 }
 
 // The user may have linked a folder of their own there. Only the link goes.
