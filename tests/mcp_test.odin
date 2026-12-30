@@ -45,6 +45,7 @@ mcp_servers_offer_and_run_tools :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(said, "license") && !strings.contains(said, "\x1b") && !strings.contains(said, "first line"), said)
 	testing.expect(t, strings.contains(said, "server missing is not available"), said)
 	testing.expect(t, strings.contains(said, `"bad name"`), said)
+	testing.expect(t, strings.contains(said, `the parameters of its tool "endless" cannot be sent`), said)
 	specs := mcp.specs(&hub, context.temp_allocator)
 	if !testing.expect_value(t, len(specs), 8) {
 		return

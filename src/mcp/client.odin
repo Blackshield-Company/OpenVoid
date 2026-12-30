@@ -335,6 +335,10 @@ offer :: proc(hub: ^Hub, server: ^Server, entry: json.Object, allocator: runtime
 	parameters := `{"type":"object","properties":{}}`
 	if has_schema {
 		parameters = to_text(entry["inputSchema"], allocator)
+		// Such as a number that no float can hold. No request could be made with it.
+		if _, valid := textutil.parse_object(parameters, context.temp_allocator); !valid {
+			return fmt.tprintf("the parameters of its tool %q cannot be sent to a model", name)
+		}
 	}
 	description, _ := textutil.string_field(entry, "description")
 	append(&hub.tools, Tool {

@@ -8,7 +8,8 @@ mode = sys.argv[1]
 
 
 def send(message):
-    sys.stdout.write(json.dumps({"jsonrpc": "2.0", **message}) + "\n")
+    # A number that no float can hold is valid JSON.
+    sys.stdout.write(json.dumps({"jsonrpc": "2.0", **message}).replace("Infinity", "1e999") + "\n")
     sys.stdout.flush()
 
 
@@ -54,7 +55,7 @@ for line in sys.stdin:
         send({"id": id, "result": {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}, "serverInfo": {"name": "fake", "version": "1"}}})
     elif method == "tools/list":
         if not message["params"].get("cursor"):
-            send({"id": id, "result": {"tools": [tool("echo"), tool("environment"), tool("bad name")], "nextCursor": "n\"2"}})
+            send({"id": id, "result": {"tools": [tool("echo"), tool("environment"), tool("bad name"), tool("endless", inputSchema={"type": "object", "maximum": float("inf")})], "nextCursor": "n\"2"}})
         else:
             assert message["params"]["cursor"] == "n\"2"
             send({"id": id, "result": {"tools": [tool(name) for name in ("fail", "big", "structured", "die", "hang", "unknown")]}})
