@@ -166,6 +166,27 @@ resume :: proc(home, id, workspace: string, secrets: []string, allocator := cont
 	return {file, strings.clone(path), secrets, context.allocator}, messages, ""
 }
 
+// Finds the calls at the end that have lost their results. That only happens if a
+// line before the drop is damaged, so that it takes back too much.
+@(private)
+reopen_calls :: proc(messages: []provider.Message, open_calls: ^[dynamic]string) {
+	at := len(messages)
+	for at > 0 && messages[at - 1].role == .Tool {
+		at -= 1
+	}
+	if at == 0 || messages[at - 1].role != .Assistant {
+		return
+	}
+	for call in messages[at - 1].tool_calls {
+		append(open_calls, call.id)
+	}
+	for result in messages[at:] {
+		if done, found := slice.linear_search(open_calls[:], result.tool_call_id); found {
+			ordered_remove(open_calls, done)
+		}
+	}
+}
+
 // Rebuilds a conversation that a server accepts: every tool call gets exactly
 // one result, right after it, whatever happened to the file.
 parse_messages :: proc(data: string, allocator := context.allocator) -> []provider.Message {
@@ -198,6 +219,7 @@ parse_messages :: proc(data: string, allocator := context.allocator) -> []provid
 			close_calls(&messages, &open_calls)
 			count, _ := record["count"].(json.Float)
 			resize(&messages, len(messages) - int(clamp(count, 0, f64(len(messages)))))
+			reopen_calls(messages[:], &open_calls)
 			continue
 		}
 		if type == "image" && len(messages) > 0 {

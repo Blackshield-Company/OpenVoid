@@ -280,6 +280,19 @@ session_goes_back_and_knows_what_was_typed :: proc(t: ^testing.T) {
 	if testing.expect_value(t, len(messages), 1) {
 		testing.expect_value(t, agent.typed_part(messages[0]), "C")
 	}
+
+	// The damaged line was the prompt that the drop is about.
+	messages = session.parse_messages(`{"type":"message","role":"user","content":"A"}
+{"type":"message","role":"assistant","content":"","tool_calls":[{"id":"1","name":"x","arguments":"{}"},{"id":"2","name":"x","arguments":"{}"}]}
+{"type":"message","role":"tool","content":"one","tool_call_id":"1"}
+{"type":"message","role":"tool","content":"two","tool_call_id":"2"}
+{"type":"message","role":"us
+{"type":"drop","count":1}
+{"type":"message","role":"user","content":"B"}
+`, context.temp_allocator)
+	if testing.expect_value(t, len(messages), 5) {
+		testing.expect(t, messages[2].content == "one" && messages[3].tool_call_id == "2" && messages[3].failed && messages[4].content == "B")
+	}
 }
 
 @(test)
