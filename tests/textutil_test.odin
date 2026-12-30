@@ -58,6 +58,9 @@ strip_removes_control_sequences :: proc(t: ^testing.T) {
 printable_hides_nothing :: proc(t: ^testing.T) {
 	testing.expect_value(t, textutil.printable("a\x1b[2Kb\nc", context.temp_allocator), "a\\x1b[2Kb\nc")
 	testing.expect_value(t, textutil.printable_line("a\nTrusted? \x1b", context.temp_allocator), "a\\x0aTrusted? \\x1b")
+	// Characters that take no room, and what emoji need.
+	testing.expect_value(t, textutil.printable("r\u200bm\u061c \ufeff\u2028\u2063\U000e0041", context.temp_allocator), "r\\u200bm\\u061c \\ufeff\\u2028\\u2063\\U000e0041")
+	testing.expect_value(t, textutil.printable("👩\u200d💻", context.temp_allocator), "👩\u200d💻")
 }
 
 @(test)

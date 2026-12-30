@@ -120,8 +120,8 @@ redact :: proc(s: string, secrets: []string, allocator := context.allocator) -> 
 	return result
 }
 
-// Makes text safe to show without hiding any of it: control characters and
-// bidirectional overrides become visible escapes. For permission questions,
+// Makes text safe to show without hiding any of it: control characters,
+// bidirectional overrides and invisible characters become visible escapes. For permission questions,
 // where the user must see exactly what will happen. For other text from the
 // model or a tool there is `strip_controls`.
 printable :: proc(s: string, allocator := context.allocator) -> string {
@@ -132,8 +132,14 @@ printable :: proc(s: string, allocator := context.allocator) -> string {
 			strings.write_rune(&b, r)
 		case 0 ..< 0x20, 0x7f ..< 0xa0:
 			fmt.sbprintf(&b, "\\x%02x", int(r))
-		case 0x200e, 0x200f, 0x202a ..= 0x202e, 0x2066 ..= 0x2069:
+		case 0x061c, 0x200e, 0x200f, 0x2028 ..= 0x202e, 0x2066 ..= 0x2069:
 			fmt.sbprintf(&b, "\\u%04x", int(r))
+		// These take no room on the screen. The two joiners are left out: emoji and
+		// some scripts need them.
+		case 0x00ad, 0x034f, 0x115f, 0x1160, 0x180e, 0x200b, 0x2060 ..= 0x2065, 0x206a ..= 0x206f, 0x3164, 0xfeff, 0xffa0, 0xfff9 ..= 0xfffb:
+			fmt.sbprintf(&b, "\\u%04x", int(r))
+		case 0xe0000 ..= 0xe007f:
+			fmt.sbprintf(&b, "\\U%08x", int(r))
 		case:
 			strings.write_rune(&b, r)
 		}
@@ -225,7 +231,7 @@ strip_controls :: proc(state: ^Strip_State, s: string, allocator := context.allo
 		case 0x90, 0x98, 0x9d ..= 0x9f:
 			state^ = .String
 		case 0 ..< 0x20, 0x7f ..< 0xa0:
-		case 0x200e, 0x200f, 0x202a ..= 0x202e, 0x2066 ..= 0x2069:
+		case 0x061c, 0x200e, 0x200f, 0x202a ..= 0x202e, 0x2066 ..= 0x2069:
 			fmt.sbprintf(&b, "\\u%04x", int(r))
 		case:
 			strings.write_rune(&b, r)
