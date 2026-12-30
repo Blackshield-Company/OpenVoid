@@ -206,7 +206,7 @@ grep :: proc(gate: ^permissions.Gate, args: json.Object, allocator: runtime.Allo
 		}
 	}
 	err: regex.Error
-	g.pattern, err = regex.create(adapted_pattern(pattern), flags, context.temp_allocator, context.temp_allocator)
+	g.pattern, err = regex.create(adapted_pattern(pattern, g.ignore_case), flags, context.temp_allocator, context.temp_allocator)
 	if err != nil {
 		return failure(allocator, "not a valid regular expression: %v", err)
 	}
@@ -482,15 +482,32 @@ pattern_problem :: proc(pattern: string) -> string {
 // Escapes what the library reads differently from other engines: "]" at the
 // start of a class, "{" as text, "#", and a dash that is no range, after \w and the like or before
 // a backslash. The last can even stop the whole program. Groups do not capture,
-// because the library counts them and allows only a few.
+// because the library counts them and allows only a few. With `ignore_case`, letters
+// whose other form the library does not know get it here.
 @(private)
-adapted_pattern :: proc(pattern: string) -> string {
+adapted_pattern :: proc(pattern: string, ignore_case := false) -> string {
 	b := strings.builder_make(context.temp_allocator)
 	in_class, after_set := false, false
 	for i := 0; i < len(pattern); i += 1 {
 		c := pattern[i]
 		next := pattern[i + 1] if i + 1 < len(pattern) else 0
 		switch {
+		case c >= 0x80 && ignore_case:
+			letter, size := utf8.decode_rune(pattern[i:])
+			text := pattern[i:i + size]
+			i += size - 1
+			more := other_cases(letter)
+			next = pattern[i + 1] if i + 1 < len(pattern) else 0
+			switch {
+			case more == "" || in_class && (next == '-' || strings.has_suffix(strings.to_string(b), "-")): // a range
+				strings.write_string(&b, text)
+			case in_class:
+				fmt.sbprintf(&b, "%s%s", text, more)
+			case:
+				fmt.sbprintf(&b, "[%s%s]", text, more)
+			}
+			after_set = false
+			continue
 		case c == '\\' && next >= 0x80:
 			continue // means the same without
 		case c == '\\' && next != 0:
@@ -529,6 +546,29 @@ adapted_pattern :: proc(pattern: string) -> string {
 		after_set = false
 	}
 	return strings.to_string(b)
+}
+
+// The small and large forms of letters that core:unicode misses, such as the comma
+// letters of Romanian. "" for all others. In the temp allocator.
+@(private)
+other_cases :: proc(letter: rune) -> string {
+	switch letter { // the only one with three
+	case '\u03a3': return "\u03c3\u03c2"
+	case '\u03c3': return "\u03a3\u03c2"
+	case '\u03c2': return "\u03a3\u03c3"
+	}
+	for pair in ([][2]rune{{0x0400, 0x0450}, {0x040d, 0x045d}, {0x04c0, 0x04cf}}) {
+		if letter == pair[0] || letter == pair[1] {
+			return fmt.tprint(pair[1] if letter == pair[0] else pair[0])
+		}
+	}
+	// Here a small letter follows each large one.
+	for row in ([][2]rune{{0x01f8, 0x01f9}, {0x0218, 0x021f}, {0x0222, 0x0233}, {0x0246, 0x024f}, {0x048a, 0x048f}, {0x04c5, 0x04ce}, {0x04ec, 0x04ed}, {0x04f6, 0x052f}}) {
+		if letter >= row[0] && letter <= row[1] {
+			return fmt.tprint(row[0] + (letter - row[0]) ~ 1)
+		}
+	}
+	return ""
 }
 
 @(private)

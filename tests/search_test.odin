@@ -143,3 +143,22 @@ glob_lists_files_newest_first :: proc(t: ^testing.T) {
 	testing.expect_value(t, run_tool(&gate, "glob", `{"pattern":"**/id"}`).output, "no files match")
 	testing.expect(t, run_tool(&gate, "glob", `{"pattern":"*","path":"up"}`).failed)
 }
+
+@(test)
+grep_ignores_the_case_of_all_letters :: proc(t: ^testing.T) {
+	root := make_dir(t)
+	gate := permissions.Gate{root = root}
+	put(t, join(root, "f"), "caf\u00c9\n\u0416\u0443\u043a\nBucure\u0218ti\n\u03bb\u03cc\u03b3\u03bf\u03c2\n\u045d\n")
+	cases := [][2]string {
+		{"Caf\u00e9", "1"}, {"caf[\u00e8-\u00ea]", "1"}, {"\u0436\u0423\u041a", "2"}, {"[^\u0436]\u0443", ""}, // e with accent, Cyrillic
+		{"\u0219TI", "3"}, {"\u0218+", "3"}, {"[x\u0219]t", "3"}, {"[\u0218-\u0219]t", "3"}, {"e[^\u0219]", ""}, // s with comma
+		{"\u03bf\u03a3", "4"}, {"\u03bf\u03c3$", "4"}, {"\u040d", "5"}, {"\\\u040d", "5"}, // sigma, i with grave
+	}
+	for c in cases {
+		pattern, _ := strings.replace_all(c[0], `\`, `\\`, context.temp_allocator)
+		result := run_tool(&gate, "grep", fmt.tprintf(`{{"pattern":"%s","ignore_case":true}}`, pattern))
+		line, _, _ := strings.partition(strings.trim_prefix(result.output, "f:"), ":")
+		testing.expectf(t, line == (c[1] if c[1] != "" else "no matches\n"), "%s: %s", c[0], result.output)
+	}
+	testing.expect_value(t, run_tool(&gate, "grep", `{"pattern":"\u0219ti"}`).output, "no matches\n")
+}
