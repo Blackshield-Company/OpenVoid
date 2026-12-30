@@ -19,6 +19,10 @@ html_becomes_text :: proc(t: ^testing.T) {
 		{"<pre>a\n  b &lt;c&gt;</pre>", "```\na\n  b <c>\n```"},
 		{"1 < 2 &unknown; &#x41;&#66;", "1 < 2 &unknown; AB"},
 		{`<img alt="a > b">after`, "after"},
+		{`<a data-href="/wrong" href="/right">x</a>`, "x (/right)"},
+		{`<a title="see href=/wrong" HREF = /right>x</a>`, "x (/right)"},
+		{`<a class=b download href='/a b'>x</a><a href>y</a><a href=>z</a><a =href="/no">w</a>`, "x (/a b)yzw"},
+		{`<a title="open href="/q>x</a>`, "x"},
 		{"<p", ""}, {"<", "<"}, {"&", "&"}, {"<script>open", ""}, {`<a href="x`, ""}, {"", ""},
 	}) {
 		testing.expect_value(t, tools.html_text(c[0], context.temp_allocator), c[1])

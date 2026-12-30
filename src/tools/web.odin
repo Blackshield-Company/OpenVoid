@@ -373,26 +373,44 @@ after_element :: proc(text, name: string) -> string {
 	return ""
 }
 
+// The value of an attribute, "" if it has none. The name must not be found
+// inside another one, such as "data-href", or inside a value.
 @(private)
 attribute :: proc(tag, name: string) -> string {
-	at := strings.index(tag, name)
-	if at < 0 {
-		return ""
+	SPACE :: " \t\r\n\f"
+	at := strings.index_any(tag, SPACE)
+	rest := tag[at:] if at >= 0 else ""
+	for {
+		rest = strings.trim_left(rest, SPACE + "/")
+		if rest == "" {
+			return ""
+		}
+		end := strings.index_any(rest[1:], SPACE + "/=") + 1 // a "=" at the start is part of the name
+		if end == 0 {
+			return "" // a last name without a value
+		}
+		found := rest[:end]
+		rest = strings.trim_left(rest[end:], SPACE)
+		if !strings.has_prefix(rest, "=") {
+			continue
+		}
+		rest = strings.trim_left(rest[1:], SPACE)
+		value: string
+		if rest != "" && (rest[0] == '"' || rest[0] == '\'') {
+			end = strings.index_byte(rest[1:], rest[0])
+			if end < 0 {
+				return ""
+			}
+			value, rest = rest[1:][:end], rest[end + 2:]
+		} else {
+			end = strings.index_any(rest, SPACE)
+			end = end if end >= 0 else len(rest)
+			value, rest = rest[:end], rest[end:]
+		}
+		if strings.equal_fold(found, name) {
+			return decode_entities(value)
+		}
 	}
-	rest := strings.trim_left_space(tag[at + len(name):])
-	if !strings.has_prefix(rest, "=") {
-		return ""
-	}
-	rest = strings.trim_left_space(rest[1:])
-	if rest == "" {
-		return ""
-	}
-	if rest[0] == '"' || rest[0] == '\'' {
-		end := strings.index_byte(rest[1:], rest[0])
-		return decode_entities(rest[1:][:end]) if end >= 0 else ""
-	}
-	end := strings.index_any(rest, " \t\r\n")
-	return decode_entities(rest if end < 0 else rest[:end])
 }
 
 // Ends the line, and leaves `lines` - 1 empty ones.
